@@ -1,5 +1,7 @@
 import type { Level } from './level';
-import { emptyControl, planSegments, workZoneId, workZones, type Crossover, type Phase, type PhaseControl, type Plan } from './plan';
+import { isSimple, rectPolygon } from '../geometry/polygon';
+import { MAX_ABS_D, pavingCost } from './paving';
+import { emptyControl, planSegments, workZoneId, workZones, type PavePatch, type Phase, type PhaseControl, type Plan } from './plan';
 
 /**
  * Edits to a plan, as plain functions that change the plan in place. The
@@ -107,7 +109,7 @@ const cloneControl = (c: PhaseControl): PhaseControl => JSON.parse(JSON.stringif
 
 /**
  * Add an empty phase after `after` (default: at the end). With copyControlFrom,
- * the new phase starts with that phase's lane shifts, cones and crossovers.
+ * the new phase starts with that phase's lane shifts, cones and paving.
  * Returns the new phase's index.
  */
 export function addPhase(plan: Plan, after = plan.phases.length - 1, copyControlFrom: number | null = null): number {
@@ -176,26 +178,13 @@ export function coverage(level: Level, plan: Plan): Coverage {
   return { total: all.length, assigned: all.length - unassigned.length, unassigned };
 }
 
-/** Crossovers at the same place in several phases are built once (to the nearest meter). */
-export function distinctCrossovers(plan: Plan): Crossover[] {
-  const seen = new Map<string, Crossover>();
-  for (const p of plan.phases) {
-    for (const c of p.control.crossovers) {
-      const a = Math.round(Math.min(c.sMin, c.sMax));
-      const b = Math.round(Math.max(c.sMin, c.sMax));
-      seen.set(`${a}:${b}`, { sMin: a, sMax: b });
-    }
-  }
-  return [...seen.values()];
-}
-
-/** Costs that do not depend on traffic: setting up each phase that has work, and building crossovers. */
-export function fixedCosts(level: Level, plan: Plan): { setup: number; crossovers: number; phasesWithWork: number } {
+/** Costs that do not depend on traffic: setting up each phase that has work, and building temporary paving. */
+export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; phasesWithWork: number } {
   const phasesWithWork = plan.phases.filter((p) => p.workZoneIds.length > 0).length;
   return {
     phasesWithWork,
     setup: phasesWithWork * level.costs.setupPerPhase,
-    crossovers: distinctCrossovers(plan).length * level.costs.crossoverEach,
+    paving: pavingCost(level, plan),
   };
 }
 
@@ -204,7 +193,7 @@ export function fixedCosts(level: Level, plan: Plan): { setup: number; crossover
 export const PLAN_FORMAT = 'road-work-zone-plan';
 
 export function serializePlan(plan: Plan): string {
-  return JSON.stringify({ format: PLAN_FORMAT, version: 1, plan }, null, 2);
+  return JSON.stringify({ format: PLAN_FORMAT, version: 2, plan }, null, 2);
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -213,6 +202,24 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 function parsePoint(v: unknown, where: string): { s: number; d: number } {
   if (!isObj(v) || !isNum(v.s) || !isNum(v.d)) throw new Error(`${where}: expected {s, d} numbers`);
   return { s: v.s, d: v.d };
+}
+
+function parsePaving(c: Record<string, unknown>, level: Level, where: string): PavePatch[] {
+  // Version 1 files have crossovers {sMin, sMax}: rectangles across the median.
+  if (Array.isArray(c.crossovers) && !Array.isArray(c.paving)) {
+    return c.crossovers.map((x: unknown) => {
+      if (!isObj(x) || !isNum(x.sMin) || !isNum(x.sMax)) throw new Error(`${where}: bad crossover`);
+      return { points: rectPolygon(Math.min(x.sMin, x.sMax), Math.max(x.sMin, x.sMax), level.median.dMin, level.median.dMax) };
+    });
+  }
+  if (!Array.isArray(c.paving)) throw new Error(`${where}: control is incomplete`);
+  return c.paving.map((x: unknown) => {
+    if (!isObj(x) || !Array.isArray(x.points) || x.points.length < 3) throw new Error(`${where}: paving needs at least 3 corners`);
+    const points = x.points.map((p) => parsePoint(p, `${where} paving`));
+    if (points.some((p) => Math.abs(p.d) > MAX_ABS_D)) throw new Error(`${where}: paving is too far from the road`);
+    if (!isSimple(points)) throw new Error(`${where}: paving outline crosses itself`);
+    return { points };
+  });
 }
 
 /** Read a plan from JSON (a saved file or the raw plan object), checking every field. */
@@ -235,7 +242,7 @@ export function parsePlan(text: string, level: Level): Plan {
     if (!isObj(p) || typeof p.id !== 'string') throw new Error(`${where}: missing id`);
     if (!Array.isArray(p.workZoneIds) || !p.workZoneIds.every((z) => typeof z === 'string')) throw new Error(`${where}: workZoneIds must be strings`);
     const c = p.control;
-    if (!isObj(c) || !Array.isArray(c.lanes) || !Array.isArray(c.cones) || !Array.isArray(c.crossovers)) throw new Error(`${where}: control is incomplete`);
+    if (!isObj(c) || !Array.isArray(c.lanes) || !Array.isArray(c.cones)) throw new Error(`${where}: control is incomplete`);
     return {
       id: p.id,
       name: `Phase ${i + 1}`,
@@ -250,10 +257,7 @@ export function parsePlan(text: string, level: Level): Plan {
           if (!isObj(k)) throw new Error(`${where}: bad cone line`);
           return { a: parsePoint(k.a, `${where} cones`), b: parsePoint(k.b, `${where} cones`) };
         }),
-        crossovers: c.crossovers.map((x: unknown) => {
-          if (!isObj(x) || !isNum(x.sMin) || !isNum(x.sMax)) throw new Error(`${where}: bad crossover`);
-          return { sMin: x.sMin, sMax: x.sMax };
-        }),
+        paving: parsePaving(c, level, where),
       },
     };
   });

@@ -139,11 +139,12 @@ describe('crossover plans, scored end to end', () => {
 
   it('charges a crossover once even when several phases use it', () => {
     const plan = level01Crossover();
-    expect(plan.phases.slice(0, 2).every((p) => p.control.crossovers.length === 2)).toBe(true);
-    expect(fixedCosts(level01, plan).crossovers).toBe(2 * level01.costs.crossoverEach);
+    expect(plan.phases.slice(0, 2).every((p) => p.control.paving.length === 2)).toBe(true);
+    // Two 300 m x 12 m crossovers: 7200 m2 at $7.
+    expect(fixedCosts(level01, plan).paving).toBe(7200 * level01.costs.tempPavingPerSqm);
     const s = evaluatePlan(level01, plan, cfg, base);
-    expect(s.costs.crossovers).toBe(2 * level01.costs.crossoverEach);
-    expect(s.costs.total).toBe(s.costs.setup + s.costs.crossovers + s.costs.delay);
+    expect(s.costs.paving).toBe(7200 * level01.costs.tempPavingPerSqm);
+    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.delay);
   });
 
   it('runs without gridlock or collisions', () => {

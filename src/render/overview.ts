@@ -74,6 +74,13 @@ export class Overview {
       ctx.fillStyle = surfaceColor(p.surface);
       ctx.fillRect(X(p.sMin), Y(p.dMin), (p.sMax - p.sMin) * sx, Y(p.dMax) - Y(p.dMin));
     }
+    ctx.fillStyle = surfaceColor('temp');
+    for (const t of net.pavePatches) {
+      ctx.beginPath();
+      t.points.forEach((pt, i) => (i === 0 ? ctx.moveTo(X(pt.s), Y(pt.d)) : ctx.lineTo(X(pt.s), Y(pt.d))));
+      ctx.closePath();
+      ctx.fill();
+    }
     for (const z of net.input.activeZones) {
       ctx.fillStyle = COLORS.workFill;
       ctx.fillRect(X(z.sMin), Y(z.dMin), (z.sMax - z.sMin) * sx, Y(z.dMax) - Y(z.dMin));

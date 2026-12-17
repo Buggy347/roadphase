@@ -58,6 +58,18 @@ export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: 
     ctx.fillStyle = p.surface === 'pavement' ? COLORS.newPavement : surfaceColor(p.surface);
     fillBand(ctx, cl, Math.max(a, p.sMin), Math.min(b, p.sMax), p.dMin, p.dMax);
   }
+  ctx.fillStyle = surfaceColor('temp');
+  for (const t of net.pavePatches) {
+    if (t.bounds.sMax < a || t.bounds.sMin > b) continue;
+    ctx.beginPath();
+    t.points.forEach((pt, i) => {
+      const w = cl.toWorld(pt.s, pt.d);
+      if (i === 0) ctx.moveTo(w.x, w.y);
+      else ctx.lineTo(w.x, w.y);
+    });
+    ctx.closePath();
+    ctx.fill();
+  }
   for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view);
   drawMarkings(ctx, net, view);
   drawCones(ctx, net, view);

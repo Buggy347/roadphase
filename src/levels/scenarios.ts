@@ -1,6 +1,12 @@
 import type { Level, Rect } from '../core/model/level';
-import { emptyControl, type ConeLine, type LaneControl, type PhaseInput } from '../core/model/plan';
+import { emptyControl, type ConeLine, type LaneControl, type PavePatch, type PhaseInput } from '../core/model/plan';
+import { rectPolygon } from '../core/geometry/polygon';
 import { level01 } from './level01';
+
+/** Temporary paving across the median over an s range. */
+const crossover = (sMin: number, sMax: number): PavePatch => ({
+  points: rectPolygon(sMin, sMax, level01.median.dMin, level01.median.dMax),
+});
 
 /**
  * Hand-built single phases on level 1, used by the traffic sandbox, the
@@ -79,7 +85,7 @@ export const SCENARIOS: Scenario[] = [
           cones(1900, -13.6, 700, -13.6),
           cones(700, -13.6, 650, -17.4),
         ],
-        crossovers: [],
+        paving: [],
       },
     },
   },
@@ -101,10 +107,7 @@ export const SCENARIOS: Scenario[] = [
           shift('wb-out', [150, -12.6], [300, -15.4], [2350, -15.4], [2500, -12.6]),
         ],
         cones: [cones(800, -13.3, 1800, -13.3)],
-        crossovers: [
-          { sMin: 480, sMax: 780 },
-          { sMin: 1820, sMax: 2120 },
-        ],
+        paving: [crossover(480, 780), crossover(1820, 2120)],
       },
     },
   },
@@ -121,10 +124,7 @@ export const SCENARIOS: Scenario[] = [
       control: {
         lanes: [shift('eb-in', [850, 9.0], [1000, -9.0], [1300, -9.0], [1450, 9.0])],
         cones: [],
-        crossovers: [
-          { sMin: 820, sMax: 1030 },
-          { sMin: 1270, sMax: 1480 },
-        ],
+        paving: [crossover(820, 1030), crossover(1270, 1480)],
       },
     },
   },

@@ -39,7 +39,8 @@ export interface LaneDef {
 
 export interface LevelCosts {
   setupPerPhase: number;
-  crossoverEach: number;
+  /** Temporary pavement, build plus removal, per square meter of bare ground covered. */
+  tempPavingPerSqm: number;
   valueOfTimePerVehHour: number;
   /** Share of daily traffic that travels in the design hour the simulation runs. */
   designHourShare: number;
@@ -67,7 +68,7 @@ export interface Level {
   demand: [number, number];
   truckShare: number;
   projectLimits: { sMin: number; sMax: number };
-  /** Lateral extent of the median, where crossovers get temporary pavement. */
+  /** Lateral extent of the median, a natural place for crossovers. */
   median: { dMin: number; dMax: number };
   workItems: WorkItem[];
   costs: LevelCosts;

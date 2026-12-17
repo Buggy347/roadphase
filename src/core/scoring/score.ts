@@ -17,7 +17,7 @@ import { PhaseRun, type PhaseRunOptions } from '../sim/runPhase';
  *   delay cost = added seconds per vehicle x daily vehicles x working days x value of time
  *
  * with daily vehicles = design-hour demand / design-hour share. The total cost
- * adds phase setup and crossovers. A phase fails if a direction gridlocks or
+ * adds phase setup and temporary paving. A phase fails if a direction gridlocks or
  * too little of its traffic gets through; a failed or incomplete plan earns no stars.
  */
 
@@ -76,7 +76,7 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, summary: P
 export interface PlanScore {
   outcomes: PhaseOutcome[];
   baseline: Baseline;
-  costs: { setup: number; crossovers: number; delay: number; total: number };
+  costs: { setup: number; paving: number; delay: number; total: number };
   days: number;
   /** Work zones not in any phase. */
   unassigned: number;
@@ -89,7 +89,7 @@ export interface PlanScore {
 export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], baseline: Baseline): PlanScore {
   const fixed = fixedCosts(level, plan);
   const delay = outcomes.reduce((sum, o) => sum + o.delayCost, 0);
-  const total = fixed.setup + fixed.crossovers + delay;
+  const total = fixed.setup + fixed.paving + delay;
   const cov = coverage(level, plan);
   const problems: string[] = [];
   if (outcomes.length === 0) problems.push('No phase has any work in it.');
@@ -101,7 +101,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   return {
     outcomes,
     baseline,
-    costs: { setup: fixed.setup, crossovers: fixed.crossovers, delay, total },
+    costs: { setup: fixed.setup, paving: fixed.paving, delay, total },
     days: outcomes.reduce((sum, o) => sum + o.days, 0),
     unassigned: cov.unassigned.length,
     problems,

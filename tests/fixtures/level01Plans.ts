@@ -1,4 +1,6 @@
 import type { Plan } from '../../src/core/model/plan';
+import { rectPolygon } from '../../src/core/geometry/polygon';
+import { level01 } from '../../src/levels/level01';
 import { level01Example } from '../../src/levels/level01Example';
 
 /**
@@ -39,7 +41,7 @@ function tieInControl(stations: [number, number, number, number], outer: number,
       shifted('wb-out', -12.6, -outer, stations),
     ],
     cones: [10.4, 14.75, -10.4, -14.75].map((d) => ({ a: { s: coneFrom, d }, b: { s: coneTo, d } })),
-    crossovers: [],
+    paving: [],
   };
 }
 
@@ -71,6 +73,9 @@ export function level01TwoPhase(): Plan {
   return plan;
 }
 
+/** Temporary paving across the median over an s range. */
+const crossover = (sMin: number, sMax: number) => ({ points: rectPolygon(sMin, sMax, level01.median.dMin, level01.median.dMax) });
+
 /**
  * Eastbound traffic crossed over onto the westbound pavement for the eastbound
  * work. The same crossovers serve phases 1 and 2, so they are built once.
@@ -86,10 +91,7 @@ export function level01Crossover(): Plan {
       lane('wb-out', [150, -12.6], [300, -15.4], [2350, -15.4], [2500, -12.6]),
     ],
     cones: [{ a: { s: 800, d: -13.3 }, b: { s: 1800, d: -13.3 } }],
-    crossovers: [
-      { sMin: 480, sMax: 780 },
-      { sMin: 1820, sMax: 2120 },
-    ],
+    paving: [crossover(480, 780), crossover(1820, 2120)],
   });
   return {
     levelId: 'level01',
@@ -115,10 +117,7 @@ export function level01OpposingOverlap(): Plan {
           { laneId: 'eb-in', handles: [{ s: 850, d: 9.0 }, { s: 1000, d: -9.0 }, { s: 1300, d: -9.0 }, { s: 1450, d: 9.0 }] },
         ],
         cones: [],
-        crossovers: [
-          { sMin: 820, sMax: 1030 },
-          { sMin: 1270, sMax: 1480 },
-        ],
+        paving: [crossover(820, 1030), crossover(1270, 1480)],
       },
     },
   ];

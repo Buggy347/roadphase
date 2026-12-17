@@ -28,7 +28,7 @@ Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
 | Work | W | Click or drag across work zones to put them in the selected phase (click again to take out) |
 | Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping) |
 | Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust |
-| Crossover | X | Drag along the road to pave a median crossover; drag ends to resize |
+| Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes; Esc cancels); drag corners to reshape; right-click removes a corner or patch. The "Pave under" button beside a shifted lane paves where that lane leaves pavement |
 
 Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+Y undo and redo,
 Escape cancels a drag. Live traffic restarts (same random seed) after each edit and runs the selected phase.
@@ -43,7 +43,7 @@ or skipped. Watching or skipping gives the same result, which matches `npm run s
 - Phase length: each work item has one crew, so an item's zones in a phase are built one after another,
   while different items run side by side. Splitting work into more segments never makes it faster.
 - Delay cost = (delay per vehicle above today's road) × daily vehicles (design hour ÷ design-hour share)
-  × working days × value of time. Total = delay + $ setup per phase with work + $ per distinct crossover.
+  × working days × value of time. Total = delay + $ setup per phase with work + $ per m² of temporary paving over bare ground (each spot is built once, however many phases use it; paving over pavement is free).
 - A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).
   A failed or unfinished plan earns no stars; otherwise stars come from the total cost (level data).
 - Level 1 stars were calibrated on the reference plans in `tests/fixtures/level01Plans.ts`

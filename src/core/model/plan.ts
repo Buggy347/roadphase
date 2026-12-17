@@ -16,16 +16,15 @@ export interface ConeLine {
   b: StationOffset;
 }
 
-/** Temporary pavement across the median over an s range. */
-export interface Crossover {
-  sMin: number;
-  sMax: number;
+/** Temporary pavement: a polygon of at least 3 corners in road coordinates. */
+export interface PavePatch {
+  points: StationOffset[];
 }
 
 export interface PhaseControl {
   lanes: LaneControl[];
   cones: ConeLine[];
-  crossovers: Crossover[];
+  paving: PavePatch[];
 }
 
 export interface Phase {
@@ -60,7 +59,7 @@ export interface WorkZone {
   length: number;
 }
 
-export const emptyControl = (): PhaseControl => ({ lanes: [], cones: [], crossovers: [] });
+export const emptyControl = (): PhaseControl => ({ lanes: [], cones: [], paving: [] });
 
 export function planSegments(level: Level, plan: Plan): { sMin: number; sMax: number }[] {
   const { sMin, sMax } = level.projectLimits;

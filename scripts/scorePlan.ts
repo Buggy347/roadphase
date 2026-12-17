@@ -39,6 +39,6 @@ for (const { name, plan } of plans) {
         ` | delay cost ${money(o.delayCost)}${o.problems.length ? ` | ${o.problems.join('; ')}` : ''}`,
     );
   }
-  console.log(`   setup ${money(score.costs.setup)} + crossovers ${money(score.costs.crossovers)} + delay ${money(score.costs.delay)}`);
+  console.log(`   setup ${money(score.costs.setup)} + paving ${money(score.costs.paving)} + delay ${money(score.costs.delay)}`);
   for (const p of score.problems) console.log(`   ! ${p}`);
 }

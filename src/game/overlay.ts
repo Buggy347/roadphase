@@ -1,5 +1,6 @@
 import type { Centerline } from '../core/geometry/centerline';
 import type { Level } from '../core/model/level';
+import type { StationOffset } from '../core/geometry/lanePath';
 import { workZones, type PhaseControl, type Plan } from '../core/model/plan';
 import { phaseOfZone } from '../core/model/planEdit';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
@@ -21,6 +22,8 @@ export interface EditorDrawState {
   tool: ToolId;
   hover: Target | null;
   readout: Readout | null;
+  /** Paving outline being drawn, with the pointer position. */
+  draft: { points: StationOffset[]; cursor: StationOffset | null } | null;
 }
 
 function strokeBox(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, dMin: number, dMax: number): void {
@@ -196,30 +199,47 @@ export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   ctx.restore();
 }
 
-/** Outlines and end bars of crossovers (Crossover tool). */
-export function drawCrossoverHandles(ctx: CanvasRenderingContext2D, cl: Centerline, level: Level, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
+/** Outlines and corner handles of temporary paving (Pave tool), plus the outline being drawn. */
+export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
   const px = 1 / view.scale;
-  const { dMin, dMax } = level.median;
+  const trace = (pts: readonly { s: number; d: number }[], close: boolean): void => {
+    ctx.beginPath();
+    pts.forEach((c, k) => {
+      const w = cl.toWorld(c.s, c.d);
+      if (k === 0) ctx.moveTo(w.x, w.y);
+      else ctx.lineTo(w.x, w.y);
+    });
+    if (close) ctx.closePath();
+  };
+  const corner = (c: { s: number; d: number }, hot: boolean): void => {
+    const w = cl.toWorld(c.s, c.d);
+    const r = (hot ? 5 : 3.5) * px;
+    ctx.fillStyle = hot ? ACCENT : '#ffffff';
+    ctx.fillRect(w.x - r, w.y - r, 2 * r, 2 * r);
+    ctx.strokeStyle = '#1b1f24';
+    ctx.lineWidth = 1.2 * px;
+    ctx.strokeRect(w.x - r, w.y - r, 2 * r, 2 * r);
+  };
   ctx.save();
-  control.crossovers.forEach((x, i) => {
-    const hot = st.hover?.kind === 'crossover' && st.hover.index === i;
+  control.paving.forEach((patch, i) => {
+    const hot = st.hover?.kind === 'pave' && st.hover.index === i;
     ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.7)';
     ctx.lineWidth = 1.5 * px;
     ctx.setLineDash([4 * px, 3 * px]);
-    strokeBox(ctx, cl, Math.min(x.sMin, x.sMax), Math.max(x.sMin, x.sMax), dMin, dMax);
+    trace(patch.points, true);
+    ctx.stroke();
     ctx.setLineDash([]);
-    for (const end of ['sMin', 'sMax'] as const) {
-      const hotEnd = hot && st.hover?.kind === 'crossover' && st.hover.end === end;
-      const p = cl.toWorld(x[end], dMin - 1);
-      const q = cl.toWorld(x[end], dMax + 1);
-      ctx.strokeStyle = hotEnd ? ACCENT : '#ffffff';
-      ctx.lineWidth = (hotEnd ? 6 : 4) * px;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(q.x, q.y);
-      ctx.stroke();
-    }
+    patch.points.forEach((c, k) => corner(c, hot && st.hover?.kind === 'pave' && st.hover.corner === k));
   });
+  if (st.draft) {
+    const { points, cursor } = st.draft;
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = 2 * px;
+    ctx.setLineDash([]);
+    trace(cursor ? [...points, cursor] : points, false);
+    ctx.stroke();
+    points.forEach((c, k) => corner(c, k === 0 && points.length >= 3));
+  }
   ctx.restore();
 }
 

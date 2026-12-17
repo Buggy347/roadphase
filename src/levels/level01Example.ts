@@ -36,7 +36,7 @@ export function level01Example(): Plan {
             { a: { s: 2170, d: -14.4 }, b: { s: 2050, d: -13.6 } },
             { a: { s: 2050, d: -13.6 }, b: { s: 550, d: -13.6 } },
           ],
-          crossovers: [],
+          paving: [],
         },
       },
       {
@@ -51,7 +51,7 @@ export function level01Example(): Plan {
             { a: { s: 2350, d: -14.4 }, b: { s: 2080, d: -10.8 } },
             { a: { s: 2080, d: -10.8 }, b: { s: 550, d: -10.8 } },
           ],
-          crossovers: [],
+          paving: [],
         },
       },
     ],

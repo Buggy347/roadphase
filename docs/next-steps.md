@@ -22,6 +22,8 @@ Why paving is cheap to add: the sim already has a `'temp'` surface (capped at `t
 
 ## Part B: free-form temporary paving (replaces the Crossover tool)
 
+**Status 2026-12-17: built** (model, cost, Pave tool, pave-under-lane, v2 plan files, 75 tests). Remaining: add a reference plan that uses temporary paving and re-check the 3-star target (see Verification). Plan below is kept for reference.
+
 **Model**
 - `src/core/geometry/polygon.ts` (new): `pointInPolygon`, `polygonArea`, `polygonBounds`, `isSimple` (rejects self-crossing), `rectPolygon(sMin, sMax, dMin, dMax)`.
 - `plan.ts`: `PavePatch { points: StationOffset[] }` (3 or more corners, in road coordinates). `PhaseControl.paving: PavePatch[]` replaces `crossovers`. Patches belong to a phase like cones do. "Add with same traffic control" and "Copy control" carry them.

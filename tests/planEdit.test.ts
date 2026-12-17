@@ -1,3 +1,4 @@
+import { rectPolygon } from '../src/core/geometry/polygon';
 import { describe, expect, it } from 'vitest';
 import { workZoneId as zid } from '../src/core/model/plan';
 import {
@@ -85,10 +86,10 @@ describe('plan editing', () => {
 
   it('adds, copies, moves and removes phases, keeping names in order', () => {
     const plan = newPlan(level01);
-    plan.phases[0].control.crossovers.push({ sMin: 500, sMax: 700 });
+    plan.phases[0].control.paving.push({ points: rectPolygon(500, 700, -6, 6) });
     const i = addPhase(plan, 0, 0);
     expect(i).toBe(1);
-    expect(plan.phases[1].control.crossovers).toEqual([{ sMin: 500, sMax: 700 }]);
+    expect(plan.phases[1].control.paving).toEqual([{ points: rectPolygon(500, 700, -6, 6) }]);
     expect(plan.phases[1].control).not.toBe(plan.phases[0].control);
     addPhase(plan);
     const ids = plan.phases.map((p) => p.id);
@@ -97,7 +98,7 @@ describe('plan editing', () => {
     expect(plan.phases.map((p) => p.id)).toEqual([ids[2], ids[0], ids[1]]);
     expect(plan.phases.map((p) => p.name)).toEqual(['Phase 1', 'Phase 2', 'Phase 3']);
     copyControl(plan, 1, 0);
-    expect(plan.phases[0].control.crossovers).toHaveLength(1);
+    expect(plan.phases[0].control.paving).toHaveLength(1);
     expect(removePhase(plan, 0)).toBe(true);
     expect(removePhase(plan, 0)).toBe(true);
     expect(removePhase(plan, 0)).toBe(false);
@@ -110,8 +111,8 @@ describe('plan editing', () => {
     addPhase(plan);
     assignZone(plan, zid('eb-widen', 0), 0); // 750 m at 60 m/day
     assignZone(plan, zid('eb-tiein', 1), 0); // 750 m at 300 m/day
-    plan.phases[0].control.crossovers.push({ sMin: 500, sMax: 700 });
-    plan.phases[1].control.crossovers.push({ sMin: 500.2, sMax: 700 }, { sMin: 1900, sMax: 2100 });
+    plan.phases[0].control.paving.push({ points: rectPolygon(500, 700, -6, 6) });
+    plan.phases[1].control.paving.push({ points: rectPolygon(500.2, 700, -6, 6) }, { points: rectPolygon(1900, 2100, -6, 6) });
     expect(phaseDays(level01, plan, 0)).toBe(13);
     expect(phaseDays(level01, plan, 1)).toBe(0);
     // One crew per work item: both halves of the widening in one phase take as long as the whole.
@@ -126,7 +127,8 @@ describe('plan editing', () => {
     const costs = fixedCosts(level01, plan);
     expect(costs.phasesWithWork).toBe(1);
     expect(costs.setup).toBe(level01.costs.setupPerPhase);
-    expect(costs.crossovers).toBe(2 * level01.costs.crossoverEach);
+    // 200 m + 200 m of 12 m: the repeat in phase 2 is built once.
+    expect(costs.paving).toBe(4800 * level01.costs.tempPavingPerSqm);
   });
 
   it('round-trips through a file and rejects bad ones', () => {

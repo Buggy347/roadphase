@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildPhaseInput, workZoneId as zid } from '../src/core/model/plan';
+import { polygonBounds } from '../src/core/geometry/polygon';
 import { phaseOfZone } from '../src/core/model/planEdit';
 import { makeConfig } from '../src/core/sim/config';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
@@ -132,19 +133,63 @@ describe('editor tools', () => {
     expect(store.phase.control.cones).toHaveLength(1);
   });
 
-  it('crossover: drag in either direction, short ones are dropped, ends can be dragged', () => {
-    drag('crossover', [800, 0], [500, 0]);
-    const xs = store.phase.control.crossovers;
-    expect(xs).toHaveLength(1);
-    expect(xs[0].sMin).toBeLessThan(xs[0].sMax);
-    expect(xs[0].sMax - xs[0].sMin).toBeGreaterThan(280);
+  it('pave: drag makes a rectangle in either direction, and a corner can be dragged', () => {
+    drag('pave', [800, 6], [500, -6]);
+    const ps = store.phase.control.paving;
+    expect(ps).toHaveLength(1);
+    const b = polygonBounds(ps[0].points);
+    expect(b.sMax - b.sMin).toBeGreaterThan(280);
+    expect(b.dMin).toBeCloseTo(-6, 1);
+    expect(b.dMax).toBeCloseTo(6, 1);
+    expect(net.surface.surfaceAt(650, 0)).toBe('temp');
 
-    drag('crossover', [1500, 0], [1505, 0]);
-    expect(store.phase.control.crossovers).toHaveLength(1);
+    const corner = ps[0].points.find((c) => c.s === b.sMax && c.d === b.dMax)!;
+    drag('pave', [corner.s, corner.d], [1000, 6]);
+    expect(polygonBounds(store.phase.control.paving[0].points).sMax).toBeGreaterThan(990);
+    expect(net.surface.surfaceAt(900, 4)).toBe('temp');
+    expect(store.canUndo).toBe(true);
+  });
 
-    drag('crossover', [store.phase.control.crossovers[0].sMax, 0], [1000, 0]);
-    expect(store.phase.control.crossovers[0].sMax).toBeGreaterThan(990);
-    expect(net.surface.surfaceAt(900, 0)).toBe('temp');
+  it('pave: clicking corners outlines a polygon, closed by the first corner or Enter', () => {
+    for (const at of [[600, -6], [900, -6], [900, 6]] as [number, number][]) {
+      expect(click('pave', at)).toBe(true);
+    }
+    expect(editor.draft).toHaveLength(3);
+    expect(store.phase.control.paving).toHaveLength(0);
+    click('pave', [600, -6]); // back on the first corner
+    expect(editor.draft).toBeNull();
+    const ps = store.phase.control.paving;
+    expect(ps).toHaveLength(1);
+    expect(ps[0].points).toHaveLength(3);
+    expect(net.surface.surfaceAt(800, -3)).toBe('temp');
+    expect(net.surface.surfaceAt(700, 4)).toBe('grass'); // outside the triangle
+
+    // Enter closes a second outline; Escape cancels another.
+    for (const at of [[1200, -6], [1400, -6], [1400, 6], [1200, 6]] as [number, number][]) click('pave', at);
+    expect(editor.finishDraft()).toBe(true);
+    expect(store.phase.control.paving).toHaveLength(2);
+    click('pave', [1600, -6]);
+    click('pave', [1700, -6]);
+    editor.cancelDrag();
+    expect(editor.draft).toBeNull();
+    expect(store.phase.control.paving).toHaveLength(2);
+  });
+
+  it('pave: a self-crossing outline is refused', () => {
+    for (const at of [[600, -6], [900, 6], [900, -6], [600, 6]] as [number, number][]) click('pave', at);
+    editor.finishDraft();
+    expect(store.phase.control.paving).toHaveLength(0);
+    expect(messages.some((m) => /crosses itself/.test(m))).toBe(true);
+  });
+
+  it('pave: right-click removes a corner, then the patch', () => {
+    for (const at of [[600, -6], [900, -6], [900, 6], [600, 6]] as [number, number][]) click('pave', at);
+    editor.finishDraft();
+    expect(store.phase.control.paving[0].points).toHaveLength(4);
+    click('pave', [900, 6], { button: 2 });
+    expect(store.phase.control.paving[0].points).toHaveLength(3);
+    click('pave', [750, -4], { button: 2 });
+    expect(store.phase.control.paving).toHaveLength(0);
   });
 
   it('Escape during a drag puts things back', () => {
@@ -159,7 +204,7 @@ describe('editor tools', () => {
 
   it('edits go to the selected phase only', () => {
     store.edit((plan) => {
-      plan.phases.push({ id: 'phase-2', name: 'Phase 2', workZoneIds: [], control: { lanes: [], cones: [], crossovers: [] } });
+      plan.phases.push({ id: 'phase-2', name: 'Phase 2', workZoneIds: [], control: { lanes: [], cones: [], paving: [] } });
     });
     store.setActive(1);
     drag('cones', [500, 14.4], [700, 10.8]);

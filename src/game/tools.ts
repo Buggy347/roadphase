@@ -1,7 +1,9 @@
 import type { Vec2 } from '../core/geometry/centerline';
 import type { StationOffset } from '../core/geometry/lanePath';
 import type { Level } from '../core/model/level';
-import { workZones, type ConeLine, type Crossover, type LaneControl, type Phase, type WorkZone } from '../core/model/plan';
+import { isSimple, pointInPolygon, polygonBounds, rectPolygon } from '../core/geometry/polygon';
+import { MAX_ABS_D, patchArea } from '../core/model/paving';
+import { workZones, type ConeLine, type LaneControl, type PavePatch, type Phase, type WorkZone } from '../core/model/plan';
 import { addSplit, assignZone, moveSplit, phaseOfZone, removeSplit } from '../core/model/planEdit';
 import type { SimConfig } from '../core/sim/config';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
@@ -10,7 +12,7 @@ import type { Camera } from '../render/camera';
 import type { PointerTool } from '../render/viewport';
 import type { PlanStore } from './store';
 
-export type ToolId = 'look' | 'split' | 'work' | 'lanes' | 'cones' | 'crossover';
+export type ToolId = 'look' | 'split' | 'work' | 'lanes' | 'cones' | 'pave';
 
 /** What the pointer is over (or dragging), for highlighting and Delete. */
 export type Target =
@@ -20,7 +22,7 @@ export type Target =
   | { kind: 'pin'; laneId: string; index: number }
   | { kind: 'lane'; laneId: string; s: number }
   | { kind: 'cone'; index: number; end: 'a' | 'b' | null }
-  | { kind: 'crossover'; index: number; end: 'sMin' | 'sMax' | null };
+  | { kind: 'pave'; index: number; corner: number | null };
 
 /** Text shown next to the pointer while dragging. */
 export interface Readout {
@@ -75,10 +77,12 @@ export const TOOL_INFO: Record<ToolId, { label: string; key: string; help: strin
     key: 'C',
     help: 'Drag to place a line of cones; traffic cannot cross it. Hold Shift for a line along the road. Drag an end to adjust it; right-click a line to remove it.',
   },
-  crossover: {
-    label: 'Crossover',
-    key: 'X',
-    help: 'Drag along the road to pave a temporary crossover through the median, then shift lanes across it. Drag an end to resize; right-click to remove.',
+  pave: {
+    label: 'Pave',
+    key: 'B',
+    help:
+      'Drag to pave a temporary rectangle, or click corners to outline any shape (click the first corner, press Enter or double-click to finish; Esc cancels). ' +
+      'Drag a corner to reshape. Right-click a corner to remove it, or inside to delete the patch. Alt turns off snapping. Paving only costs money over bare ground.',
   },
 };
 
@@ -204,17 +208,24 @@ export class Editor {
     return null;
   }
 
-  private crossoverAt(p: StationOffset): Target | null {
-    const { median } = this.level;
-    if (p.d < median.dMin - 4 || p.d > median.dMax + 4) return null;
+  private paveAt(p: StationOffset): Target | null {
     const tol = this.px(GRAB_PX);
-    const xs = this.phase.control.crossovers;
-    for (let i = xs.length - 1; i >= 0; i--) {
-      if (Math.abs(xs[i].sMin - p.s) < tol) return { kind: 'crossover', index: i, end: 'sMin' };
-      if (Math.abs(xs[i].sMax - p.s) < tol) return { kind: 'crossover', index: i, end: 'sMax' };
+    const ps = this.phase.control.paving;
+    for (let i = ps.length - 1; i >= 0; i--) {
+      let best = -1;
+      let bestDist = tol;
+      ps[i].points.forEach((c, k) => {
+        const dist = Math.hypot(c.s - p.s, c.d - p.d);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = k;
+        }
+      });
+      if (best >= 0) return { kind: 'pave', index: i, corner: best };
     }
-    for (let i = xs.length - 1; i >= 0; i--) {
-      if (p.s > Math.min(xs[i].sMin, xs[i].sMax) && p.s < Math.max(xs[i].sMin, xs[i].sMax)) return { kind: 'crossover', index: i, end: null };
+    for (let i = ps.length - 1; i >= 0; i--) {
+      const b = polygonBounds(ps[i].points);
+      if (p.s >= b.sMin && p.s <= b.sMax && p.d >= b.dMin && p.d <= b.dMax && pointInPolygon(ps[i].points, p.s, p.d)) return { kind: 'pave', index: i, corner: null };
     }
     return null;
   }
@@ -238,8 +249,8 @@ export class Editor {
         return this.pinAt(p) ?? this.laneAt(p);
       case 'cones':
         return this.coneAt(p);
-      case 'crossover':
-        return this.crossoverAt(p);
+      case 'pave':
+        return this.paveAt(p);
     }
   }
 
@@ -338,17 +349,62 @@ export class Editor {
     return { at: c.b, lines };
   }
 
-  private crossoverReadout(x: Crossover): Readout {
+  /** Lateral positions paving corners like to sit at: pavement and shoulder edges, median edges, lane edges, other corners. */
+  private paveMagnets(skip: PavePatch | null): number[] {
+    const out = this.coneMagnets();
+    out.push(this.level.median.dMin, this.level.median.dMax);
+    for (const patch of this.phase.control.paving) if (patch !== skip) for (const c of patch.points) out.push(c.d);
+    return out;
+  }
+
+  private snapPave(q: StationOffset, magnets: number[], free: boolean): StationOffset {
+    const len = this.host.net().length;
     return {
-      at: { s: x.sMax, d: this.level.median.dMax },
-      lines: [`Crossover ${fmtStation(Math.min(x.sMin, x.sMax))} to ${fmtStation(Math.max(x.sMin, x.sMax))}`, `${fmtFt(Math.abs(x.sMax - x.sMin))} · $${this.level.costs.crossoverEach.toLocaleString()} to build`],
+      s: Math.min(len, Math.max(0, free ? snapTo(q.s, 0.5) : snapStation(q.s, 25))),
+      d: Math.max(-MAX_ABS_D, Math.min(MAX_ABS_D, snapD(q.d, magnets, 0.45, free))),
     };
+  }
+
+  private paveReadout(patch: PavePatch, at: StationOffset): Readout {
+    const sqm = patchArea(this.level, this.host.store.plan, this.host.store.active, patch);
+    const sqft = mToFt(mToFt(sqm));
+    const cost = sqm * this.level.costs.tempPavingPerSqm;
+    const b = polygonBounds(patch.points);
+    return {
+      at,
+      lines: [`${fmtFt(b.sMax - b.sMin)} x ${fmtFt(b.dMax - b.dMin)}`, `${Math.round(sqft).toLocaleString()} sq ft of new paving, about $${(Math.round(cost / 100) * 100).toLocaleString()}`],
+    };
+  }
+
+  // ---------- paving outline in progress ----------
+
+  /** Corners placed so far while outlining a shape; null when not outlining. */
+  draft: StationOffset[] | null = null;
+  /** Where the pointer is, for the line from the last corner. */
+  cursor: StationOffset | null = null;
+
+  /** Close the outline being drawn (Enter, double-click, or the first corner). */
+  finishDraft(): boolean {
+    if (!this.draft) return false;
+    const points = this.draft;
+    if (points.length < 3) {
+      this.host.message('Place at least 3 corners, or press Esc to cancel.');
+      return true;
+    }
+    if (!isSimple(points)) {
+      this.host.message('The outline crosses itself. Right-click to remove the last corner, then try again.');
+      return true;
+    }
+    this.draft = null;
+    this.host.store.edit(() => this.phase.control.paving.push({ points }));
+    return true;
   }
 
   // ---------- pointer handling ----------
 
   readonly pointer: PointerTool = {
     hover: (w) => {
+      this.cursor = w && this.draft ? this.sd(w) : null;
       if (this.drag) return;
       this.hover = w ? this.targetAt(this.sd(w)) : null;
     },
@@ -374,6 +430,21 @@ export class Editor {
 
   private press(p: StationOffset, e: PointerEvent): boolean {
     const store = this.host.store;
+    if (this.draft && this.tool === 'pave') {
+      if (e.button === 2) {
+        this.draft.pop();
+        if (this.draft.length === 0) this.draft = null;
+        return true;
+      }
+      if (e.button !== 0) return false;
+      const pt = this.snapPave(p, this.paveMagnets(null), e.altKey);
+      const first = this.draft[0];
+      const last = this.draft[this.draft.length - 1];
+      if (this.draft.length >= 3 && Math.hypot(first.s - p.s, first.d - p.d) < this.px(GRAB_PX)) return this.finishDraft();
+      if (Math.hypot(last.s - pt.s, last.d - pt.d) < 0.3) return this.draft.length >= 3 ? this.finishDraft() : true;
+      this.draft.push(pt);
+      return true;
+    }
     const target = this.targetAt(p);
     this.hover = target;
     if (e.button === 2) {
@@ -511,36 +582,48 @@ export class Editor {
         );
       }
 
-      case 'crossover': {
-        const xs = this.phase.control.crossovers;
-        let x: Crossover;
-        let end: 'sMin' | 'sMax';
-        if (target?.kind === 'crossover' && target.end) {
+      case 'pave': {
+        const paving = this.phase.control.paving;
+        if (target?.kind === 'pave' && target.corner !== null) {
           store.begin();
-          x = xs[target.index];
-          end = target.end;
-        } else if (target?.kind === 'crossover') {
-          return false;
-        } else {
-          if (!this.onRoad(p)) return false;
-          store.begin();
-          const s = snapStation(p.s, 25);
-          x = { sMin: s, sMax: s };
-          xs.push(x);
-          end = 'sMax';
+          const patch = paving[target.index];
+          const k = target.corner;
+          const orig = { ...patch.points[k] };
+          const magnets = this.paveMagnets(patch);
+          return this.startDrag(
+            (q, ev) => {
+              patch.points[k] = this.snapPave(q, magnets, ev.altKey);
+              this.readout = this.paveReadout(patch, patch.points[k]);
+              store.live();
+            },
+            () => {
+              if (!isSimple(patch.points)) {
+                patch.points[k] = orig;
+                this.host.message('That would make the outline cross itself.');
+              }
+            },
+          );
         }
+        if (target?.kind === 'pave' || !this.onRoad(p)) return false;
+        // Press on bare ground: a drag makes a rectangle, a plain click starts an outline.
+        store.begin();
+        const magnets = this.paveMagnets(null);
+        const anchor = this.snapPave(p, magnets, e.altKey);
+        const patch: PavePatch = { points: rectPolygon(anchor.s, anchor.s, anchor.d, anchor.d) };
+        paving.push(patch);
         return this.startDrag(
-          (q) => {
-            x[end] = Math.min(this.host.net().length, Math.max(0, snapStation(q.s, 25)));
-            this.readout = this.crossoverReadout(x);
+          (q, ev) => {
+            const c = this.snapPave(q, magnets, ev.altKey);
+            patch.points = rectPolygon(Math.min(anchor.s, c.s), Math.max(anchor.s, c.s), Math.min(anchor.d, c.d), Math.max(anchor.d, c.d));
+            this.readout = this.paveReadout(patch, c);
             store.live();
           },
           () => {
-            const a = Math.min(x.sMin, x.sMax);
-            const b = Math.max(x.sMin, x.sMax);
-            x.sMin = a;
-            x.sMax = b;
-            if (b - a < 20) this.phase.control.crossovers = this.phase.control.crossovers.filter((c) => c !== x);
+            const b = polygonBounds(patch.points);
+            if (b.sMax - b.sMin >= 4 && b.dMax - b.dMin >= 1) return;
+            // Too small to be a rectangle: it was a click, so start outlining from here.
+            this.phase.control.paving = this.phase.control.paving.filter((x) => x !== patch);
+            this.draft = [anchor];
           },
         );
       }
@@ -572,8 +655,15 @@ export class Editor {
       case 'cone':
         store.edit(() => ctrl.cones.splice(target.index, 1));
         break;
-      case 'crossover':
-        store.edit(() => ctrl.crossovers.splice(target.index, 1));
+      case 'pave':
+        store.edit(() => {
+          const patch = ctrl.paving[target.index];
+          if (patch && target.corner !== null && patch.points.length > 3) {
+            const rest = patch.points.filter((_, i) => i !== target.corner);
+            if (isSimple(rest)) patch.points = rest;
+            else this.host.message('Removing that corner would make the outline cross itself.');
+          } else ctrl.paving.splice(target.index, 1);
+        });
         break;
       default:
         return false;
@@ -584,6 +674,8 @@ export class Editor {
 
   /** Stop a drag without keeping it (Escape). */
   cancelDrag(): void {
+    this.draft = null;
+    this.cursor = null;
     if (!this.drag) return;
     this.drag = null;
     this.onMove = null;

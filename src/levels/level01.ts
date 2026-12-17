@@ -87,7 +87,8 @@ export const level01: Level = {
   workItems: [widening(1), widening(-1), tieIn(1), tieIn(-1)],
   costs: {
     setupPerPhase: 40_000,
-    crossoverEach: 25_000,
+    // About $25k for a 300 m x 12 m crossover through the median.
+    tempPavingPerSqm: 7,
     valueOfTimePerVehHour: 20,
     designHourShare: 0.1,
   },

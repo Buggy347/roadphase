@@ -1,5 +1,5 @@
 import { Centerline } from '../geometry/centerline';
-import { SurfaceMap, type SurfacePatch } from '../geometry/crossSection';
+import { SurfaceMap, tempPatch, type TempPatch } from '../geometry/crossSection';
 import { LanePath } from '../geometry/lanePath';
 import { dirIndex, type Dir, type Level } from '../model/level';
 import type { ConeLine, PhaseInput } from '../model/plan';
@@ -7,7 +7,7 @@ import { clamp, lerp } from '../units';
 import type { SimConfig } from './config';
 
 /**
- * Compiles one phase (road, work zones, cones, lane shifts, crossovers) into
+ * Compiles one phase (road, work zones, cones, lane shifts, temporary paving) into
  * what the one-dimensional traffic simulation reads: for every lane, where it
  * is open, how fast it can be driven, where cars may change lanes, and where
  * opposing traffic has to share the pavement.
@@ -104,7 +104,7 @@ export class LaneNetwork {
   readonly speedLimit: number;
   readonly centerline: Centerline;
   readonly surface: SurfaceMap;
-  readonly crossoverPatches: SurfacePatch[];
+  readonly pavePatches: TempPatch[];
   readonly lanes: NetLane[];
   readonly lanesByDir: [number[], number[]];
   readonly zones: ConflictZone[];
@@ -124,14 +124,8 @@ export class LaneNetwork {
     this.ds = ds;
     this.speedLimit = level.speedLimit;
 
-    this.crossoverPatches = input.control.crossovers.map((c) => ({
-      sMin: Math.min(c.sMin, c.sMax),
-      sMax: Math.max(c.sMin, c.sMax),
-      dMin: level.median.dMin,
-      dMax: level.median.dMax,
-      surface: 'temp' as const,
-    }));
-    this.surface = new SurfaceMap(level.strips, [...input.builtPatches, ...this.crossoverPatches]);
+    this.pavePatches = input.control.paving.map((p) => tempPatch(p.points));
+    this.surface = new SurfaceMap(level.strips, input.builtPatches, this.pavePatches);
 
     const obstacles = sampleObstacles(input, n, ds, cfg);
     this.lanes = level.lanes.map((def, idx) => {

@@ -17,6 +17,7 @@ import {
 import { makeConfig } from '../core/sim/config';
 import { LaneNetwork } from '../core/sim/laneNetwork';
 import { Simulation } from '../core/sim/sim';
+import { groundAt, pavePolygonsUnderLane, pavingArea } from '../core/model/paving';
 import { mToFt } from '../core/units';
 import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
@@ -30,7 +31,7 @@ import { drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRende
 import { Viewport } from '../render/viewport';
 import { el, section } from '../ui/dom';
 import type { Baseline, PlanScore } from '../core/scoring/score';
-import { drawConeHandles, drawCrossoverHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
+import { drawConeHandles, drawPaveHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
 import { PlayRun } from './play';
 import { bannerText, renderPlayProgress, renderResults, starsText } from './playView';
 import { PlanStore } from './store';
@@ -48,7 +49,7 @@ const QUEUE_EDGE = 22.5;
 const STATION_EDGE = 26;
 const SPEEDS = [1, 4, 16];
 const WARM_UP = 60;
-const TOOLS: ToolId[] = ['look', 'split', 'work', 'lanes', 'cones', 'crossover'];
+const TOOLS: ToolId[] = ['look', 'split', 'work', 'lanes', 'cones', 'pave'];
 
 const fmtFt = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
 const fmtLen = (m: number): string => (mToFt(m) >= 2640 ? `${(mToFt(m) / 5280).toFixed(2)} mi` : fmtFt(m));
@@ -191,8 +192,10 @@ function describe(t: Target | null): string {
       return `Click to pin the ${laneName(t.laneId)} at ${formatStation(t.s)}, then drag to shift it.`;
     case 'cone':
       return t.end ? 'Drag to move this end of the cone line (Shift keeps it along the road). Right-click removes the line.' : 'Drag to move this cone line. Right-click removes it.';
-    case 'crossover':
-      return t.end ? 'Drag to move this end of the crossover. Right-click removes it.' : 'Crossover through the median. Drag an end to resize it; right-click removes it.';
+    case 'pave':
+      return t.corner !== null
+        ? 'Drag to move this corner of the paving. Right-click removes the corner (or the patch, if it has only three).'
+        : 'Temporary paving. Drag a corner to reshape it; right-click deletes the patch.';
   }
 }
 
@@ -363,7 +366,7 @@ function refreshPanel(): void {
       const days = phaseDays(level, plan, i);
       const ctrl = p.control;
       const bits = [plural(p.workZoneIds.length, 'work zone'), days ? plural(days, 'day') : 'no work yet'];
-      if (ctrl.crossovers.length) bits.push(plural(ctrl.crossovers.length, 'crossover'));
+      if (ctrl.paving.length) bits.push(plural(ctrl.paving.length, 'paving patch', 'paving patches'));
       const row = el(
         'div',
         { class: `phase-row${i === store.active ? ' active' : ''}`, role: 'button', tabindex: '0' },
@@ -390,7 +393,7 @@ function refreshPanel(): void {
   const parts = [
     plural(ctrl.lanes.length, 'shifted lane'),
     plural(ctrl.cones.length, 'cone line'),
-    plural(ctrl.crossovers.length, 'crossover'),
+    plural(ctrl.paving.length, 'paving patch', 'paving patches'),
   ];
   const prev = store.active - 1;
   activeBox.replaceChildren(
@@ -401,12 +404,18 @@ function refreshPanel(): void {
       ...(prev >= 0 ? [button(`Copy control from Phase ${prev + 1}`, () => store.edit((pl) => copyControl(pl, prev, store.active)))] : []),
       button('Clear control', () =>
         store.edit(() => {
-          store.phase.control = { lanes: [], cones: [], crossovers: [] };
+          store.phase.control = { lanes: [], cones: [], paving: [] };
         }),
       ),
     ),
     ...ctrl.lanes.map((lc) =>
-      el('div', { class: 'lane-row' }, `Shifted: ${laneName(lc.laneId)}`, button('Reset', () => store.edit(() => (ctrl.lanes = ctrl.lanes.filter((l) => l.laneId !== lc.laneId))))),
+      el(
+        'div',
+        { class: 'lane-row' },
+        `Shifted: ${laneName(lc.laneId)}`,
+        button('Pave under', () => paveUnderLane(lc.laneId), { title: 'Add temporary paving wherever this lane leaves existing pavement' }),
+        button('Reset', () => store.edit(() => (ctrl.lanes = ctrl.lanes.filter((l) => l.laneId !== lc.laneId)))),
+      ),
     ),
   );
 
@@ -450,7 +459,7 @@ function refreshPanel(): void {
         'tbody',
         {},
         el('tr', {}, el('th', {}, 'Phase setup'), el('td', {}, `${fixed.phasesWithWork} × ${fmtMoney(level.costs.setupPerPhase)} = ${fmtMoney(fixed.setup)}`)),
-        el('tr', {}, el('th', {}, 'Crossovers'), el('td', {}, fmtMoney(fixed.crossovers))),
+        el('tr', {}, el('th', {}, 'Temporary paving'), el('td', {}, `${Math.round(pavingArea(level, plan) * 10.7639).toLocaleString()} sq ft = ${fmtMoney(fixed.paving)}`)),
         el('tr', {}, el('th', {}, 'Construction time'), el('td', {}, plural(totalDays, 'working day'))),
       ),
     ),
@@ -480,6 +489,19 @@ function updateLive(): void {
 }
 
 // ---------- controls ----------
+
+/** One undo step: paving along a shifted lane wherever it leaves pavement. */
+function paveUnderLane(laneId: string): void {
+  const def = level.lanes.find((l) => l.id === laneId);
+  const lc = store.phase.control.lanes.find((l) => l.laneId === laneId);
+  if (!def || !lc) return;
+  const patches = pavePolygonsUnderLane(groundAt(level, store.plan, store.active), def.d, def.width, lc.handles, net.length);
+  if (patches.length === 0) {
+    message('That lane stays on pavement, so it needs no paving.');
+    return;
+  }
+  store.edit(() => store.phase.control.paving.push(...patches));
+}
 
 function setTool(t: ToolId): void {
   editor.cancelDrag();
@@ -566,6 +588,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'p' || e.key === 'P') startPlay();
   else if (e.key === 'Delete' || e.key === 'Backspace') {
     if (editor.remove()) e.preventDefault();
+  } else if (e.key === 'Enter' && editor.finishDraft()) {
+    e.preventDefault();
   } else if (e.key === 'Escape') {
     editor.cancelDrag();
     editor.hover = null;
@@ -584,8 +608,8 @@ function cursorFor(t: Target | null): string {
       return 'pointer';
     case 'split':
       return 'ew-resize';
-    case 'crossover':
-      return t.end ? 'ew-resize' : '';
+    case 'pave':
+      return t.corner !== null ? 'move' : '';
     default:
       return 'move';
   }
@@ -610,6 +634,7 @@ function draw(): void {
     tool: p ? 'look' : editor.tool,
     hover: p ? null : editor.hover,
     readout: p ? null : editor.readout,
+    draft: p || editor.tool !== 'pave' ? null : editor.draft ? { points: editor.draft, cursor: editor.cursor } : null,
   };
   const ctx = viewport.begin();
   const view = visibleRange(viewNet, cam);
@@ -626,7 +651,7 @@ function draw(): void {
     const control = store.phase.control;
     if (editor.tool === 'lanes') drawLaneGuides(ctx, net, control, st, view);
     if (editor.tool === 'cones') drawConeHandles(ctx, cl, control, st, view);
-    if (editor.tool === 'crossover') drawCrossoverHandles(ctx, cl, level, control, st, view);
+    if (editor.tool === 'pave') drawPaveHandles(ctx, cl, control, st, view);
   }
   drawLabels(ctx, cam, cl, level, view, STATION_EDGE, { workItems: !p && editor.tool === 'work', highlight: null });
   drawEditorLabels(ctx, cam, cl, st, view);
