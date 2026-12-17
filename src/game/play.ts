@@ -2,6 +2,7 @@ import type { Level } from '../core/model/level';
 import type { Plan } from '../core/model/plan';
 import {
   baselineOf,
+  noBaseline,
   baselineRun,
   phaseOutcome,
   phaseRun,
@@ -76,14 +77,14 @@ export class PlayRun {
 
   private finishAll(): PhaseRun {
     this.stage = 'done';
-    this.score = scorePlan(this.level, this.plan, this.outcomes, this.baseline ?? [0, 0]);
+    this.score = scorePlan(this.level, this.plan, this.outcomes, this.baseline ?? noBaseline());
     return this.run;
   }
 
   /** The current run has reached its end: record it and move on. */
   private next(): void {
     if (this.stage === 'baseline') {
-      this.baseline = baselineOf(this.run.result());
+      this.baseline = baselineOf(this.run.result(), this.level);
       this.onBaseline(this.baseline);
       this.stage = 'phase';
       this.index = 0;

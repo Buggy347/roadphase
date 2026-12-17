@@ -90,13 +90,15 @@ export const level01: Level = {
     // About $25k for a 300 m x 12 m crossover through the median.
     tempPavingPerSqm: 7,
     valueOfTimePerVehHour: 20,
+    // Rough: a near-miss is a small share of a crash's cost. Hard braking and forced merges are rare and matter most.
+    safetyPerEvent: { hardBraking: 8, closeFollowing: 0.4, mergeConflict: 4 },
     designHourShare: 0.1,
   },
   scoring: {
     // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts):
-    // closing the outside lanes for the tie-ins ~$277k, a three-phase staged plan
-    // $149k–183k, a well-shifted two-phase plan ~$115k (floor: $80k setup + ~$19k).
-    starCosts: [300_000, 190_000, 130_000],
+    // closing the outside lanes for the tie-ins ~$292k, a three-phase staged plan
+    // ~$192k, a well-shifted two-phase plan ~$122k (floor: $80k setup + ~$19k delay + ~$7k safety).
+    starCosts: [300_000, 200_000, 135_000],
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,

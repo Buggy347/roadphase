@@ -204,6 +204,12 @@ function parsePoint(v: unknown, where: string): { s: number; d: number } {
   return { s: v.s, d: v.d };
 }
 
+function parseSpeedLimit(c: Record<string, unknown>, where: string): { speedLimitMph?: number } {
+  if (c.speedLimitMph === undefined || c.speedLimitMph === null) return {};
+  if (!isNum(c.speedLimitMph) || c.speedLimitMph < 5 || c.speedLimitMph > 100) throw new Error(`${where}: speed limit must be between 5 and 100 mph`);
+  return { speedLimitMph: c.speedLimitMph };
+}
+
 function parsePaving(c: Record<string, unknown>, level: Level, where: string): PavePatch[] {
   // Version 1 files have crossovers {sMin, sMax}: rectangles across the median.
   if (Array.isArray(c.crossovers) && !Array.isArray(c.paving)) {
@@ -258,6 +264,7 @@ export function parsePlan(text: string, level: Level): Plan {
           return { a: parsePoint(k.a, `${where} cones`), b: parsePoint(k.b, `${where} cones`) };
         }),
         paving: parsePaving(c, level, where),
+        ...parseSpeedLimit(c, where),
       },
     };
   });

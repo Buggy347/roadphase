@@ -18,7 +18,7 @@ import { makeConfig } from '../core/sim/config';
 import { LaneNetwork } from '../core/sim/laneNetwork';
 import { Simulation } from '../core/sim/sim';
 import { groundAt, pavePolygonsUnderLane, pavingArea } from '../core/model/paving';
-import { mToFt } from '../core/units';
+import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
 import { openTextFile, saveTextFile } from '../platform/files';
@@ -408,6 +408,7 @@ function refreshPanel(): void {
         }),
       ),
     ),
+    speedLimitRow(),
     ...ctrl.lanes.map((lc) =>
       el(
         'div',
@@ -489,6 +490,23 @@ function updateLive(): void {
 }
 
 // ---------- controls ----------
+
+/** The posted limit over this phase's work stretch. Lower is safer but slower. */
+function speedLimitRow(): HTMLElement {
+  const normal = Math.round(msToMph(level.speedLimit));
+  const select = el('select', { title: 'Speed limit posted over the work zones in this phase. Lower is safer, but drivers lose more time.' });
+  const options = [normal, 55, 50, 45, 40, 35, 30, 25];
+  for (const mph of options) select.append(el('option', { value: String(mph) }, mph === normal ? `${mph} mph (normal)` : `${mph} mph`));
+  select.value = String(store.phase.control.speedLimitMph ?? normal);
+  select.addEventListener('change', () => {
+    const mph = Number(select.value);
+    store.edit(() => {
+      if (mph === normal) delete store.phase.control.speedLimitMph;
+      else store.phase.control.speedLimitMph = mph;
+    });
+  });
+  return el('div', { class: 'lane-row' }, 'Work-zone speed limit ', select);
+}
 
 /** One undo step: paving along a shifted lane wherever it leaves pavement. */
 function paveUnderLane(laneId: string): void {

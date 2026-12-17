@@ -344,7 +344,10 @@ export class Simulation {
     from.splice(veh.li, 1);
     this.reindex(veh.lane);
     const to = this.laneVeh[target];
-    to.splice(upperBound(to, veh.x), 0, veh);
+    const at = upperBound(to, veh.x);
+    const lag = at > 0 ? to[at - 1] : undefined;
+    if (lag && this.accelWith(lag, target, veh.x - veh.length - lag.x, veh.v) < -this.cfg.mergeConflictDecel) this.metrics.onMergeConflict(veh.dir);
+    to.splice(at, 0, veh);
     veh.prevLane = veh.lane;
     veh.lane = target;
     this.reindex(target);

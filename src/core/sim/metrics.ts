@@ -12,7 +12,15 @@ export interface QueueCluster {
   spill: number;
 }
 
+/** Near-miss style events, counted over the measured window. */
+export interface SafetyEvents {
+  hardBraking: number;
+  closeFollowing: number;
+  mergeConflicts: number;
+}
+
 export interface DirSummary {
+  events: SafetyEvents;
   arrivals: number;
   exits: number;
   /** veh/h leaving the road */
@@ -38,6 +46,8 @@ export interface PhaseSummary {
  * Measures a run: delay against each driver's own free-flow speed, queue
  * lengths (including traffic backed up off the map), throughput and gridlock.
  */
+const noEvents = (): SafetyEvents => ({ hardBraking: 0, closeFollowing: 0, mergeConflicts: 0 });
+
 export class Metrics {
   windowStart = 0;
   arrivals: [number, number] = [0, 0];
@@ -54,6 +64,9 @@ export class Metrics {
   private speedSum: [number, number] = [0, 0];
   private speedSamples: [number, number] = [0, 0];
   private sinceSample = 0;
+  events: [SafetyEvents, SafetyEvents] = [noEvents(), noEvents()];
+  private readonly braking = new WeakSet<Vehicle>();
+  private readonly tailgating = new WeakSet<Vehicle>();
 
   constructor(private readonly cfg: SimConfig) {}
 
@@ -66,6 +79,12 @@ export class Metrics {
     this.gridlock = [false, false];
     this.speedSum = [0, 0];
     this.speedSamples = [0, 0];
+    this.events = [noEvents(), noEvents()];
+  }
+
+  /** A lane change that made the car behind brake hard. */
+  onMergeConflict(dir: Dir): void {
+    this.events[dirIndex(dir)].mergeConflicts++;
   }
 
   onArrival(dir: Dir): void {
@@ -82,7 +101,25 @@ export class Metrics {
   }
 
   afterStep(sim: Simulation, dt: number): void {
+    const { cfg } = this;
     for (const veh of sim.vehicles) {
+      const ev = this.events[dirIndex(veh.dir)];
+      // Each event is counted once when it starts, and again only after it has ended.
+      if (veh.acc < -cfg.hardBrakeDecel) {
+        if (!this.braking.has(veh)) {
+          this.braking.add(veh);
+          ev.hardBraking++;
+        }
+      } else if (veh.acc > -cfg.hardBrakeDecel / 2) this.braking.delete(veh);
+      const lead = sim.laneVeh[veh.lane][veh.li + 1];
+      const close = lead !== undefined && veh.v >= cfg.closeFollowMinSpeed && (lead.x - lead.length - veh.x) / veh.v < cfg.closeFollowGap;
+      if (close) {
+        if (!this.tailgating.has(veh)) {
+          this.tailgating.add(veh);
+          ev.closeFollowing++;
+        }
+      } else if (!lead || veh.v < cfg.closeFollowMinSpeed || (lead.x - lead.length - veh.x) / Math.max(veh.v, 0.1) > cfg.closeFollowGap * 1.3) this.tailgating.delete(veh);
+
       const loss = dt * Math.max(0, 1 - veh.v / veh.v0);
       veh.delay += loss;
       this.delay[dirIndex(veh.dir)] += loss;
@@ -113,6 +150,7 @@ export class Metrics {
   summary(t: number): PhaseSummary {
     const duration = Math.max(1e-9, t - this.windowStart);
     const dir = (i: 0 | 1): DirSummary => ({
+      events: { ...this.events[i] },
       arrivals: this.arrivals[i],
       exits: this.exits[i],
       flowOut: (this.exits[i] / duration) * 3600,

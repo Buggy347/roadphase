@@ -80,10 +80,21 @@ export interface SimConfig {
   shoulderFactor: number;
   lateralAccel: number;
   capReference: number;
+  /** Drivers in a posted work zone run this much faster than the sign, on average. */
+  workZoneSpeedMargin: number;
   anticipationDecel: number;
   conePad: number;
   minReachOverlap: number;
   maxLcSeparation: number;
+
+  // --- safety events counted in the metrics ---
+  /** m/s^2: braking harder than this is a hard-braking event. */
+  hardBrakeDecel: number;
+  /** Seconds: a time gap shorter than this, at speed, is close following. */
+  closeFollowGap: number;
+  closeFollowMinSpeed: number;
+  /** m/s^2: a lane change that makes the car behind brake harder than this is a merge conflict. */
+  mergeConflictDecel: number;
 
   // --- shared (two-way, one lane) sections ---
   zoneClaimMargin: number;
@@ -159,10 +170,16 @@ export const DEFAULT_CONFIG: Readonly<SimConfig> = {
   shoulderFactor: 0.95,
   lateralAccel: 1.5,
   capReference: 1.05,
+  workZoneSpeedMargin: 1.08,
   anticipationDecel: 1.0,
   conePad: 0.3,
   minReachOverlap: 0.5,
   maxLcSeparation: 5.8,
+
+  hardBrakeDecel: 4.5,
+  closeFollowGap: 1.0,
+  closeFollowMinSpeed: 10,
+  mergeConflictDecel: 3.0,
 
   zoneClaimMargin: 30,
 

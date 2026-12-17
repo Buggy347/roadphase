@@ -42,6 +42,8 @@ export interface LevelCosts {
   /** Temporary pavement, build plus removal, per square meter of bare ground covered. */
   tempPavingPerSqm: number;
   valueOfTimePerVehHour: number;
+  /** What each safety event is worth, in dollars. Charged only above what today's road produces. */
+  safetyPerEvent: { hardBraking: number; closeFollowing: number; mergeConflict: number };
   /** Share of daily traffic that travels in the design hour the simulation runs. */
   designHourShare: number;
 }

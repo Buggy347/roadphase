@@ -50,7 +50,7 @@ export function renderPlayProgress(container: HTMLElement, play: PlayRun): void 
     row(
       'background:#5d6066',
       "Today's traffic",
-      play.stage === 'baseline' ? `measuring ${Math.round(play.run.progress * 100)}%` : `delay ${play.baseline?.map((b) => `${b.toFixed(0)} s`).join(' / ')} per car (not charged)`,
+      play.stage === 'baseline' ? `measuring ${Math.round(play.run.progress * 100)}%` : `delay ${play.baseline?.delay.map((b) => `${b.toFixed(0)} s`).join(' / ')} per car (not charged)`,
       play.stage === 'baseline' ? 'running' : 'done',
     ),
   );
@@ -121,6 +121,7 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
     ['Phase setup', fmtMoney(score.costs.setup)],
     ['Temporary paving', fmtMoney(score.costs.paving)],
     ['Driver delay', fmtMoney(score.costs.delay)],
+    ['Safety events', fmtMoney(score.costs.safety)],
   ];
 
   const back = el('button', { class: 'btn' }, 'Back to planning');

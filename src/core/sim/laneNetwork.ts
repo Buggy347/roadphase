@@ -1,3 +1,4 @@
+import { mphToMs } from '../units';
 import { Centerline } from '../geometry/centerline';
 import { SurfaceMap, tempPatch, type TempPatch } from '../geometry/crossSection';
 import { LanePath } from '../geometry/lanePath';
@@ -97,11 +98,26 @@ interface LaneScan {
   oppAdj: Uint8Array;
 }
 
+/** The reduced limit a phase posts over the stretch its work zones cover, or null if there is none. */
+function workZoneLimit(level: Level, input: PhaseInput, cfg: SimConfig): { v: number; sMin: number; sMax: number } | null {
+  const mph = input.control.speedLimitMph;
+  if (mph === undefined || input.activeZones.length === 0) return null;
+  const v = mphToMs(mph) * cfg.workZoneSpeedMargin;
+  if (v >= level.speedLimit) return null;
+  return {
+    v,
+    sMin: Math.min(...input.activeZones.map((z) => z.sMin)),
+    sMax: Math.max(...input.activeZones.map((z) => z.sMax)),
+  };
+}
+
 export class LaneNetwork {
   readonly length: number;
   readonly ds: number;
   readonly n: number;
   readonly speedLimit: number;
+  /** Reduced posted limit (m/s) and the stretch of road it applies to, if any. */
+  readonly zoneLimit: { v: number; sMin: number; sMax: number } | null;
   readonly centerline: Centerline;
   readonly surface: SurfaceMap;
   readonly pavePatches: TempPatch[];
@@ -123,6 +139,7 @@ export class LaneNetwork {
     this.n = n;
     this.ds = ds;
     this.speedLimit = level.speedLimit;
+    this.zoneLimit = workZoneLimit(level, input, cfg);
 
     this.pavePatches = input.control.paving.map((p) => tempPatch(p.points));
     this.surface = new SurfaceMap(level.strips, input.builtPatches, this.pavePatches);
@@ -412,6 +429,7 @@ export class LaneNetwork {
       else if (wheelL === 'grass' || wheelR === 'grass') abs = Math.min(abs, cfg.edgeDropSpeed);
       if (center === 'temp') abs = Math.min(abs, cfg.tempSurfaceSpeed);
       if (center === 'shoulder') f *= cfg.shoulderFactor;
+      if (this.zoneLimit && s >= this.zoneLimit.sMin && s <= this.zoneLimit.sMax) abs = Math.min(abs, this.zoneLimit.v);
 
       lane.cap[k] = f < 0.999 ? Math.min(abs, limit * cfg.capReference * f) : abs;
       lane.workNear[k] = sc.workNear[k];

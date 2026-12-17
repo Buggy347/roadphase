@@ -25,6 +25,8 @@ export interface PhaseControl {
   lanes: LaneControl[];
   cones: ConeLine[];
   paving: PavePatch[];
+  /** Posted limit over the work stretch, in mph. Absent means the road's normal limit. */
+  speedLimitMph?: number;
 }
 
 export interface Phase {

@@ -30,7 +30,7 @@ for (const { name, plan } of plans) {
   const t0 = performance.now();
   const score = evaluatePlan(level, plan, cfg);
   console.log(`\n== ${name}: ${score.passed ? `${score.stars} star(s)` : 'FAILED'}, total ${money(score.costs.total)} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
-  console.log(`   baseline delay EB ${score.baseline[0].toFixed(1)} s, WB ${score.baseline[1].toFixed(1)} s`);
+  console.log(`   baseline delay EB ${score.baseline.delay[0].toFixed(1)} s, WB ${score.baseline.delay[1].toFixed(1)} s`);
   for (const o of score.outcomes) {
     const d = o.summary.dirs;
     console.log(
@@ -39,6 +39,6 @@ for (const { name, plan } of plans) {
         ` | delay cost ${money(o.delayCost)}${o.problems.length ? ` | ${o.problems.join('; ')}` : ''}`,
     );
   }
-  console.log(`   setup ${money(score.costs.setup)} + paving ${money(score.costs.paving)} + delay ${money(score.costs.delay)}`);
+  console.log(`   setup ${money(score.costs.setup)} + paving ${money(score.costs.paving)} + delay ${money(score.costs.delay)} + safety ${money(score.costs.safety)}`);
   for (const p of score.problems) console.log(`   ! ${p}`);
 }

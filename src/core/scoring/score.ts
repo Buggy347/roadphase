@@ -3,7 +3,7 @@ import { buildPhaseInput, emptyControl, type Plan, type PhaseInput } from '../mo
 import { coverage, fixedCosts, phaseDays } from '../model/planEdit';
 import type { SimConfig } from '../sim/config';
 import { LaneNetwork } from '../sim/laneNetwork';
-import type { PhaseSummary } from '../sim/metrics';
+import type { PhaseSummary, SafetyEvents } from '../sim/metrics';
 import { PhaseRun, type PhaseRunOptions } from '../sim/runPhase';
 
 /**
@@ -17,7 +17,7 @@ import { PhaseRun, type PhaseRunOptions } from '../sim/runPhase';
  *   delay cost = added seconds per vehicle x daily vehicles x working days x value of time
  *
  * with daily vehicles = design-hour demand / design-hour share. The total cost
- * adds phase setup and temporary paving. A phase fails if a direction gridlocks or
+ * adds phase setup, temporary paving and safety events (hard braking, close following, forced merges) above today's road, priced per event in the level data. A phase fails if a direction gridlocks or
  * too little of its traffic gets through; a failed or incomplete plan earns no stars.
  */
 
@@ -41,10 +41,24 @@ export function playablePhases(plan: Plan): number[] {
   return plan.phases.flatMap((p, i) => (p.workZoneIds.length > 0 ? [i] : []));
 }
 
-/** Seconds of delay per vehicle the existing road causes, by direction. */
-export type Baseline = [number, number];
+/** What the existing road produces, by direction: seconds of delay per vehicle, and safety events as dollars per design hour. */
+export interface Baseline {
+  delay: [number, number];
+  safety: [number, number];
+}
 
-export const baselineOf = (summary: PhaseSummary): Baseline => [summary.dirs[0].avgDelay, summary.dirs[1].avgDelay];
+/** The events of one direction, priced per the level, as dollars per design hour. */
+export const eventValue = (level: Level, e: SafetyEvents): number =>
+  e.hardBraking * level.costs.safetyPerEvent.hardBraking +
+  e.closeFollowing * level.costs.safetyPerEvent.closeFollowing +
+  e.mergeConflicts * level.costs.safetyPerEvent.mergeConflict;
+
+export const baselineOf = (summary: PhaseSummary, level: Level): Baseline => ({
+  delay: [summary.dirs[0].avgDelay, summary.dirs[1].avgDelay],
+  safety: [eventValue(level, summary.dirs[0].events), eventValue(level, summary.dirs[1].events)],
+});
+
+export const noBaseline = (): Baseline => ({ delay: [0, 0], safety: [0, 0] });
 
 export interface PhaseOutcome {
   /** Index in plan.phases */
@@ -54,15 +68,26 @@ export interface PhaseOutcome {
   /** Seconds per vehicle above the existing road, by direction. */
   addedDelay: [number, number];
   delayCost: number;
+  /** Safety events above today's road, priced and scaled to the whole phase. */
+  safetyCost: number;
+  /** Events in the measured hour, both directions together. */
+  events: SafetyEvents;
   /** Why this phase fails, if it does. */
   problems: string[];
 }
 
 export function phaseOutcome(level: Level, plan: Plan, phase: number, summary: PhaseSummary, baseline: Baseline): PhaseOutcome {
   const days = phaseDays(level, plan, phase);
-  const addedDelay = [0, 1].map((i) => Math.max(0, summary.dirs[i].avgDelay - baseline[i])) as [number, number];
+  const addedDelay = [0, 1].map((i) => Math.max(0, summary.dirs[i].avgDelay - baseline.delay[i])) as [number, number];
   const daily = level.demand.map((d) => d / level.costs.designHourShare);
   const delayCost = addedDelay.reduce((sum, sec, i) => sum + (sec / 3600) * daily[i] * days * level.costs.valueOfTimePerVehHour, 0);
+  const hourly = [0, 1].reduce((sum, i) => sum + Math.max(0, eventValue(level, summary.dirs[i].events) - baseline.safety[i]), 0);
+  const safetyCost = (hourly / level.costs.designHourShare) * days;
+  const events: SafetyEvents = {
+    hardBraking: summary.dirs[0].events.hardBraking + summary.dirs[1].events.hardBraking,
+    closeFollowing: summary.dirs[0].events.closeFollowing + summary.dirs[1].events.closeFollowing,
+    mergeConflicts: summary.dirs[0].events.mergeConflicts + summary.dirs[1].events.mergeConflicts,
+  };
   const problems: string[] = [];
   DIRS.forEach((_, i) => {
     const d = summary.dirs[i];
@@ -70,13 +95,13 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, summary: P
     if (d.gridlock) problems.push(`${name} traffic gridlocked`);
     else if (d.throughput < level.scoring.minThroughput) problems.push(`only ${Math.floor(d.throughput * 100)}% of ${name} traffic got through`);
   });
-  return { phase, days, summary, addedDelay, delayCost: Math.round(delayCost), problems };
+  return { phase, days, summary, addedDelay, delayCost: Math.round(delayCost), safetyCost: Math.round(safetyCost), events, problems };
 }
 
 export interface PlanScore {
   outcomes: PhaseOutcome[];
   baseline: Baseline;
-  costs: { setup: number; paving: number; delay: number; total: number };
+  costs: { setup: number; paving: number; delay: number; safety: number; total: number };
   days: number;
   /** Work zones not in any phase. */
   unassigned: number;
@@ -89,7 +114,8 @@ export interface PlanScore {
 export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], baseline: Baseline): PlanScore {
   const fixed = fixedCosts(level, plan);
   const delay = outcomes.reduce((sum, o) => sum + o.delayCost, 0);
-  const total = fixed.setup + fixed.paving + delay;
+  const safety = outcomes.reduce((sum, o) => sum + o.safetyCost, 0);
+  const total = fixed.setup + fixed.paving + delay + safety;
   const cov = coverage(level, plan);
   const problems: string[] = [];
   if (outcomes.length === 0) problems.push('No phase has any work in it.');
@@ -101,7 +127,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   return {
     outcomes,
     baseline,
-    costs: { setup: fixed.setup, paving: fixed.paving, delay, total },
+    costs: { setup: fixed.setup, paving: fixed.paving, delay, safety, total },
     days: outcomes.reduce((sum, o) => sum + o.days, 0),
     unassigned: cov.unassigned.length,
     problems,
@@ -112,7 +138,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
 
 /** Score a plan without drawing anything: the baseline, then every phase with work. */
 export function evaluatePlan(level: Level, plan: Plan, cfg: SimConfig, baseline?: Baseline): PlanScore {
-  const base = baseline ?? baselineOf(baselineRun(level, cfg).finish());
+  const base = baseline ?? baselineOf(baselineRun(level, cfg).finish(), level);
   const outcomes = playablePhases(plan).map((i) => phaseOutcome(level, plan, i, phaseRun(level, plan, i, cfg).finish(), base));
   return scorePlan(level, plan, outcomes, base);
 }

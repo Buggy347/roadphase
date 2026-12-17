@@ -18,6 +18,7 @@ function summary(avgDelay: [number, number], opts: { gridlock?: boolean; through
     exits: 450,
     flowOut: 1800,
     avgDelay: avgDelay[i],
+    events: { hardBraking: 0, closeFollowing: 0, mergeConflicts: 0 },
     vehHoursDelay: 0,
     maxQueue: 0,
     throughput: opts.throughput ?? 1,
@@ -41,7 +42,7 @@ describe('phase runs', () => {
 });
 
 describe('scoring arithmetic', () => {
-  const base: Baseline = [7, 6];
+  const base: Baseline = { delay: [7, 6], safety: [0, 0] };
 
   it('charges only delay above the existing road, for every vehicle of every working day', () => {
     const plan = newPlan(level01);
@@ -105,12 +106,12 @@ describe('scoring arithmetic', () => {
 describe('level 1 star calibration', () => {
   let base: Baseline;
   beforeAll(() => {
-    base = baselineOf(baselineRun(level01, cfg).finish());
+    base = baselineOf(baselineRun(level01, cfg).finish(), level01);
   });
 
   it('the existing road has a little delay (drivers below their wished-for speed)', () => {
-    expect(base[0]).toBeGreaterThan(2);
-    expect(base[0]).toBeLessThan(15);
+    expect(base.delay[0]).toBeGreaterThan(2);
+    expect(base.delay[0]).toBeLessThan(15);
   });
 
   it('closing the outside lanes for the tie-ins passes but earns 1 star', () => {
@@ -134,7 +135,7 @@ describe('level 1 star calibration', () => {
 describe('crossover plans, scored end to end', () => {
   let base: Baseline;
   beforeAll(() => {
-    base = baselineOf(baselineRun(level01, cfg).finish());
+    base = baselineOf(baselineRun(level01, cfg).finish(), level01);
   });
 
   it('charges a crossover once even when several phases use it', () => {
@@ -144,7 +145,7 @@ describe('crossover plans, scored end to end', () => {
     expect(fixedCosts(level01, plan).paving).toBe(7200 * level01.costs.tempPavingPerSqm);
     const s = evaluatePlan(level01, plan, cfg, base);
     expect(s.costs.paving).toBe(7200 * level01.costs.tempPavingPerSqm);
-    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.delay);
+    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.delay + s.costs.safety);
   });
 
   it('runs without gridlock or collisions', () => {
@@ -166,7 +167,7 @@ describe('crossover plans, scored end to end', () => {
 
 describe('plans that build temporary paving', () => {
   it('pass, but paving the shift costs more than it saves, so the 3-star target holds', () => {
-    const base = baselineOf(baselineRun(level01, cfg).finish());
+    const base = baselineOf(baselineRun(level01, cfg).finish(), level01);
     const s = evaluatePlan(level01, level01PavedShift(), cfg, base);
     expect(s.passed).toBe(true);
     expect(s.costs.paving).toBeGreaterThan(40_000);
