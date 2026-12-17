@@ -1,0 +1,284 @@
+import type { Centerline } from '../core/geometry/centerline';
+import type { Level } from '../core/model/level';
+import { workZones, type PhaseControl, type Plan } from '../core/model/plan';
+import { phaseOfZone } from '../core/model/planEdit';
+import type { LaneNetwork } from '../core/sim/laneNetwork';
+import { formatStation } from '../render/annotations';
+import type { Camera } from '../render/camera';
+import { phaseColor, workItemColor } from '../render/colors';
+import { fillBand, type RoadView } from '../render/roadRenderer';
+import type { Readout, Target, ToolId } from './tools';
+
+/** Drawing for the editor: what is assigned where, and handles for the active tool. */
+
+const SPLIT_HALF = 23;
+const ACCENT = '#ff8a1f';
+
+export interface EditorDrawState {
+  level: Level;
+  plan: Plan;
+  active: number;
+  tool: ToolId;
+  hover: Target | null;
+  readout: Readout | null;
+}
+
+function strokeBox(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, dMin: number, dMax: number): void {
+  ctx.beginPath();
+  const pts = [cl.toWorld(a, dMin), cl.toWorld(b, dMin), cl.toWorld(b, dMax), cl.toWorld(a, dMax)];
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+  ctx.closePath();
+  ctx.stroke();
+}
+
+/** Every work zone: coloured by its phase, dashed if not yet in any phase. */
+export function drawZoneCells(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
+  const items = new Map(st.level.workItems.map((w, i) => [w.id, i]));
+  const px = 1 / view.scale;
+  ctx.save();
+  for (const z of workZones(st.level, st.plan)) {
+    const r = z.rect;
+    const a = Math.max(r.sMin, view.s0);
+    const b = Math.min(r.sMax, view.s1);
+    if (b <= a) continue;
+    const p = phaseOfZone(st.plan, z.id);
+    const hovered = st.hover?.kind === 'zone' && st.hover.id === z.id;
+    // Inset so neighbouring cells read as separate.
+    const sa = r.sMin + 1.2 * px * 2;
+    const sb = r.sMax - 1.2 * px * 2;
+    if (p === st.active) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = phaseColor(p);
+      ctx.lineWidth = 2.5 * px;
+      ctx.setLineDash([]);
+      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
+    } else if (p >= 0 && p < st.active) {
+      // Finished in an earlier phase: already drawn as built pavement, just mark whose it was.
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = phaseColor(p);
+      ctx.lineWidth = 1 * px;
+      ctx.setLineDash([2 * px, 5 * px]);
+      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
+    } else if (p >= 0) {
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = phaseColor(p);
+      fillBand(ctx, cl, a, b, r.dMin, r.dMax);
+      ctx.globalAlpha = 0.75;
+      ctx.strokeStyle = phaseColor(p);
+      ctx.lineWidth = 1.5 * px;
+      ctx.setLineDash([6 * px, 4 * px]);
+      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
+    } else {
+      ctx.globalAlpha = st.tool === 'work' ? 0.85 : 0.4;
+      ctx.strokeStyle = workItemColor(items.get(z.itemId) ?? 0);
+      ctx.lineWidth = 1.4 * px;
+      ctx.setLineDash([3 * px, 3 * px]);
+      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
+    }
+    if (hovered) {
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = '#ffffff';
+      fillBand(ctx, cl, a, b, r.dMin, r.dMax);
+    }
+  }
+  ctx.restore();
+}
+
+export function drawSplits(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
+  const px = 1 / view.scale;
+  ctx.save();
+  const line = (s: number, color: string, width: number, alpha: number): void => {
+    if (s < view.s0 || s > view.s1) return;
+    const p = cl.toWorld(s, -SPLIT_HALF);
+    const q = cl.toWorld(s, SPLIT_HALF);
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * px;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+    ctx.stroke();
+  };
+  ctx.setLineDash([5 * px, 4 * px]);
+  st.plan.splits.forEach((s, i) => {
+    const hot = st.hover?.kind === 'split' && st.hover.index === i;
+    line(s, hot ? ACCENT : '#ffffff', hot ? 3 : 1.8, hot ? 1 : 0.85);
+  });
+  if (st.hover?.kind === 'newSplit') line(st.hover.s, '#ffffff', 1.5, 0.45);
+  ctx.restore();
+}
+
+/** Lane centre lines and the pins that shape them (Lanes tool). */
+export function drawLaneGuides(ctx: CanvasRenderingContext2D, net: LaneNetwork, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
+  const cl = net.centerline;
+  const px = 1 / view.scale;
+  const a = Math.max(0, view.s0);
+  const b = Math.min(net.length, view.s1);
+  ctx.save();
+  for (const lane of net.lanes) {
+    const hot = (st.hover?.kind === 'lane' || st.hover?.kind === 'pin') && st.hover.laneId === lane.id;
+    ctx.strokeStyle = lane.dir > 0 ? '#7fd6ff' : '#ffb0d0';
+    ctx.globalAlpha = hot ? 0.95 : 0.55;
+    ctx.lineWidth = (hot ? 2.5 : 1.5) * px;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    const step = Math.max(1, 4 * px);
+    for (let s = a; s <= b; s += step) {
+      const p = cl.toWorld(s, lane.path.dAt(s));
+      if (s === a) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    // Direction arrows every so often.
+    ctx.fillStyle = ctx.strokeStyle;
+    const every = Math.max(40, 160 * px);
+    for (let s = Math.ceil(a / every) * every; s <= b; s += every) {
+      const p = cl.toWorld(s, lane.path.dAt(s));
+      const ang = cl.headingAt(s) + (lane.dir > 0 ? 0 : Math.PI) + Math.atan(lane.path.slopeAt(s) * lane.dir);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(5 * px, 0);
+      ctx.lineTo(-3 * px, -3.5 * px);
+      ctx.lineTo(-3 * px, 3.5 * px);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = 1;
+  for (const lc of control.lanes) {
+    lc.handles.forEach((h, i) => {
+      if (h.s < view.s0 || h.s > view.s1) return;
+      const hot = st.hover?.kind === 'pin' && st.hover.laneId === lc.laneId && st.hover.index === i;
+      const p = cl.toWorld(h.s, h.d);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, (hot ? 7 : 5) * px, 0, Math.PI * 2);
+      ctx.fillStyle = hot ? ACCENT : '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 1.5 * px;
+      ctx.strokeStyle = '#1b1f24';
+      ctx.stroke();
+    });
+  }
+  ctx.restore();
+}
+
+/** Handles on cone lines (Cones tool). */
+export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
+  const px = 1 / view.scale;
+  ctx.save();
+  control.cones.forEach((c, i) => {
+    const hot = st.hover?.kind === 'cone' && st.hover.index === i;
+    const p = cl.toWorld(c.a.s, c.a.d);
+    const q = cl.toWorld(c.b.s, c.b.d);
+    ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = (hot ? 3 : 1) * px;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+    ctx.stroke();
+    for (const [pt, end] of [
+      [p, 'a'],
+      [q, 'b'],
+    ] as const) {
+      const hotEnd = hot && st.hover?.kind === 'cone' && st.hover.end === end;
+      const r = (hotEnd ? 6 : 4.5) * px;
+      ctx.fillStyle = hotEnd ? ACCENT : '#ffffff';
+      ctx.fillRect(pt.x - r, pt.y - r, 2 * r, 2 * r);
+      ctx.strokeStyle = '#1b1f24';
+      ctx.lineWidth = 1.2 * px;
+      ctx.strokeRect(pt.x - r, pt.y - r, 2 * r, 2 * r);
+    }
+  });
+  ctx.restore();
+}
+
+/** Outlines and end bars of crossovers (Crossover tool). */
+export function drawCrossoverHandles(ctx: CanvasRenderingContext2D, cl: Centerline, level: Level, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
+  const px = 1 / view.scale;
+  const { dMin, dMax } = level.median;
+  ctx.save();
+  control.crossovers.forEach((x, i) => {
+    const hot = st.hover?.kind === 'crossover' && st.hover.index === i;
+    ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = 1.5 * px;
+    ctx.setLineDash([4 * px, 3 * px]);
+    strokeBox(ctx, cl, Math.min(x.sMin, x.sMax), Math.max(x.sMin, x.sMax), dMin, dMax);
+    ctx.setLineDash([]);
+    for (const end of ['sMin', 'sMax'] as const) {
+      const hotEnd = hot && st.hover?.kind === 'crossover' && st.hover.end === end;
+      const p = cl.toWorld(x[end], dMin - 1);
+      const q = cl.toWorld(x[end], dMax + 1);
+      ctx.strokeStyle = hotEnd ? ACCENT : '#ffffff';
+      ctx.lineWidth = (hotEnd ? 6 : 4) * px;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
+  });
+  ctx.restore();
+}
+
+/** Screen-space text: phase tags on zones, split stations, and the drag readout. */
+export function drawEditorLabels(ctx: CanvasRenderingContext2D, cam: Camera, cl: Centerline, st: EditorDrawState, view: RoadView): void {
+  ctx.save();
+  cam.applyScreen(ctx);
+  ctx.textBaseline = 'middle';
+  const pill = (text: string, x: number, y: number, fg: string, bg = 'rgba(15,18,22,0.82)', center = true): void => {
+    const w = ctx.measureText(text).width + 10;
+    const left = center ? x - w / 2 : x;
+    ctx.fillStyle = bg;
+    ctx.fillRect(left, y - 9, w, 18);
+    ctx.fillStyle = fg;
+    ctx.fillText(text, left + 5, y);
+  };
+
+  // Phase tags on assigned zones that are wide enough on screen. The selected
+  // phase's tags go first so they win when tags would collide.
+  ctx.font = '600 11px system-ui, sans-serif';
+  const placed: { x: number; y: number }[] = [];
+  const zones = workZones(st.level, st.plan)
+    .map((z) => ({ z, p: phaseOfZone(st.plan, z.id) }))
+    .filter(({ p }) => p >= 0)
+    .sort((u, v) => Number(v.p === st.active) - Number(u.p === st.active));
+  for (const { z, p } of zones) {
+    const a = Math.max(z.rect.sMin, view.s0 + 30 / view.scale);
+    const b = Math.min(z.rect.sMax, view.s1 - 30 / view.scale);
+    if ((b - a) * view.scale < 60) continue;
+    const at = cam.toScreen(cl.toWorld((a + b) / 2, (z.rect.dMin + z.rect.dMax) / 2));
+    if (placed.some((q) => Math.abs(q.x - at.x) < 34 && Math.abs(q.y - at.y) < 20)) continue;
+    placed.push(at);
+    pill(p < st.active ? `P${p + 1} done` : `P${p + 1}`, at.x, at.y, '#111', phaseColor(p));
+  }
+
+  // Split stations along the top edge of the road.
+  ctx.font = '11px system-ui, sans-serif';
+  for (const s of st.plan.splits) {
+    if (s < view.s0 || s > view.s1) continue;
+    const at = cam.toScreen(cl.toWorld(s, -SPLIT_HALF - 2));
+    pill(formatStation(s), at.x, at.y, '#ffffff');
+  }
+
+  if (st.readout) {
+    const at = cam.toScreen(cl.toWorld(st.readout.at.s, st.readout.at.d));
+    ctx.font = '12px system-ui, sans-serif';
+    const w = Math.max(...st.readout.lines.map((l) => ctx.measureText(l).width)) + 14;
+    const h = st.readout.lines.length * 16 + 8;
+    const x = Math.min(cam.width - w - 6, at.x + 16);
+    const y = Math.max(6, Math.min(cam.height - h - 6, at.y - h - 12));
+    ctx.fillStyle = 'rgba(15,18,22,0.9)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    st.readout.lines.forEach((l, i) => {
+      ctx.fillStyle = i === 0 ? '#ffffff' : '#c9d1da';
+      ctx.fillText(l, x + 7, y + 12 + i * 16);
+    });
+  }
+  ctx.restore();
+}

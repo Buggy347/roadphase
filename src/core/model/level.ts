@@ -1,0 +1,75 @@
+import type { Vec2 } from '../geometry/centerline';
+import type { Strip, Surface } from '../geometry/crossSection';
+
+/** Direction of travel: +1 drives toward increasing s, -1 toward decreasing s. */
+export type Dir = 1 | -1;
+export const DIRS: readonly Dir[] = [1, -1];
+/** Arrays indexed by direction use 0 for +1 and 1 for -1. */
+export const dirIndex = (dir: Dir): 0 | 1 => (dir > 0 ? 0 : 1);
+
+/** An axis-aligned rectangle in road coordinates. */
+export interface Rect {
+  sMin: number;
+  sMax: number;
+  dMin: number;
+  dMax: number;
+}
+
+/** A piece of work the project requires, e.g. "build the new eastbound lane". */
+export interface WorkItem {
+  id: string;
+  label: string;
+  dir: Dir;
+  /** The area closed to traffic while this work is under way (includes working room). */
+  footprint: Rect;
+  /** What the ground becomes once the work is done (s range taken from the work zone). */
+  result: { dMin: number; dMax: number; surface: Surface }[];
+  /** Meters of road length one crew completes per day. */
+  ratePerDay: number;
+}
+
+/** A travel lane as striped before the project starts. */
+export interface LaneDef {
+  id: string;
+  dir: Dir;
+  /** Lane center offset from the road centerline. */
+  d: number;
+  width: number;
+}
+
+export interface LevelCosts {
+  setupPerPhase: number;
+  crossoverEach: number;
+  valueOfTimePerVehHour: number;
+  /** Share of daily traffic that travels in the design hour the simulation runs. */
+  designHourShare: number;
+}
+
+export interface LevelScoring {
+  /** Highest total cost that still earns 1, 2 and 3 stars. */
+  starCosts: [number, number, number];
+  /** A phase fails if less than this share of arriving traffic gets through, in either direction. */
+  minThroughput: number;
+}
+
+export interface Level {
+  id: string;
+  name: string;
+  brief: string;
+  centerline: Vec2[];
+  strips: Strip[];
+  lanes: LaneDef[];
+  /** Display names indexed by dirIndex. */
+  directionNames: [string, string];
+  /** m/s */
+  speedLimit: number;
+  /** Design-hour demand in veh/h, indexed by dirIndex. */
+  demand: [number, number];
+  truckShare: number;
+  projectLimits: { sMin: number; sMax: number };
+  /** Lateral extent of the median, where crossovers get temporary pavement. */
+  median: { dMin: number; dMax: number };
+  workItems: WorkItem[];
+  costs: LevelCosts;
+  scoring: LevelScoring;
+}

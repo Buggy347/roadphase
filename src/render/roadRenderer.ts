@@ -1,0 +1,209 @@
+import type { Centerline } from '../core/geometry/centerline';
+import type { Rect } from '../core/model/level';
+import type { LaneNetwork, NetLane } from '../core/sim/laneNetwork';
+import type { Camera } from './camera';
+import { COLORS, stripColor, surfaceColor } from './colors';
+
+/** The part of the road on screen, as a range of s. */
+export interface RoadView {
+  s0: number;
+  s1: number;
+  /** pixels per meter */
+  scale: number;
+}
+
+export function visibleRange(net: LaneNetwork, cam: Camera, pad = 60): RoadView {
+  let s0 = Infinity;
+  let s1 = -Infinity;
+  for (const c of cam.corners()) {
+    const { s } = net.centerline.project(c);
+    s0 = Math.min(s0, s);
+    s1 = Math.max(s1, s);
+  }
+  return { s0: s0 - pad, s1: s1 + pad, scale: cam.scale };
+}
+
+/** Fill the band dMin..dMax between stations a and b (follows the centerline, so bends work). */
+export function fillBand(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, dMin: number, dMax: number): void {
+  if (b <= a) return;
+  const step = Math.max(2, (b - a) / 120);
+  ctx.beginPath();
+  for (let s = a; ; s += step) {
+    const t = Math.min(s, b);
+    const p = cl.toWorld(t, dMin);
+    if (t === a) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+    if (t >= b) break;
+  }
+  for (let s = b; ; s -= step) {
+    const t = Math.max(s, a);
+    const p = cl.toWorld(t, dMax);
+    ctx.lineTo(p.x, p.y);
+    if (t <= a) break;
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
+  const cl = net.centerline;
+  const a = Math.max(-200, view.s0);
+  const b = Math.min(net.length + 200, view.s1);
+
+  for (const st of net.level.strips) {
+    ctx.fillStyle = stripColor(st.role, st.surface);
+    fillBand(ctx, cl, a, b, st.dMin, st.dMax);
+  }
+  for (const p of net.surface.patches) {
+    ctx.fillStyle = p.surface === 'pavement' ? COLORS.newPavement : surfaceColor(p.surface);
+    fillBand(ctx, cl, Math.max(a, p.sMin), Math.min(b, p.sMax), p.dMin, p.dMax);
+  }
+  for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view);
+  drawMarkings(ctx, net, view);
+  drawCones(ctx, net, view);
+}
+
+function outlineRect(ctx: CanvasRenderingContext2D, cl: Centerline, r: Rect, view: RoadView): void {
+  const a = Math.max(r.sMin, view.s0);
+  const b = Math.min(r.sMax, view.s1);
+  if (b <= a) return;
+  ctx.beginPath();
+  for (const d of [r.dMin, r.dMax]) {
+    const p = cl.toWorld(a, d);
+    const q = cl.toWorld(b, d);
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+  }
+  for (const s of [r.sMin, r.sMax]) {
+    if (s < view.s0 || s > view.s1) continue;
+    const p = cl.toWorld(s, r.dMin);
+    const q = cl.toWorld(s, r.dMax);
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+  }
+  ctx.stroke();
+}
+
+function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, view: RoadView): void {
+  const a = Math.max(z.sMin, view.s0);
+  const b = Math.min(z.sMax, view.s1);
+  if (b <= a) return;
+  ctx.fillStyle = COLORS.workFill;
+  fillBand(ctx, cl, a, b, z.dMin, z.dMax);
+
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = COLORS.workHatch;
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  const w = z.dMax - z.dMin;
+  const start = z.sMin + Math.floor((a - w - z.sMin) / 4) * 4;
+  for (let s = start; s < b; s += 4) {
+    const p = cl.toWorld(s, z.dMin);
+    const q = cl.toWorld(s + w, z.dMax);
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // Some equipment, at fixed spots so it does not jump around while panning.
+  const mid = (z.dMin + z.dMax) / 2;
+  for (let s = z.sMin + 70; s < z.sMax - 20; s += 160) {
+    if (s < a - 10 || s > b + 10) continue;
+    const p = cl.toWorld(s, mid);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(cl.headingAt(s));
+    ctx.fillStyle = COLORS.equipment;
+    ctx.fillRect(-4, -1.4, 8, 2.8);
+    ctx.fillStyle = COLORS.equipmentDark;
+    ctx.fillRect(1.5, -1.1, 2, 2.2);
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = COLORS.workEdge;
+  ctx.lineWidth = Math.max(0.2, 1.2 / view.scale);
+  outlineRect(ctx, cl, z, view);
+}
+
+/**
+ * Lane lines follow the lane paths of this phase: dashed white between lanes
+ * of one direction, solid white on the right edge, solid yellow on the left.
+ */
+function drawMarkings(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
+  const k0 = net.kOfS(view.s0);
+  const k1 = net.kOfS(view.s1);
+  const ds = net.ds;
+  ctx.save();
+  ctx.lineWidth = Math.max(0.15, 1.4 / view.scale);
+  const adjacent = (lane: NetLane, other: NetLane | null, k: number, d: number): boolean =>
+    !!other && other.open[k] === 1 && Math.abs(d - other.path.dAt(k * ds)) <= lane.width * 1.6;
+
+  for (const lane of net.lanes) {
+    const right = lane.right >= 0 ? net.lanes[lane.right] : null;
+    const left = lane.left >= 0 ? net.lanes[lane.left] : null;
+    const half = (lane.width / 2) * lane.dir;
+
+    ctx.setLineDash([]);
+    ctx.strokeStyle = COLORS.white;
+    strokeRuns(ctx, net, k0, k1, (k) => {
+      const d = lane.path.dAt(k * ds);
+      return lane.open[k] && !adjacent(lane, right, k, d) ? d + half : null;
+    });
+    ctx.strokeStyle = COLORS.yellow;
+    strokeRuns(ctx, net, k0, k1, (k) => {
+      const d = lane.path.dAt(k * ds);
+      return lane.open[k] && !adjacent(lane, left, k, d) ? d - half : null;
+    });
+    if (right) {
+      ctx.setLineDash([3, 9]);
+      ctx.strokeStyle = COLORS.white;
+      strokeRuns(ctx, net, k0, k1, (k) => {
+        const d = lane.path.dAt(k * ds);
+        return lane.open[k] && adjacent(lane, right, k, d) ? (d + right.path.dAt(k * ds)) / 2 : null;
+      });
+    }
+  }
+  ctx.restore();
+}
+
+/** Stroke a line at offset d(k), broken wherever d(k) is null. */
+function strokeRuns(ctx: CanvasRenderingContext2D, net: LaneNetwork, k0: number, k1: number, dOf: (k: number) => number | null): void {
+  const cl = net.centerline;
+  ctx.beginPath();
+  let drawing = false;
+  for (let k = k0; k <= k1; k++) {
+    const d = dOf(k);
+    if (d === null) {
+      drawing = false;
+      continue;
+    }
+    const p = cl.toWorld(k * net.ds, d);
+    if (drawing) ctx.lineTo(p.x, p.y);
+    else ctx.moveTo(p.x, p.y);
+    drawing = true;
+  }
+  ctx.stroke();
+}
+
+function drawCones(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
+  const cl = net.centerline;
+  const r = Math.max(0.3, 1.8 / view.scale);
+  const spacing = Math.max(6, 9 / view.scale);
+  ctx.fillStyle = COLORS.cone;
+  ctx.beginPath();
+  for (const c of net.input.control.cones) {
+    const len = Math.hypot(c.b.s - c.a.s, c.b.d - c.a.d);
+    const n = Math.max(1, Math.round(len / spacing));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const s = c.a.s + (c.b.s - c.a.s) * t;
+      if (s < view.s0 || s > view.s1) continue;
+      const p = cl.toWorld(s, c.a.d + (c.b.d - c.a.d) * t);
+      ctx.moveTo(p.x + r, p.y);
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    }
+  }
+  ctx.fill();
+}

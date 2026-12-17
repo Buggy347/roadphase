@@ -1,0 +1,103 @@
+import type { Strip, StripRole, Surface } from '../core/geometry/crossSection';
+import type { Dir, Level, WorkItem } from '../core/model/level';
+import { mphToMs } from '../core/units';
+
+/**
+ * Level 1: widen a straight four-lane divided highway to six lanes by adding
+ * a lane on the outside of each direction.
+ *
+ * Eastbound drives toward +s on the positive-d side; westbound toward -s on the
+ * negative-d side. The road is 2.6 km long; the project covers the middle 1.5 km,
+ * leaving room on each end for queues to form in view.
+ */
+
+const LENGTH = 2600;
+export const LEVEL01_PROJECT = { sMin: 550, sMax: 2050 };
+
+/** One side of the cross-section, from the centerline outward (meters). */
+const HALF: { from: number; to: number; surface: Surface; role: StripRole }[] = [
+  { from: 0, to: 6.0, surface: 'grass', role: 'median' },
+  { from: 6.0, to: 7.2, surface: 'shoulder', role: 'shoulder' },
+  { from: 7.2, to: 14.4, surface: 'pavement', role: 'lane' },
+  { from: 14.4, to: 17.4, surface: 'shoulder', role: 'shoulder' },
+  { from: 17.4, to: 21.0, surface: 'grass', role: 'unbuilt' },
+  { from: 21.0, to: 45.0, surface: 'grass', role: 'verge' },
+];
+
+const strips: Strip[] = [
+  ...HALF.map((h) => ({ dMin: h.from, dMax: h.to, surface: h.surface, role: h.role })),
+  ...HALF.map((h) => ({ dMin: -h.to, dMax: -h.from, surface: h.surface, role: h.role })),
+];
+
+/** A lateral band measured outward from the centerline on the given direction's side. */
+const band = (from: number, to: number, dir: Dir): { dMin: number; dMax: number } =>
+  dir > 0 ? { dMin: from, dMax: to } : { dMin: -to, dMax: -from };
+
+function widening(dir: Dir): WorkItem {
+  const name = dir > 0 ? 'eastbound' : 'westbound';
+  return {
+    id: dir > 0 ? 'eb-widen' : 'wb-widen',
+    label: `Build new ${name} lane`,
+    dir,
+    // The new lane and shoulder, plus 0.6 m of working room into the existing outside lane.
+    footprint: { ...LEVEL01_PROJECT, ...band(13.8, 21.0, dir) },
+    result: [
+      { ...band(14.4, 18.0, dir), surface: 'pavement' },
+      { ...band(18.0, 21.0, dir), surface: 'shoulder' },
+    ],
+    ratePerDay: 60,
+  };
+}
+
+function tieIn(dir: Dir): WorkItem {
+  const name = dir > 0 ? 'eastbound' : 'westbound';
+  return {
+    id: dir > 0 ? 'eb-tiein' : 'wb-tiein',
+    label: `Tie in and resurface ${name} outside lane`,
+    dir,
+    footprint: { ...LEVEL01_PROJECT, ...band(10.5, 14.7, dir) },
+    result: [{ ...band(10.8, 14.4, dir), surface: 'pavement' }],
+    ratePerDay: 300,
+  };
+}
+
+export const level01: Level = {
+  id: 'level01',
+  name: 'Level 1: Add a lane',
+  brief:
+    'Widen this four-lane divided highway to six lanes: build a new outside lane in each direction, ' +
+    'then tie it in to the existing pavement. Keep the traffic moving while you do it.',
+  centerline: [
+    { x: 0, y: 0 },
+    { x: LENGTH, y: 0 },
+  ],
+  strips,
+  lanes: [
+    { id: 'eb-in', dir: 1, d: 9.0, width: 3.6 },
+    { id: 'eb-out', dir: 1, d: 12.6, width: 3.6 },
+    { id: 'wb-in', dir: -1, d: -9.0, width: 3.6 },
+    { id: 'wb-out', dir: -1, d: -12.6, width: 3.6 },
+  ],
+  directionNames: ['Eastbound', 'Westbound'],
+  speedLimit: mphToMs(65),
+  demand: [1850, 1800],
+  truckShare: 0.08,
+  projectLimits: LEVEL01_PROJECT,
+  median: { dMin: -6.0, dMax: 6.0 },
+  workItems: [widening(1), widening(-1), tieIn(1), tieIn(-1)],
+  costs: {
+    setupPerPhase: 40_000,
+    crossoverEach: 25_000,
+    valueOfTimePerVehHour: 20,
+    designHourShare: 0.1,
+  },
+  scoring: {
+    // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts):
+    // closing the outside lanes for the tie-ins ~$277k, a three-phase staged plan
+    // $149k–183k, a well-shifted two-phase plan ~$115k (floor: $80k setup + ~$19k).
+    starCosts: [300_000, 190_000, 130_000],
+    // A lane closure at peak still passes ~75% (the queue is charged as delay);
+    // below this, traffic is not really getting through.
+    minThroughput: 0.6,
+  },
+};

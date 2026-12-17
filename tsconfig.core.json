@@ -1,0 +1,9 @@
+{
+  "//": "Type-checks the game logic with no DOM types, so the simulation can never come to depend on the browser.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/core", "src/levels"]
+}

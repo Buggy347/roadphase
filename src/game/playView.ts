@@ -1,0 +1,144 @@
+import type { Level } from '../core/model/level';
+import type { Plan } from '../core/model/plan';
+import type { PhaseOutcome, PlanScore } from '../core/scoring/score';
+import { mToFt } from '../core/units';
+import { phaseColor } from '../render/colors';
+import { el } from '../ui/dom';
+import type { PlayRun } from './play';
+
+/** DOM for playing a plan: progress in the side panel, a banner, and the results card. */
+
+const fmtFt = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
+const fmtLen = (m: number): string => (m <= 0 ? '–' : mToFt(m) >= 2640 ? `${(mToFt(m) / 5280).toFixed(2)} mi` : fmtFt(m));
+const fmtMoney = (n: number): string => `$${Math.round(n).toLocaleString()}`;
+const fmtK = (n: number): string => `$${Math.round(n / 1000)}k`;
+const fmtClock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+export function starsText(stars: number): string {
+  return '★'.repeat(stars) + '☆'.repeat(3 - stars);
+}
+
+/** One line for a finished phase: added delay, queues, cost. */
+function outcomeLine(o: PhaseOutcome): string {
+  const d = o.summary.dirs;
+  const queue = Math.max(d[0].maxQueue, d[1].maxQueue);
+  const q = queue > 0 ? `longest queue ${fmtLen(queue)}` : 'no queue';
+  return `+${Math.round(o.addedDelay[0])} s / +${Math.round(o.addedDelay[1])} s per car · ${q} · ${fmtMoney(o.delayCost)}`;
+}
+
+/** Where the play is up to, in words, for the banner over the road. */
+export function bannerText(play: PlayRun): string {
+  if (play.stage === 'baseline') return `Measuring today's traffic for comparison… ${Math.round(play.run.progress * 100)}%`;
+  if (play.stage === 'done') return 'Done';
+  const name = play.plan.phases[play.order[play.index]].name;
+  const of = `${name} (${play.index + 1} of ${play.order.length})`;
+  const run = play.run;
+  if (run.warmingUp) return `${of}: filling the road with traffic… ${Math.round((run.sim.steps / run.warmSteps) * 100)}%`;
+  const measured = (run.sim.steps - run.warmSteps) * run.cfg.dt;
+  const total = (run.totalSteps - run.warmSteps) * run.cfg.dt;
+  return `${of}: design hour, ${fmtClock(measured)} of ${fmtClock(total)}${play.skipping ? ' (skipping)' : ''}`;
+}
+
+/** Progress for the side panel: the comparison run, then each phase. */
+export function renderPlayProgress(container: HTMLElement, play: PlayRun): void {
+  const rows: HTMLElement[] = [];
+  const row = (swatch: string, title: string, status: string, cls: string): HTMLElement =>
+    el('div', { class: `play-row ${cls}` }, el('span', { class: 'swatch', style: swatch }), el('span', { class: 'grow' }, el('b', {}, title), el('br'), el('span', { class: 'muted' }, status)));
+
+  rows.push(
+    row(
+      'background:#5d6066',
+      "Today's traffic",
+      play.stage === 'baseline' ? `measuring ${Math.round(play.run.progress * 100)}%` : `delay ${play.baseline?.map((b) => `${b.toFixed(0)} s`).join(' / ')} per car (not charged)`,
+      play.stage === 'baseline' ? 'running' : 'done',
+    ),
+  );
+  play.order.forEach((p, i) => {
+    const phase = play.plan.phases[p];
+    const done = play.outcomes.find((o) => o.phase === p);
+    const running = play.stage === 'phase' && play.index === i;
+    const status = done
+      ? `${done.problems.length ? '✗ ' : '✓ '}${outcomeLine(done)}`
+      : running
+        ? `${play.run.warmingUp ? 'filling the road' : 'measuring'} ${Math.round(play.run.progress * 100)}%`
+        : 'waiting';
+    rows.push(row(`background:${phaseColor(p)}`, phase.name, status, done ? (done.problems.length ? 'failed' : 'done') : running ? 'running' : 'waiting'));
+  });
+  const skipped = play.plan.phases.length - play.order.length;
+  if (skipped > 0) rows.push(el('p', { class: 'muted' }, `${plural(skipped, 'phase')} with no work ${skipped === 1 ? 'is' : 'are'} skipped.`));
+  container.replaceChildren(...rows);
+}
+
+/** The results card shown over the road when a play finishes. */
+export function renderResults(level: Level, plan: Plan, score: PlanScore, best: { stars: number; total: number } | null, actions: { back: () => void; again: () => void }): HTMLElement {
+  const [one, two, three] = level.scoring.starCosts;
+  const title = score.passed ? (score.stars > 0 ? 'Project complete' : 'Project complete, but too costly for a star') : score.unassigned > 0 ? 'Project not finished' : 'Plan failed';
+
+  const dirs = level.directionNames.map((n) => n.slice(0, 1) + 'B');
+  const pair = (f: (i: 0 | 1) => string, bad?: (i: 0 | 1) => boolean): HTMLElement[] =>
+    [0, 1].map((i) => el('td', { class: bad?.(i as 0 | 1) ? 'bad' : '' }, f(i as 0 | 1)));
+  const table = el(
+    'table',
+    { class: 'readout results-table' },
+    el(
+      'thead',
+      {},
+      el(
+        'tr',
+        {},
+        el('th', {}, 'Phase'),
+        el('th', {}, 'Days'),
+        ...dirs.map((d) => el('th', {}, `Delay ${d}`)),
+        ...dirs.map((d) => el('th', {}, `Queue ${d}`)),
+        ...dirs.map((d) => el('th', {}, `Through ${d}`)),
+        el('th', {}, 'Delay cost'),
+      ),
+    ),
+    el(
+      'tbody',
+      {},
+      ...score.outcomes.map((o) => {
+        const d = o.summary.dirs;
+        return el(
+          'tr',
+          {},
+          el('th', {}, el('span', { class: 'swatch', style: `background:${phaseColor(o.phase)}` }), ` ${plan.phases[o.phase].name}`),
+          el('td', {}, `${o.days}`),
+          ...pair((i) => `+${Math.round(o.addedDelay[i])} s`),
+          ...pair((i) => fmtLen(d[i].maxQueue)),
+          ...pair(
+            (i) => (d[i].gridlock ? 'GRIDLOCK' : `${Math.floor(d[i].throughput * 100)}%`),
+            (i) => d[i].gridlock || d[i].throughput < level.scoring.minThroughput,
+          ),
+          el('td', {}, fmtMoney(o.delayCost)),
+        );
+      }),
+    ),
+  );
+
+  const costRows: [string, string][] = [
+    ['Phase setup', fmtMoney(score.costs.setup)],
+    ['Crossovers', fmtMoney(score.costs.crossovers)],
+    ['Driver delay', fmtMoney(score.costs.delay)],
+  ];
+
+  const back = el('button', { class: 'btn' }, 'Back to planning');
+  back.addEventListener('click', actions.back);
+  const again = el('button', { class: 'btn' }, 'Watch again');
+  again.addEventListener('click', actions.again);
+
+  return el(
+    'div',
+    { class: 'results' },
+    el('div', { class: `stars${score.passed ? '' : ' none'}` }, starsText(score.stars)),
+    el('h2', {}, title),
+    el('div', { class: 'total' }, fmtMoney(score.costs.total), el('span', { class: 'muted' }, ` total · ${plural(score.days, 'working day')}`)),
+    el('table', { class: 'facts' }, el('tbody', {}, ...costRows.map(([k, v]) => el('tr', {}, el('th', {}, k), el('td', {}, v))))),
+    el('p', { class: 'muted' }, `★ up to ${fmtK(one)} · ★★ up to ${fmtK(two)} · ★★★ up to ${fmtK(three)}. Delay is counted above what today's road already causes, for every vehicle on every working day.`),
+    ...(score.problems.length ? [el('ul', { class: 'problems' }, ...score.problems.map((p) => el('li', {}, p)))] : []),
+    score.outcomes.length ? table : el('p', {}, 'Nothing was played.'),
+    ...(best ? [el('p', { class: 'muted' }, `Your best on this level: ${starsText(best.stars)} ${fmtMoney(best.total)}`)] : []),
+    el('div', { class: 'row' }, back, again),
+  );
+}

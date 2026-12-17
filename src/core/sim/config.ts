@@ -1,0 +1,176 @@
+import { mphToMs } from '../units';
+
+/**
+ * Every tunable number in the traffic model. SI units (m, s, m/s, m/s^2).
+ * Getting the traffic to "feel right" is mostly editing this object.
+ */
+export interface SimConfig {
+  /** Bumped whenever a live setting changes, so running vehicles pick it up. */
+  revision: number;
+  dt: number;
+  /** Spacing of the precomputed lane samples along the road. */
+  sampleSpacing: number;
+
+  // --- vehicles and drivers (Intelligent Driver Model) ---
+  carLength: number;
+  truckLength: number;
+  minGap: number;
+  headwayMean: number;
+  headwaySpread: number;
+  truckHeadwayExtra: number;
+  carAccel: number;
+  carDecel: number;
+  truckAccel: number;
+  truckDecel: number;
+  maxDecel: number;
+  /** Desired speed as a multiple of the speed limit. */
+  speedFactorMean: number;
+  speedFactorSd: number;
+  truckSpeedFactor: number;
+
+  // --- lane changing (MOBIL plus forced merges) ---
+  politeness: number;
+  lcThreshold: number;
+  keepRightBias: number;
+  safeDecel: number;
+  mandatorySafeDecel: number;
+  minLcGap: number;
+  stuckMinGap: number;
+  lcCooldown: number;
+  /** Seconds a lane change takes on screen (display only). */
+  lcDuration: number;
+  /** Share of drivers who slow down to let a merging car in. */
+  cooperativeShare: number;
+  /** Share of drivers who wait until late to merge out of a closing lane. */
+  lateMergerShare: number;
+  yieldRange: number;
+  yieldRequestDistance: number;
+  yieldMaxDecel: number;
+  syncDistance: number;
+  syncGap: number;
+  syncMaxDecel: number;
+
+  // --- perception of lane closures ---
+  /** Cone tapers come with warning: drivers know to merge from this far out. */
+  conePerceive: number;
+  coneSight: number;
+  /** A work zone with no cones in front of it: drivers notice it late. */
+  workPerceive: number;
+  workSight: number;
+  /** Two lanes converging into one (from a lane shift). */
+  mergePerceive: number;
+  mergeSight: number;
+  minPerceive: number;
+  stopBuffer: number;
+
+  // --- what the road geometry does to speed ---
+  minPassWidth: number;
+  fullLaneWidth: number;
+  narrowestFactor: number;
+  shyDistance: number;
+  zeroClearanceFactor: number;
+  workZoneHeadwayFactor: number;
+  workInfluence: number;
+  opposingFactor: number;
+  opposingShy: number;
+  conflictOverlap: number;
+  grassSpeed: number;
+  edgeDropSpeed: number;
+  tempSurfaceSpeed: number;
+  shoulderFactor: number;
+  lateralAccel: number;
+  capReference: number;
+  anticipationDecel: number;
+  conePad: number;
+  minReachOverlap: number;
+  maxLcSeparation: number;
+
+  // --- shared (two-way, one lane) sections ---
+  zoneClaimMargin: number;
+
+  // --- measurement ---
+  queueSpeed: number;
+  queueJoinGap: number;
+  queueMinVehicles: number;
+  gridlockTime: number;
+  spillSpacing: number;
+}
+
+export const DEFAULT_CONFIG: Readonly<SimConfig> = {
+  revision: 0,
+  dt: 0.1,
+  sampleSpacing: 2,
+
+  carLength: 4.6,
+  truckLength: 16.5,
+  minGap: 2.0,
+  headwayMean: 1.2,
+  headwaySpread: 0.3,
+  truckHeadwayExtra: 0.3,
+  carAccel: 1.6,
+  carDecel: 2.2,
+  truckAccel: 0.7,
+  truckDecel: 1.6,
+  maxDecel: 8,
+  speedFactorMean: 1.05,
+  speedFactorSd: 0.07,
+  truckSpeedFactor: 0.9,
+
+  politeness: 0.3,
+  lcThreshold: 0.25,
+  keepRightBias: 0.15,
+  safeDecel: 3.0,
+  mandatorySafeDecel: 5.0,
+  minLcGap: 2.0,
+  stuckMinGap: 0.5,
+  lcCooldown: 4,
+  lcDuration: 2.5,
+  cooperativeShare: 0.6,
+  lateMergerShare: 0.3,
+  yieldRange: 40,
+  yieldRequestDistance: 200,
+  yieldMaxDecel: 3,
+  syncDistance: 120,
+  syncGap: 8,
+  syncMaxDecel: 2.5,
+
+  conePerceive: 450,
+  coneSight: 700,
+  workPerceive: 90,
+  workSight: 200,
+  mergePerceive: 250,
+  mergeSight: 400,
+  minPerceive: 30,
+  stopBuffer: 0.5,
+
+  minPassWidth: 2.4,
+  fullLaneWidth: 3.5,
+  narrowestFactor: 0.65,
+  shyDistance: 1.8,
+  zeroClearanceFactor: 0.82,
+  workZoneHeadwayFactor: 1.15,
+  workInfluence: 3.0,
+  opposingFactor: 0.85,
+  opposingShy: 1.2,
+  conflictOverlap: 0.9,
+  grassSpeed: mphToMs(15),
+  edgeDropSpeed: mphToMs(35),
+  tempSurfaceSpeed: mphToMs(45),
+  shoulderFactor: 0.95,
+  lateralAccel: 1.5,
+  capReference: 1.05,
+  anticipationDecel: 1.0,
+  conePad: 0.3,
+  minReachOverlap: 0.5,
+  maxLcSeparation: 5.8,
+
+  zoneClaimMargin: 30,
+
+  queueSpeed: 5,
+  queueJoinGap: 40,
+  queueMinVehicles: 3,
+  gridlockTime: 180,
+  spillSpacing: 7.5,
+};
+
+export const makeConfig = (overrides: Partial<SimConfig> = {}): SimConfig => ({ ...DEFAULT_CONFIG, ...overrides });

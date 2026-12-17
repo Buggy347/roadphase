@@ -1,0 +1,81 @@
+# Road Work Zone
+
+A 2D top-down puzzle game about phasing road construction and managing traffic around it.
+You plan the work and the traffic control; simulated traffic shows you how it went.
+
+## Running it
+
+```
+npm install
+npm run dev        # game: http://localhost:5173/   sandbox: http://localhost:5173/sandbox.html
+npm test           # geometry, plan model and editing, editor tools, lane network, traffic calibration
+npm run sim        # headless runs of every sandbox scenario
+npm run sim -- closure-cones --eb 2600 --seed 3
+npm run inspect -- crossover --t 400
+npm run score      # score the reference plans exactly as the Play button does
+npm run score -- my-plan.json   # ...or a plan saved from the game
+npm run build      # type-checks (including a DOM-free check of src/core) and builds to dist/
+```
+
+Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
+
+## The editor (game page)
+
+| Tool | Key | What it does |
+| --- | --- | --- |
+| Look | V | Pan and zoom only |
+| Split | S | Click inside the project to split it into segments; drag to move; right-click/Delete removes |
+| Work | W | Click or drag across work zones to put them in the selected phase (click again to take out) |
+| Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping) |
+| Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust |
+| Crossover | X | Drag along the road to pave a median crossover; drag ends to resize |
+
+Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+Y undo and redo,
+Escape cancels a drag. Live traffic restarts (same random seed) after each edit and runs the selected phase.
+The plan autosaves to browser storage (`src/platform/storage.ts`) and can be saved to and opened from a JSON file.
+
+## Playing and scoring
+
+**Play plan** (P) measures today's road once for comparison, then runs every phase that has work in it.
+Each phase gets a 5-minute warm-up (fast-forwarded) and a measured 15-minute design hour, watched at 1×/4×/16×
+or skipped. Watching or skipping gives the same result, which matches `npm run score`.
+
+- Phase length: each work item has one crew, so an item's zones in a phase are built one after another,
+  while different items run side by side. Splitting work into more segments never makes it faster.
+- Delay cost = (delay per vehicle above today's road) × daily vehicles (design hour ÷ design-hour share)
+  × working days × value of time. Total = delay + $ setup per phase with work + $ per distinct crossover.
+- A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).
+  A failed or unfinished plan earns no stars; otherwise stars come from the total cost (level data).
+- Level 1 stars were calibrated on the reference plans in `tests/fixtures/level01Plans.ts`
+  (1 star ≈ $277k, 2 stars ≈ $183k, 3 stars ≈ $115k) and are checked in `tests/score.test.ts`.
+
+## URL options
+
+`sandbox.html?scenario=crossover&warm=600&s=700&zoom=6&speed=16&paused=1`
+`index.html?tool=lanes&phase=2&s=700&zoom=4&warm=300&paused=1` (dev builds also take `example=1`, which loads the example plan)
+`index.html?play=1&watch=600` starts playing and plays 600 watched seconds; `index.html?results=1` plays to the end at once
+
+- `warm`: seconds to simulate before showing
+- `s`: station (m along the road) to centre on
+- `zoom`: pixels per meter
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `src/core/geometry` | Centerline polyline, (s, d) road coordinates, lane paths, surfaces |
+| `src/core/model` | Level and plan data types, plan editing operations, plan files |
+| `src/core/sim` | Lane network compiler, IDM + MOBIL traffic simulation, metrics, stepwise phase runs |
+| `src/core/scoring` | Turning phase runs into costs, pass/fail and stars |
+| `src/levels` | Level data and the sandbox scenarios |
+| `src/render` | Canvas drawing: road, traffic, planned work and stationing, overview strip, pan/zoom viewport |
+| `src/game` | The game page: plan store with undo, editor tools, editor overlay, play controller and results |
+| `src/platform` | Storage and file open/save, the parts a desktop build replaces |
+| `src/sandbox` | The traffic-tuning sandbox page |
+| `src/ui` | Shared page styles and DOM helpers |
+| `scripts` | Headless runner and inspector |
+
+`src/core` never touches the DOM (`tsconfig.core.json` enforces it), so the simulation runs the same in
+tests, in the browser, and later inside Electron or Tauri.
+
+All traffic tuning numbers live in `src/core/sim/config.ts`.

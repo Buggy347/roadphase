@@ -1,0 +1,177 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { buildPhaseInput, workZoneId as zid } from '../src/core/model/plan';
+import { phaseOfZone } from '../src/core/model/planEdit';
+import { makeConfig } from '../src/core/sim/config';
+import { LaneNetwork } from '../src/core/sim/laneNetwork';
+import { ftToM } from '../src/core/units';
+import { PlanStore } from '../src/game/store';
+import { Editor, type ToolId } from '../src/game/tools';
+import { level01 } from '../src/levels/level01';
+import { memoryStore } from '../src/platform/storage';
+import { Camera } from '../src/render/camera';
+
+/**
+ * Drives the editor tools with synthetic pointer events. Level 1 is straight
+ * along +x, so world (x, y) is road (s, d).
+ */
+
+const cfg = makeConfig();
+let store: PlanStore;
+let editor: Editor;
+let net: LaneNetwork;
+let messages: string[];
+
+const ev = (opts: Partial<PointerEvent> = {}): PointerEvent => ({ button: 0, shiftKey: false, altKey: false, ...opts }) as PointerEvent;
+
+function drag(tool: ToolId, from: [number, number], to: [number, number], opts: Partial<PointerEvent> = {}): boolean {
+  editor.tool = tool;
+  const took = editor.pointer.down!({ x: from[0], y: from[1] }, ev(opts));
+  if (!took) return false;
+  // A few intermediate moves, as a real drag would send.
+  for (const t of [0.25, 0.5, 0.75, 1]) {
+    editor.pointer.drag!({ x: from[0] + (to[0] - from[0]) * t, y: from[1] + (to[1] - from[1]) * t }, ev(opts));
+  }
+  editor.pointer.up!({ x: to[0], y: to[1] }, ev(opts));
+  return true;
+}
+
+const click = (tool: ToolId, at: [number, number], opts: Partial<PointerEvent> = {}): boolean => drag(tool, at, at, opts);
+
+beforeEach(() => {
+  store = new PlanStore(level01, memoryStore());
+  const cam = new Camera();
+  cam.scale = 4;
+  messages = [];
+  const rebuild = (): LaneNetwork => new LaneNetwork(level01, buildPhaseInput(level01, store.plan, store.active), cfg);
+  net = rebuild();
+  store.subscribe(() => (net = rebuild()));
+  editor = new Editor({ level: level01, cfg, store, cam, net: () => net, message: (m) => messages.push(m) });
+});
+
+describe('editor tools', () => {
+  it('split: click adds a split on a 25 ft grid, drag moves it, right-click removes it, all undoable', () => {
+    expect(click('split', [1000, 0])).toBe(true);
+    expect(store.plan.splits).toHaveLength(1);
+    expect(store.plan.splits[0]).toBeCloseTo(ftToM(3275), 5);
+
+    drag('split', [store.plan.splits[0], 5], [1200, 5]);
+    expect(store.plan.splits).toHaveLength(1);
+    expect(Math.abs(store.plan.splits[0] - 1200)).toBeLessThan(ftToM(12.5));
+
+    // Outside the project there is nothing to split; the press falls through to panning.
+    expect(click('split', [200, 0])).toBe(false);
+
+    click('split', [store.plan.splits[0], 0], { button: 2 });
+    expect(store.plan.splits).toEqual([]);
+    store.undo();
+    expect(store.plan.splits).toHaveLength(1);
+    store.undo();
+    store.undo();
+    expect(store.plan.splits).toEqual([]);
+    expect(store.canUndo).toBe(false);
+  });
+
+  it('work: click toggles a zone in the selected phase; dragging paints several', () => {
+    click('split', [1000, 0]);
+    click('split', [1500, 0]);
+    click('work', [800, 17]);
+    expect(phaseOfZone(store.plan, zid('eb-widen', 0))).toBe(0);
+    click('work', [800, 17]);
+    expect(phaseOfZone(store.plan, zid('eb-widen', 0))).toBe(-1);
+
+    // Where the widening and tie-in footprints overlap, the nearer middle wins.
+    click('work', [800, 12]);
+    expect(phaseOfZone(store.plan, zid('eb-tiein', 0))).toBe(0);
+
+    drag('work', [700, -17], [1900, -17]);
+    expect([0, 1, 2].map((i) => phaseOfZone(store.plan, zid('wb-widen', i)))).toEqual([0, 0, 0]);
+    // Painting is one undo step.
+    store.undo();
+    expect([0, 1, 2].map((i) => phaseOfZone(store.plan, zid('wb-widen', i)))).toEqual([-1, -1, -1]);
+  });
+
+  it('lanes: pinning a lane and dragging the pin shifts it, snapping onto the new lane', () => {
+    expect(click('lanes', [1000, 12.6])).toBe(true);
+    const lc = store.phase.control.lanes.find((l) => l.laneId === 'eb-out')!;
+    // Pinned at both road ends, plus the new pin.
+    expect(lc.handles.map((h) => h.s)).toEqual([0, expect.closeTo(1000, 0), net.length]);
+    // Pin where the shift starts, too; it stays even though it moves nothing yet.
+    click('lanes', [800, 12.6]);
+    expect(lc.handles).toHaveLength(4);
+
+    drag('lanes', [1000, 12.6], [1000, 16.05], { shiftKey: true });
+    const pin = lc.handles.find((h) => Math.abs(h.s - 1000) < 2)!;
+    expect(pin.d).toBeCloseTo(16.2, 5); // pulled onto the new lane's centre
+    expect(net.laneById('eb-out')!.path.dAt(pin.s)).toBeCloseTo(16.2, 5);
+    const start = lc.handles.find((h) => Math.abs(h.s - 800) < 2)!;
+    expect(net.laneById('eb-out')!.path.dAt(start.s)).toBeCloseTo(12.6, 5);
+    expect(net.laneById('eb-out')!.path.dAt((start.s + pin.s) / 2)).toBeCloseTo((12.6 + 16.2) / 2, 5);
+
+    // Right-click both pins: only the end anchors are left, so the lane goes back to normal.
+    click('lanes', [pin.s, pin.d], { button: 2 });
+    expect(store.phase.control.lanes).toHaveLength(1);
+    click('lanes', [800, 12.6], { button: 2 });
+    expect(store.phase.control.lanes).toHaveLength(0);
+  });
+
+  it('cones: dragging draws a line, a tiny drag draws nothing, right-click removes', () => {
+    drag('cones', [500, 14.4], [700, 10.8]);
+    expect(store.phase.control.cones).toHaveLength(1);
+    const c = store.phase.control.cones[0];
+    expect(c.a.d).toBeCloseTo(14.4, 5);
+    expect(c.b.d).toBeCloseTo(10.8, 5);
+
+    drag('cones', [900, 3], [900.5, 3]);
+    expect(store.phase.control.cones).toHaveLength(1);
+
+    // Shift keeps the new end at the same offset as the start.
+    drag('cones', [800, 10.8], [1200, 12], { shiftKey: true });
+    expect(store.phase.control.cones[1].b.d).toBeCloseTo(10.8, 5);
+
+    click('cones', [600, 12.6], { button: 2 });
+    expect(store.phase.control.cones).toHaveLength(1);
+  });
+
+  it('crossover: drag in either direction, short ones are dropped, ends can be dragged', () => {
+    drag('crossover', [800, 0], [500, 0]);
+    const xs = store.phase.control.crossovers;
+    expect(xs).toHaveLength(1);
+    expect(xs[0].sMin).toBeLessThan(xs[0].sMax);
+    expect(xs[0].sMax - xs[0].sMin).toBeGreaterThan(280);
+
+    drag('crossover', [1500, 0], [1505, 0]);
+    expect(store.phase.control.crossovers).toHaveLength(1);
+
+    drag('crossover', [store.phase.control.crossovers[0].sMax, 0], [1000, 0]);
+    expect(store.phase.control.crossovers[0].sMax).toBeGreaterThan(990);
+    expect(net.surface.surfaceAt(900, 0)).toBe('temp');
+  });
+
+  it('Escape during a drag puts things back', () => {
+    editor.tool = 'cones';
+    editor.pointer.down!({ x: 500, y: 14.4 }, ev());
+    editor.pointer.drag!({ x: 700, y: 10.8 }, ev());
+    expect(store.phase.control.cones).toHaveLength(1);
+    editor.cancelDrag();
+    expect(store.phase.control.cones).toHaveLength(0);
+    expect(store.canUndo).toBe(false);
+  });
+
+  it('edits go to the selected phase only', () => {
+    store.edit((plan) => {
+      plan.phases.push({ id: 'phase-2', name: 'Phase 2', workZoneIds: [], control: { lanes: [], cones: [], crossovers: [] } });
+    });
+    store.setActive(1);
+    drag('cones', [500, 14.4], [700, 10.8]);
+    expect(store.plan.phases[0].control.cones).toHaveLength(0);
+    expect(store.plan.phases[1].control.cones).toHaveLength(1);
+  });
+
+  it('autosaves and reloads the plan', () => {
+    const storage = memoryStore();
+    const a = new PlanStore(level01, storage);
+    a.edit((plan) => plan.splits.push(1234));
+    const b = new PlanStore(level01, storage);
+    expect(b.plan.splits).toEqual([1234]);
+  });
+});

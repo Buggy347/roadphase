@@ -1,0 +1,139 @@
+import { dirIndex } from '../core/model/level';
+import type { Simulation, Vehicle } from '../core/sim/sim';
+import { smoothstep } from '../core/units';
+import type { Camera } from './camera';
+import { COLORS, speedColor } from './colors';
+import type { RoadView } from './roadRenderer';
+
+/**
+ * Where a vehicle sits sideways on the road. The simulation only knows its
+ * lane; lane changes are eased across over `lcDuration` seconds here.
+ */
+export function lateralOffset(sim: Simulation, veh: Vehicle, s: number): number {
+  const dNew = sim.net.lanes[veh.lane].path.dAt(s);
+  if (veh.prevLane < 0) return dNew;
+  const u = (sim.t - veh.lcTime) / sim.cfg.lcDuration;
+  if (u >= 1) return dNew;
+  const dOld = sim.net.lanes[veh.prevLane].path.dAt(s);
+  return dOld + (dNew - dOld) * smoothstep(u);
+}
+
+const MAX_YAW = 0.25;
+
+export interface VehiclePose {
+  x: number;
+  y: number;
+  heading: number;
+  s: number;
+  d: number;
+}
+
+export function vehiclePose(sim: Simulation, veh: Vehicle): VehiclePose {
+  const net = sim.net;
+  const s = net.sOf(veh.dir, veh.x - veh.length / 2);
+  const d = lateralOffset(sim, veh, s);
+  const p = net.centerline.toWorld(s, d);
+  // Heading from the velocity: along the road, plus any sideways drift.
+  const lane = net.lanes[veh.lane];
+  const along = veh.dir * Math.max(veh.v, 2);
+  let lateral = lane.path.slopeAt(s) * along;
+  if (veh.prevLane >= 0) {
+    const u = (sim.t - veh.lcTime) / sim.cfg.lcDuration;
+    if (u < 1) {
+      const dOld = net.lanes[veh.prevLane].path.dAt(s);
+      lateral += ((lane.path.dAt(s) - dOld) * 6 * u * (1 - u)) / sim.cfg.lcDuration;
+    }
+  }
+  const t = net.centerline.tangentAt(s);
+  const n = net.centerline.normalAt(s);
+  // Angle off the road's direction, capped so slow lane changes read as a nudge, not a turn.
+  const base = Math.atan2(t.y * veh.dir, t.x * veh.dir);
+  let rel = Math.atan2(t.y * along + n.y * lateral, t.x * along + n.x * lateral) - base;
+  rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+  const heading = base + Math.max(-MAX_YAW, Math.min(MAX_YAW, rel));
+  return { x: p.x, y: p.y, heading, s, d };
+}
+
+export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view: RoadView, selectedId: number | null): void {
+  const limit = sim.net.speedLimit;
+  const detail = view.scale > 2.5;
+  for (const veh of sim.vehicles) {
+    const sMid = sim.net.sOf(veh.dir, veh.x - veh.length / 2);
+    if (sMid < view.s0 - 20 || sMid > view.s1 + 20) continue;
+    const pose = vehiclePose(sim, veh);
+    const L = veh.length;
+    const W = veh.width;
+    ctx.save();
+    ctx.translate(pose.x, pose.y);
+    ctx.rotate(pose.heading);
+    ctx.fillStyle = speedColor(veh.v / limit);
+    ctx.fillRect(-L / 2, -W / 2, L, W);
+    if (detail) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      if (veh.truck) ctx.fillRect(L / 2 - 3.2, -W / 2, 0.5, W);
+      else ctx.fillRect(L / 2 - 1.9, -W / 2 + 0.2, 0.7, W - 0.4);
+    }
+    if (veh.acc < -1.5) {
+      ctx.fillStyle = COLORS.brake;
+      ctx.fillRect(-L / 2 - 0.15, -W / 2, 0.45, 0.5);
+      ctx.fillRect(-L / 2 - 0.15, W / 2 - 0.5, 0.45, 0.5);
+    }
+    if (veh.id === selectedId) {
+      ctx.strokeStyle = COLORS.select;
+      ctx.lineWidth = Math.max(0.3, 2 / view.scale);
+      ctx.strokeRect(-L / 2 - 0.8, -W / 2 - 0.8, L + 1.6, W + 1.6);
+    }
+    ctx.restore();
+  }
+}
+
+/** Red bars along the outside of the road wherever traffic is queued. */
+export function drawQueues(ctx: CanvasRenderingContext2D, sim: Simulation, view: RoadView, edge: number): void {
+  const net = sim.net;
+  const cl = net.centerline;
+  ctx.save();
+  ctx.strokeStyle = COLORS.queue;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.2, 5 / view.scale);
+  for (const c of sim.metrics.clusters) {
+    const d = c.dir * edge;
+    ctx.beginPath();
+    if (c.vehicles > 0) {
+      const a = cl.toWorld(net.sOf(c.dir, c.xTail), d);
+      const b = cl.toWorld(net.sOf(c.dir, c.xHead), d);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    if (c.spill > 0) {
+      // The queue continues off the map: extend the bar past the road's end.
+      const a = cl.toWorld(net.sOf(c.dir, -c.spill), d);
+      const b = cl.toWorld(net.sOf(c.dir, 0), d);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Screen-space labels for queues that run off the map. */
+export function drawSpillLabels(ctx: CanvasRenderingContext2D, sim: Simulation, cam: Camera, edge: number, fmtLength: (m: number) => string): void {
+  const net = sim.net;
+  ctx.save();
+  cam.applyScreen(ctx);
+  ctx.font = '600 12px system-ui, sans-serif';
+  for (const c of sim.metrics.clusters) {
+    if (c.spill <= 0) continue;
+    const waiting = sim.pending[dirIndex(c.dir)].length;
+    const p = cam.toScreen(net.centerline.toWorld(net.sOf(c.dir, 0), c.dir * (edge + 4)));
+    const x = Math.min(cam.width - 230, Math.max(8, p.x - (c.dir > 0 ? 0 : 220)));
+    const y = Math.min(cam.height - 10, Math.max(16, p.y));
+    const text = `${c.dir > 0 ? '◀' : ''} ${waiting} cars still waiting to enter (≈${fmtLength(c.spill)}) ${c.dir < 0 ? '▶' : ''}`;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    const w = ctx.measureText(text).width + 12;
+    ctx.fillRect(x - 6, y - 13, w, 19);
+    ctx.fillStyle = '#ffb4b4';
+    ctx.fillText(text, x, y);
+  }
+  ctx.restore();
+}
