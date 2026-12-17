@@ -1,4 +1,5 @@
 import type { Plan } from '../../src/core/model/plan';
+import { groundAt, pavePolygonsUnderLane } from '../../src/core/model/paving';
 import { rectPolygon } from '../../src/core/geometry/polygon';
 import { level01 } from '../../src/levels/level01';
 import { level01Example } from '../../src/levels/level01Example';
@@ -121,5 +122,26 @@ export function level01OpposingOverlap(): Plan {
       },
     },
   ];
+  return plan;
+}
+
+/**
+ * The two-phase plan, but phase 1 moves all four lanes 3.6 m toward the median onto
+ * temporary paving (the "pave under lane" shape). Temporary pavement caps speed at 45 mph
+ * and costs ~$67k, so it passes but earns 1 star (~$217k): paving does not beat the
+ * plain shift, and the 3-star target stays where it is.
+ */
+export function level01PavedShift(): Plan {
+  const plan = level01TwoPhase();
+  const lanes = level01.lanes.map((l) => {
+    const d = l.d - Math.sign(l.d) * 3.6;
+    return { laneId: l.id, handles: [{ s: 0, d: l.d }, { s: 300, d: l.d }, { s: 520, d }, { s: 2080, d }, { s: 2300, d: l.d }, { s: 2600, d: l.d }] };
+  });
+  plan.phases[0].control.lanes = lanes;
+  const ground = groundAt(level01, plan, 0);
+  for (const lc of lanes) {
+    const def = level01.lanes.find((l) => l.id === lc.laneId)!;
+    plan.phases[0].control.paving.push(...pavePolygonsUnderLane(ground, def.d, def.width, lc.handles, 2600));
+  }
   return plan;
 }

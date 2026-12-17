@@ -5,3 +5,15 @@ At the end of every reply that changes the game, remind the user how to run it t
 - `npm run dev`, then open the URL Vite prints (usually http://localhost:5173). The sandbox is `/sandbox.html`.
 - Checks: `npm test` (all tests), `npm run typecheck`, `npm run score` (scores the reference plans).
 - Say which tool, key or URL parameter shows the change (for example `?tool=pave&example=1&play=1` for paving).
+
+## What to put in a report
+- Lead with what was accomplished in this run, in plain terms: what the user can now do or see that they could not before.
+- Keep test results to a short clause at most (for example "all tests pass"). Do not list test names, counts or what each test showed unless something failed or the user asks.
+- Then end with how to try it yourself (the section above).
+
+## Who you are talking to
+The user is a complete beginner at programming. Explain things in plain language.
+- Avoid jargon, file paths and code terms in the main explanation. If a technical word is needed, say what it means in a few words.
+- Describe changes by what the game does now ("you can draw any shape of temporary paving"), not by how the code is built.
+- Give exact commands for anything the user has to run, and say what they should see.
+- Go into technical detail only when the user asks for it.

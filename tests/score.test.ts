@@ -7,7 +7,7 @@ import type { PhaseSummary } from '../src/core/sim/metrics';
 import { PhaseRun, runPhase } from '../src/core/sim/runPhase';
 import { baselineOf, baselineRun, evaluatePlan, phaseOutcome, playablePhases, scorePlan, type Baseline } from '../src/core/scoring/score';
 import { level01 } from '../src/levels/level01';
-import { level01Crossover, level01Example, level01OpposingOverlap, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
+import { level01Crossover, level01Example, level01OpposingOverlap, level01PavedShift, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
 
 const cfg = makeConfig();
 
@@ -161,5 +161,16 @@ describe('crossover plans, scored end to end', () => {
     expect(s.passed).toBe(false);
     expect(s.stars).toBe(0);
     expect(s.problems.length).toBeGreaterThan(0);
+  });
+});
+
+describe('plans that build temporary paving', () => {
+  it('pass, but paving the shift costs more than it saves, so the 3-star target holds', () => {
+    const base = baselineOf(baselineRun(level01, cfg).finish());
+    const s = evaluatePlan(level01, level01PavedShift(), cfg, base);
+    expect(s.passed).toBe(true);
+    expect(s.costs.paving).toBeGreaterThan(40_000);
+    expect(s.costs.total).toBeGreaterThan(level01.scoring.starCosts[2]);
+    expect(s.stars).toBeLessThan(3);
   });
 });

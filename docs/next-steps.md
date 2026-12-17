@@ -22,7 +22,7 @@ Why paving is cheap to add: the sim already has a `'temp'` surface (capped at `t
 
 ## Part B: free-form temporary paving (replaces the Crossover tool)
 
-**Status 2026-12-17: built** (model, cost, Pave tool, pave-under-lane, v2 plan files, 75 tests). Remaining: add a reference plan that uses temporary paving and re-check the 3-star target (see Verification). Plan below is kept for reference.
+**Status 2026-12-17: built** (model, cost, Pave tool, pave-under-lane, v2 plan files, 75 tests). Star re-check done: `level01PavedShift` (all lanes shifted 3.6 m onto temporary paving) passes but costs ~$217k (1 star), because paving adds ~$67k and the 45 mph cap adds delay. The 3-star target did not move, so `starCosts` stay. Plan below is kept for reference. **Next: Part C step 1, work-zone speed limit and safety score.**
 
 **Model**
 - `src/core/geometry/polygon.ts` (new): `pointInPolygon`, `polygonArea`, `polygonBounds`, `isSimple` (rejects self-crossing), `rectPolygon(sMin, sMax, dMin, dMax)`.
