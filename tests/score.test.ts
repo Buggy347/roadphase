@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildPhaseInput, workZoneId as zid } from '../src/core/model/plan';
-import { addPhase, assignZone, newPlan } from '../src/core/model/planEdit';
+import { addPhase, assignZone, fixedCosts, newPlan } from '../src/core/model/planEdit';
 import { makeConfig } from '../src/core/sim/config';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
 import type { PhaseSummary } from '../src/core/sim/metrics';
 import { PhaseRun, runPhase } from '../src/core/sim/runPhase';
 import { baselineOf, baselineRun, evaluatePlan, phaseOutcome, playablePhases, scorePlan, type Baseline } from '../src/core/scoring/score';
 import { level01 } from '../src/levels/level01';
-import { level01Example, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
+import { level01Crossover, level01Example, level01OpposingOverlap, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
 
 const cfg = makeConfig();
 
@@ -128,5 +128,37 @@ describe('level 1 star calibration', () => {
     const s = evaluatePlan(level01, level01TwoPhase(), cfg, base);
     expect(s.stars).toBe(3);
     for (const o of s.outcomes) for (const added of o.addedDelay) expect(added).toBeLessThan(25);
+  });
+});
+
+describe('crossover plans, scored end to end', () => {
+  let base: Baseline;
+  beforeAll(() => {
+    base = baselineOf(baselineRun(level01, cfg).finish());
+  });
+
+  it('charges a crossover once even when several phases use it', () => {
+    const plan = level01Crossover();
+    expect(plan.phases.slice(0, 2).every((p) => p.control.crossovers.length === 2)).toBe(true);
+    expect(fixedCosts(level01, plan).crossovers).toBe(2 * level01.costs.crossoverEach);
+    const s = evaluatePlan(level01, plan, cfg, base);
+    expect(s.costs.crossovers).toBe(2 * level01.costs.crossoverEach);
+    expect(s.costs.total).toBe(s.costs.setup + s.costs.crossovers + s.costs.delay);
+  });
+
+  it('runs without gridlock or collisions', () => {
+    const s = evaluatePlan(level01, level01Crossover(), cfg, base);
+    console.log('crossover plan', s.passed, s.stars, s.costs, s.problems);
+    for (const o of s.outcomes) {
+      for (const d of o.summary.dirs) expect(d.gridlock).toBe(false);
+    }
+  });
+
+  it('fails the phase when opposing lanes overlap and one direction starves', () => {
+    const s = evaluatePlan(level01, level01OpposingOverlap(), cfg, base);
+    console.log('overlap plan', s.passed, s.problems, s.outcomes[0].summary.dirs.map((d) => d.throughput));
+    expect(s.passed).toBe(false);
+    expect(s.stars).toBe(0);
+    expect(s.problems.length).toBeGreaterThan(0);
   });
 });

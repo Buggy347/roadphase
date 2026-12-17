@@ -87,6 +87,19 @@ describe('traffic simulation', () => {
     expect(res.stats.zoneViolations).toBe(0);
   });
 
+  it('shares two-way pavement without starving either direction at moderate demand', () => {
+    const res = runPhase(scenarioNet('opposing-overlap'), cfg, { seed: 1, demand: [500, 500] });
+    console.log('shared pavement at 500/500:', res.dirs.map((d) => `${(d.throughput * 100).toFixed(0)}% thru, ${d.avgDelay.toFixed(1)} s`).join(' | '));
+    expect(res.stats.collisions).toBe(0);
+    for (const d of res.dirs) {
+      expect(d.gridlock).toBe(false);
+      expect(d.throughput).toBeGreaterThan(0.9);
+    }
+    // First come, first served: neither side waits several times longer than the other.
+    const [a, b] = [res.dirs[0].avgDelay, res.dirs[1].avgDelay].sort((x, y) => x - y);
+    expect(b).toBeLessThan(Math.max(a * 3, a + 30));
+  });
+
   it('keeps cars on grass down to a crawl', () => {
     const net = scenarioNet('grass-shift');
     const out = net.laneById('eb-out')!;

@@ -70,3 +70,57 @@ export function level01TwoPhase(): Plan {
   plan.phases[1].control = tieInControl([350, 540, 2060, 2250], 16.4, 8.4, 550, 2050);
   return plan;
 }
+
+/**
+ * Eastbound traffic crossed over onto the westbound pavement for the eastbound
+ * work. The same crossovers serve phases 1 and 2, so they are built once.
+ * Phase 3 does the westbound work with the road back to normal.
+ */
+export function level01Crossover(): Plan {
+  const lane = (laneId: string, ...pts: [number, number][]) => ({ laneId, handles: pts.map(([s, d]) => ({ s, d })) });
+  const control = () => ({
+    lanes: [
+      lane('eb-in', [500, 9.0], [750, -11.2], [1850, -11.2], [2100, 9.0]),
+      lane('eb-out', [500, 12.6], [750, -7.8], [1850, -7.8], [2100, 12.6]),
+      lane('wb-in', [250, -9.0], [450, -15.4], [2150, -15.4], [2350, -9.0]),
+      lane('wb-out', [150, -12.6], [300, -15.4], [2350, -15.4], [2500, -12.6]),
+    ],
+    cones: [{ a: { s: 800, d: -13.3 }, b: { s: 1800, d: -13.3 } }],
+    crossovers: [
+      { sMin: 480, sMax: 780 },
+      { sMin: 1820, sMax: 2120 },
+    ],
+  });
+  return {
+    levelId: 'level01',
+    splits: [],
+    phases: [
+      { id: 'phase-1', name: 'Phase 1', workZoneIds: ['eb-widen@0'], control: control() },
+      { id: 'phase-2', name: 'Phase 2', workZoneIds: ['eb-tiein@0'], control: control() },
+      { id: 'phase-3', name: 'Phase 3', workZoneIds: ['wb-widen@0', 'wb-tiein@0'], control: level01Example().phases[0].control },
+    ],
+  };
+}
+
+/** One eastbound lane crossed onto the westbound inside lane with nothing done for westbound traffic. */
+export function level01OpposingOverlap(): Plan {
+  const plan = level01Example();
+  plan.phases = [
+    {
+      id: 'phase-1',
+      name: 'Phase 1',
+      workZoneIds: ['eb-widen@0', 'wb-widen@0', 'eb-tiein@0', 'wb-tiein@0'],
+      control: {
+        lanes: [
+          { laneId: 'eb-in', handles: [{ s: 850, d: 9.0 }, { s: 1000, d: -9.0 }, { s: 1300, d: -9.0 }, { s: 1450, d: 9.0 }] },
+        ],
+        cones: [],
+        crossovers: [
+          { sMin: 820, sMax: 1030 },
+          { sMin: 1270, sMax: 1480 },
+        ],
+      },
+    },
+  ];
+  return plan;
+}
