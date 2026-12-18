@@ -38,7 +38,17 @@ export interface LaneDef {
   width: number;
 }
 
+/** A stretch of the day with its own traffic level. */
+export interface DayPeriod {
+  id: string;
+  label: string;
+  /** Demand as a share of the design-hour demand. */
+  demandFactor: number;
+}
+
 export interface LevelCosts {
+  /** Extra share of a phase's setup cost when it works nights or round the clock. */
+  nightPremium: number;
   setupPerPhase: number;
   /** Temporary pavement, build plus removal, per square meter of bare ground covered. */
   tempPavingPerSqm: number;
@@ -75,6 +85,9 @@ export interface Level {
   speedLimit: number;
   /** Design-hour demand in veh/h, indexed by dirIndex. */
   demand: [number, number];
+  /** Traffic through the day: the periods, and which period each hour (0-23) belongs to. */
+  periods: DayPeriod[];
+  hourPeriod: number[];
   truckShare: number;
   projectLimits: { sMin: number; sMax: number };
   /** Lateral extent of the median, a natural place for crossovers. */

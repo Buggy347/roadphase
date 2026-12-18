@@ -41,10 +41,11 @@ The plan autosaves to browser storage (`src/platform/storage.ts`) and can be sav
 Each phase gets a 5-minute warm-up (fast-forwarded) and a measured 15-minute design hour, watched at 1×/4×/16×
 or skipped. Watching or skipping gives the same result, which matches `npm run score`.
 
+- Time of day: traffic follows the day (rush hour = the design hour; daytime 50%, evening 25%, overnight 5%). Each phase has a "Work hours" box: day shift (7 am to 5 pm), night shift (9 pm to 5 am; crews are 25% slower and setup costs 25% more) or round the clock (1.75x the work per day, with the night premium). Lane closures and work zones exist only while the crew works. Play runs every period of the day the crew works in and charges delay, safety events and worker exposure for those hours; the existing road is measured at every traffic level for comparison.
 - Phase length: each work item has one crew, so an item's zones in a phase are built one after another,
   while different items run side by side. Splitting work into more segments never makes it faster.
 - Delay cost = (delay per vehicle above today's road) × daily vehicles (design hour ÷ design-hour share)
-  × working days × value of time. Total = delay + safety events + $ setup per phase with work + $ per m² of temporary paving over bare ground (each spot is built once, however many phases use it; paving over pavement is free).
+  × working days × value of time (per period of the day, over the hours the crew is there). Total = delay + safety events + $ setup per phase with work + $ per m² of temporary paving over bare ground (each spot is built once, however many phases use it; paving over pavement is free).
 - Work-zone speed limit: each phase has a limit box in the side panel (normal, or 55 down to 25 mph), applied over the stretch the phase's work zones cover (drivers run about 8% over the sign). Lower limits cost delay but cut close following.
 - Cone lines can be cones (free), drums ($2/ft, a little more worker protection and room) or concrete barrier ($20/ft, shields workers almost fully). Pick what new lines are made of, or change a line, in the side panel. Each distinct line is bought once however many phases keep it.
 - Signs: a road-work-ahead sign ($400) or arrow board ($1,500) makes drivers who have passed it, within 1.5 km upstream, notice a closure sooner (1.4x / 1.7x). This helps where a closure has no cone taper in front of it (less delay and hard braking); a cone taper already warns drivers. A reduced-speed sign ($300) starts the phase's reduced limit at the sign instead of at the work, for the traffic it faces. Identical signs in several phases are bought once.
@@ -53,7 +54,7 @@ or skipped. Watching or skipping gives the same result, which matches `npm run s
 - A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).
   A failed or unfinished plan earns no stars; otherwise stars come from the total cost (level data).
 - Level 1 stars were calibrated on the reference plans in `tests/fixtures/level01Plans.ts`
-  (1 star ≈ $311k, 2 stars ≈ $212k, 3 stars ≈ $144k; star limits $320k / $220k / $150k) and are checked in `tests/score.test.ts`.
+  (1 star ≈ $175k, 2 stars ≈ $166k, 3 stars ≈ $118k; star limits $200k / $170k / $135k) and are checked in `tests/score.test.ts`.
 
 ## URL options
 

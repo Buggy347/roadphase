@@ -1,24 +1,28 @@
 import type { Level } from '../core/model/level';
 import type { Plan } from '../core/model/plan';
 import {
-  baselineOf,
-  noBaseline,
+  baselineAll,
   baselineRun,
+  noBaseline,
   phaseOutcome,
+  phasePeriods,
   phaseRun,
   playablePhases,
   scorePlan,
   type Baseline,
+  type PeriodResult,
   type PhaseOutcome,
   type PlanScore,
 } from '../core/scoring/score';
 import type { SimConfig } from '../core/sim/config';
+import type { PhaseSummary } from '../core/sim/metrics';
 import type { PhaseRun } from '../core/sim/runPhase';
 
 /**
- * Playing a plan: measure the existing road (for comparison), then run each
- * phase that has work, in order. Warm-ups and the comparison run go by fast;
- * the measured part of each phase plays at the chosen speed unless skipped.
+ * Playing a plan: measure the existing road at each traffic level of the day
+ * (for comparison), then run each phase that has work, in order, once for every
+ * period of the day its crew works in. Warm-ups and the comparison runs go by
+ * fast; the measured part of each run plays at the chosen speed unless skipped.
  * The result is the same however it is watched, and matches evaluatePlan().
  */
 export type PlayStage = 'baseline' | 'phase' | 'done';
@@ -32,6 +36,8 @@ export class PlayRun {
   stage: PlayStage;
   /** Position in `order` of the phase being run. */
   index = 0;
+  /** Which period of the day (within the phase, or the comparison runs) is running. */
+  step = 0;
   run: PhaseRun;
   baseline: Baseline | null;
   readonly outcomes: PhaseOutcome[] = [];
@@ -39,6 +45,9 @@ export class PlayRun {
   /** Fast-forward the current phase, or everything left. */
   skipping: 'phase' | 'all' | null = null;
   private acc = 0;
+  private baseSummaries: PhaseSummary[] = [];
+  private results: PeriodResult[] = [];
+  private periods: { period: number; hours: number }[] = [];
 
   constructor(
     readonly level: Level,
@@ -56,13 +65,25 @@ export class PlayRun {
       this.run = this.startPhase();
     } else {
       this.stage = 'baseline';
-      this.run = baselineRun(level, cfg);
+      this.run = baselineRun(level, cfg, 0);
     }
   }
 
   /** Index in plan.phases of the phase running now, or null before or after. */
   get phaseIndex(): number | null {
     return this.stage === 'phase' ? this.order[this.index] : null;
+  }
+
+  /** The period of the day running now (a name for the banner), if any. */
+  get periodLabel(): string {
+    if (this.stage === 'baseline') return this.level.periods[this.step]?.label ?? '';
+    if (this.stage === 'phase') return this.level.periods[this.periods[this.step]?.period]?.label ?? '';
+    return '';
+  }
+
+  /** How many runs the current stage has, and which one is on. */
+  get stepCount(): number {
+    return this.stage === 'baseline' ? this.level.periods.length : this.periods.length;
   }
 
   /** True while the run is going by fast rather than at watching speed. */
@@ -72,7 +93,10 @@ export class PlayRun {
 
   private startPhase(): PhaseRun {
     if (this.order.length === 0) return this.finishAll();
-    return phaseRun(this.level, this.plan, this.order[this.index], this.cfg);
+    this.periods = phasePeriods(this.level, this.plan, this.order[this.index]);
+    this.step = 0;
+    this.results = [];
+    return phaseRun(this.level, this.plan, this.order[this.index], this.cfg, this.periods[0].period);
   }
 
   private finishAll(): PhaseRun {
@@ -84,7 +108,13 @@ export class PlayRun {
   /** The current run has reached its end: record it and move on. */
   private next(): void {
     if (this.stage === 'baseline') {
-      this.baseline = baselineOf(this.run.result(), this.level);
+      this.baseSummaries.push(this.run.result());
+      this.step++;
+      if (this.step < this.level.periods.length) {
+        this.run = baselineRun(this.level, this.cfg, this.step);
+        return;
+      }
+      this.baseline = baselineAll(this.level, this.baseSummaries);
       this.onBaseline(this.baseline);
       this.stage = 'phase';
       this.index = 0;
@@ -92,7 +122,13 @@ export class PlayRun {
       return;
     }
     if (this.stage !== 'phase' || !this.baseline) return;
-    this.outcomes.push(phaseOutcome(this.level, this.plan, this.order[this.index], this.run.result(), this.baseline));
+    this.results.push({ period: this.periods[this.step].period, summary: this.run.result() });
+    this.step++;
+    if (this.step < this.periods.length) {
+      this.run = phaseRun(this.level, this.plan, this.order[this.index], this.cfg, this.periods[this.step].period);
+      return;
+    }
+    this.outcomes.push(phaseOutcome(this.level, this.plan, this.order[this.index], this.results, this.baseline));
     if (this.skipping === 'phase') this.skipping = null;
     this.index++;
     if (this.index < this.order.length) this.run = this.startPhase();

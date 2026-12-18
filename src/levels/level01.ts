@@ -81,12 +81,21 @@ export const level01: Level = {
   directionNames: ['Eastbound', 'Westbound'],
   speedLimit: mphToMs(65),
   demand: [1850, 1800],
+  // Rush hours are the design hour. The hours add up to about ten design hours a day, as designHourShare says.
+  periods: [
+    { id: 'rush', label: 'Rush hour', demandFactor: 1.0 },
+    { id: 'day', label: 'Daytime', demandFactor: 0.5 },
+    { id: 'evening', label: 'Evening', demandFactor: 0.25 },
+    { id: 'night', label: 'Overnight', demandFactor: 0.05 },
+  ],
+  hourPeriod: [3, 3, 3, 3, 3, 3, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 2, 2, 2, 2, 2],
   truckShare: 0.08,
   projectLimits: LEVEL01_PROJECT,
   median: { dMin: -6.0, dMax: 6.0 },
   workItems: [widening(1), widening(-1), tieIn(1), tieIn(-1)],
   costs: {
     setupPerPhase: 40_000,
+    nightPremium: 0.25,
     // About $25k for a 300 m x 12 m crossover through the median.
     tempPavingPerSqm: 7,
     valueOfTimePerVehHour: 20,
@@ -98,10 +107,10 @@ export const level01: Level = {
     workerExposurePerVehKm: 0.2,
   },
   scoring: {
-    // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts):
-    // closing the outside lanes for the tie-ins ~$311k, a three-phase staged plan
-    // ~$212k, a well-shifted two-phase plan ~$144k (floor: $80k setup + ~$19k delay + ~$30k safety and worker exposure).
-    starCosts: [320_000, 220_000, 150_000],
+    // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts), all on the day shift:
+    // closing the outside lanes for the tie-ins ~$175k, a three-phase staged plan ~$166k,
+    // a well-shifted two-phase plan ~$118k. Doing the closure at night is cheaper (~$117k), so it also earns 3 stars.
+    starCosts: [200_000, 170_000, 135_000],
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,

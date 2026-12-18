@@ -5,7 +5,7 @@ import { makeConfig } from '../src/core/sim/config';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
 import type { PhaseSummary } from '../src/core/sim/metrics';
 import { PhaseRun, runPhase } from '../src/core/sim/runPhase';
-import { baselineOf, baselineRun, evaluatePlan, phaseOutcome, playablePhases, scorePlan, type Baseline } from '../src/core/scoring/score';
+import { evaluatePlan, runBaseline, phaseOutcome, playablePhases, scorePlan, type Baseline } from '../src/core/scoring/score';
 import { level01 } from '../src/levels/level01';
 import { level01Crossover, level01Example, level01OpposingOverlap, level01PavedShift, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
 
@@ -107,7 +107,7 @@ describe('scoring arithmetic', () => {
 describe('level 1 star calibration', () => {
   let base: Baseline;
   beforeAll(() => {
-    base = baselineOf(baselineRun(level01, cfg).finish(), level01);
+    base = runBaseline(level01, cfg);
   });
 
   it('the existing road has a little delay (drivers below their wished-for speed)', () => {
@@ -136,7 +136,7 @@ describe('level 1 star calibration', () => {
 describe('crossover plans, scored end to end', () => {
   let base: Baseline;
   beforeAll(() => {
-    base = baselineOf(baselineRun(level01, cfg).finish(), level01);
+    base = runBaseline(level01, cfg);
   });
 
   it('charges a crossover once even when several phases use it', () => {
@@ -168,7 +168,7 @@ describe('crossover plans, scored end to end', () => {
 
 describe('plans that build temporary paving', () => {
   it('pass, but paving the shift costs more than it saves, so the 3-star target holds', () => {
-    const base = baselineOf(baselineRun(level01, cfg).finish(), level01);
+    const base = runBaseline(level01, cfg);
     const s = evaluatePlan(level01, level01PavedShift(), cfg, base);
     expect(s.passed).toBe(true);
     expect(s.costs.paving).toBeGreaterThan(40_000);

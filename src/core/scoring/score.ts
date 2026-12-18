@@ -1,6 +1,7 @@
 import { DIRS, type Level } from '../model/level';
 import { buildPhaseInput, emptyControl, type Plan, type PhaseInput } from '../model/plan';
 import { coverage, fixedCosts, phaseDays } from '../model/planEdit';
+import { SHIFTS, shiftOf } from '../model/shifts';
 import type { SimConfig } from '../sim/config';
 import { LaneNetwork } from '../sim/laneNetwork';
 import type { PhaseSummary, SafetyEvents } from '../sim/metrics';
@@ -22,18 +23,28 @@ import { PhaseRun, type PhaseRunOptions } from '../sim/runPhase';
  */
 
 /** How every phase is run when scoring. Same seed for all, so phases compare fairly. */
-export function scoringRunOptions(level: Level): PhaseRunOptions {
-  return { seed: 1, warmup: 300, duration: 900, demand: [...level.demand], truckShare: level.truckShare };
+export function scoringRunOptions(level: Level, period?: number): PhaseRunOptions {
+  const f = period === undefined ? 1 : level.periods[period].demandFactor;
+  return { seed: 1, warmup: 300, duration: 900, demand: [level.demand[0] * f, level.demand[1] * f], truckShare: level.truckShare };
 }
 
 export const existingConditions = (): PhaseInput => ({ activeZones: [], builtPatches: [], control: emptyControl() });
 
-export function baselineRun(level: Level, cfg: SimConfig): PhaseRun {
-  return new PhaseRun(new LaneNetwork(level, existingConditions(), cfg), cfg, scoringRunOptions(level));
+/** Today's road at the traffic level of a period of the day (the design hour if none is given). */
+export function baselineRun(level: Level, cfg: SimConfig, period?: number): PhaseRun {
+  return new PhaseRun(new LaneNetwork(level, existingConditions(), cfg), cfg, scoringRunOptions(level, period));
 }
 
-export function phaseRun(level: Level, plan: Plan, phase: number, cfg: SimConfig): PhaseRun {
-  return new PhaseRun(new LaneNetwork(level, buildPhaseInput(level, plan, phase), cfg), cfg, scoringRunOptions(level));
+/** A phase at the traffic level of a period of the day (the design hour if none is given). */
+export function phaseRun(level: Level, plan: Plan, phase: number, cfg: SimConfig, period?: number): PhaseRun {
+  return new PhaseRun(new LaneNetwork(level, buildPhaseInput(level, plan, phase), cfg), cfg, scoringRunOptions(level, period));
+}
+
+/** The periods of the day a phase's crew is working in, and for how many hours of each. */
+export function phasePeriods(level: Level, plan: Plan, phase: number): { period: number; hours: number }[] {
+  const hours = level.periods.map(() => 0);
+  for (const h of SHIFTS[shiftOf(plan.phases[phase])].hours) hours[level.hourPeriod[h]]++;
+  return hours.flatMap((n, period) => (n > 0 ? [{ period, hours: n }] : []));
 }
 
 /** Indices of the phases that have work in them; empty phases are not played or charged. */
@@ -41,10 +52,28 @@ export function playablePhases(plan: Plan): number[] {
   return plan.phases.flatMap((p, i) => (p.workZoneIds.length > 0 ? [i] : []));
 }
 
-/** What the existing road produces, by direction: seconds of delay per vehicle, and safety events as dollars per design hour. */
-export interface Baseline {
+/** What the existing road produces, by direction: seconds of delay per vehicle, and safety events as dollars per hour. */
+export interface PeriodBaseline {
   delay: [number, number];
   safety: [number, number];
+}
+
+/** The design hour's figures, plus the same for each period of the day when they have been measured. */
+export interface Baseline extends PeriodBaseline {
+  periods?: PeriodBaseline[];
+}
+
+const baselineFor = (b: Baseline, period: number | null): PeriodBaseline => (period === null ? b : (b.periods?.[period] ?? b));
+
+/** Combine the existing road's runs for every period of the day; the rush hour is the design hour. */
+export function baselineAll(level: Level, summaries: PhaseSummary[]): Baseline {
+  const periods = summaries.map((s) => baselineOf(s, level));
+  const design = Math.max(0, level.periods.findIndex((p) => p.demandFactor === 1));
+  return { ...periods[design], periods };
+}
+
+export function runBaseline(level: Level, cfg: SimConfig): Baseline {
+  return baselineAll(level, level.periods.map((_, p) => baselineRun(level, cfg, p).finish()));
 }
 
 /** The events of one direction, priced per the level, as dollars per design hour. */
@@ -60,11 +89,20 @@ export const baselineOf = (summary: PhaseSummary, level: Level): Baseline => ({
 
 export const noBaseline = (): Baseline => ({ delay: [0, 0], safety: [0, 0] });
 
+/** One simulated run of a phase: the period of the day it stands for (null: the design hour). */
+export interface PeriodResult {
+  period: number | null;
+  summary: PhaseSummary;
+}
+
 export interface PhaseOutcome {
   /** Index in plan.phases */
   phase: number;
   days: number;
+  /** The busiest period the crew works in; the figures shown for the phase. */
   summary: PhaseSummary;
+  /** Every simulated period, with the hours of each day it stands for. */
+  periods: { period: number | null; hours: number; summary: PhaseSummary }[];
   /** Seconds per vehicle above the existing road, by direction. */
   addedDelay: [number, number];
   delayCost: number;
@@ -78,27 +116,64 @@ export interface PhaseOutcome {
   problems: string[];
 }
 
-export function phaseOutcome(level: Level, plan: Plan, phase: number, summary: PhaseSummary, baseline: Baseline): PhaseOutcome {
+export function phaseOutcome(level: Level, plan: Plan, phase: number, input: PhaseSummary | PeriodResult[], baseline: Baseline): PhaseOutcome {
   const days = phaseDays(level, plan, phase);
-  const addedDelay = [0, 1].map((i) => Math.max(0, summary.dirs[i].avgDelay - baseline.delay[i])) as [number, number];
-  const daily = level.demand.map((d) => d / level.costs.designHourShare);
-  const delayCost = addedDelay.reduce((sum, sec, i) => sum + (sec / 3600) * daily[i] * days * level.costs.valueOfTimePerVehHour, 0);
-  const hourly = [0, 1].reduce((sum, i) => sum + Math.max(0, eventValue(level, summary.dirs[i].events) - baseline.safety[i]), 0);
-  const exposure = summary.dirs[0].exposure + summary.dirs[1].exposure;
-  const safetyCost = ((hourly + exposure * level.costs.workerExposurePerVehKm) / level.costs.designHourShare) * days;
-  const events: SafetyEvents = {
-    hardBraking: summary.dirs[0].events.hardBraking + summary.dirs[1].events.hardBraking,
-    closeFollowing: summary.dirs[0].events.closeFollowing + summary.dirs[1].events.closeFollowing,
-    mergeConflicts: summary.dirs[0].events.mergeConflicts + summary.dirs[1].events.mergeConflicts,
-  };
+  const results: PeriodResult[] = Array.isArray(input) ? input : [{ period: null, summary: input }];
+  const hoursOf = new Map(phasePeriods(level, plan, phase).map((p) => [p.period, p.hours]));
+  const sims = results.map((r) => ({
+    ...r,
+    // A period stands for the hours of the shift that fall in it; the design hour stands for a day's worth of such hours.
+    hours: r.period === null ? 1 / level.costs.designHourShare : (hoursOf.get(r.period) ?? 0),
+    factor: r.period === null ? 1 : level.periods[r.period].demandFactor,
+    base: baselineFor(baseline, r.period),
+  }));
+
+  let delayCost = 0;
+  let safetyCost = 0;
+  let exposure = 0;
+  const weight: [number, number] = [0, 0];
+  const weighted: [number, number] = [0, 0];
+  const events: SafetyEvents = { hardBraking: 0, closeFollowing: 0, mergeConflicts: 0 };
+  for (const s of sims) {
+    const added = [0, 1].map((i) => Math.max(0, s.summary.dirs[i].avgDelay - s.base.delay[i])) as [number, number];
+    for (const i of [0, 1] as const) {
+      const vehicles = level.demand[i] * s.factor * s.hours;
+      delayCost += (added[i] / 3600) * vehicles * days * level.costs.valueOfTimePerVehHour;
+      weighted[i] += added[i] * vehicles;
+      weight[i] += vehicles;
+      const d = s.summary.dirs[i];
+      safetyCost += (Math.max(0, eventValue(level, d.events) - s.base.safety[i]) + d.exposure * level.costs.workerExposurePerVehKm) * s.hours * days;
+      exposure += d.exposure;
+      events.hardBraking += d.events.hardBraking;
+      events.closeFollowing += d.events.closeFollowing;
+      events.mergeConflicts += d.events.mergeConflicts;
+    }
+  }
+  const addedDelay = [weighted[0] / Math.max(1, weight[0]), weighted[1] / Math.max(1, weight[1])] as [number, number];
+
   const problems: string[] = [];
-  DIRS.forEach((_, i) => {
-    const d = summary.dirs[i];
-    const name = level.directionNames[i].toLowerCase();
-    if (d.gridlock) problems.push(`${name} traffic gridlocked`);
-    else if (d.throughput < level.scoring.minThroughput) problems.push(`only ${Math.floor(d.throughput * 100)}% of ${name} traffic got through`);
-  });
-  return { phase, days, summary, addedDelay, delayCost: Math.round(delayCost), safetyCost: Math.round(safetyCost), exposure, events, problems };
+  for (const s of sims) {
+    const when = s.period === null ? '' : ` in the ${level.periods[s.period].label.toLowerCase()}`;
+    DIRS.forEach((_, i) => {
+      const d = s.summary.dirs[i];
+      const name = level.directionNames[i].toLowerCase();
+      if (d.gridlock) problems.push(`${name} traffic gridlocked${when}`);
+      else if (d.throughput < level.scoring.minThroughput) problems.push(`only ${Math.floor(d.throughput * 100)}% of ${name} traffic got through${when}`);
+    });
+  }
+  const busiest = sims.reduce((best, s) => (s.factor > best.factor ? s : best), sims[0]);
+  return {
+    phase,
+    days,
+    summary: busiest.summary,
+    periods: sims.map((s) => ({ period: s.period, hours: s.hours, summary: s.summary })),
+    addedDelay,
+    delayCost: Math.round(delayCost),
+    safetyCost: Math.round(safetyCost),
+    exposure,
+    events,
+    problems,
+  };
 }
 
 export interface PlanScore {
@@ -139,9 +214,12 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   };
 }
 
-/** Score a plan without drawing anything: the baseline, then every phase with work. */
+/** Score a plan without drawing anything: the existing road, then every phase with work in each period its crew works. */
 export function evaluatePlan(level: Level, plan: Plan, cfg: SimConfig, baseline?: Baseline): PlanScore {
-  const base = baseline ?? baselineOf(baselineRun(level, cfg).finish(), level);
-  const outcomes = playablePhases(plan).map((i) => phaseOutcome(level, plan, i, phaseRun(level, plan, i, cfg).finish(), base));
+  const base = baseline ?? runBaseline(level, cfg);
+  const outcomes = playablePhases(plan).map((i) => {
+    const results = phasePeriods(level, plan, i).map(({ period }) => ({ period, summary: phaseRun(level, plan, i, cfg, period).finish() }));
+    return phaseOutcome(level, plan, i, results, base);
+  });
   return scorePlan(level, plan, outcomes, base);
 }

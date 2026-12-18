@@ -17,6 +17,7 @@ import {
 import { makeConfig } from '../core/sim/config';
 import { LaneNetwork } from '../core/sim/laneNetwork';
 import { Simulation } from '../core/sim/sim';
+import { SHIFTS, SHIFT_KINDS, shiftOf, type ShiftKind } from '../core/model/shifts';
 import { DEVICES, DEVICE_KINDS, SIGNS, SIGN_KINDS, deviceOf, type DeviceKind, type SignKind } from '../core/model/devices';
 import { groundAt, pavePolygonsUnderLane, pavingArea } from '../core/model/paving';
 import { mToFt, msToMph } from '../core/units';
@@ -369,6 +370,7 @@ function refreshPanel(): void {
       const days = phaseDays(level, plan, i);
       const ctrl = p.control;
       const bits = [plural(p.workZoneIds.length, 'work zone'), days ? plural(days, 'day') : 'no work yet'];
+      if (shiftOf(p) !== 'day') bits.push(shiftOf(p) === 'night' ? 'nights' : 'round the clock');
       if (ctrl.paving.length) bits.push(plural(ctrl.paving.length, 'paving patch', 'paving patches'));
       const row = el(
         'div',
@@ -412,6 +414,7 @@ function refreshPanel(): void {
         }),
       ),
     ),
+    shiftRow(),
     speedLimitRow(),
     ...deviceRows(),
     signRow(),
@@ -535,6 +538,20 @@ function deviceRows(): HTMLElement[] {
     rows.push(el('div', { class: 'lane-row' }, `Line ${i + 1} (${feet.toLocaleString()} ft) `, select));
   });
   return rows;
+}
+
+/** When this phase's crew works: nights avoid the traffic but cost more and go slower. */
+function shiftRow(): HTMLElement {
+  const select = el('select', { title: 'Lane closures and work zones only exist while the crew works. Night work avoids the traffic, but crews are slower and setup costs more.' });
+  for (const k of SHIFT_KINDS) select.append(el('option', { value: k }, SHIFTS[k].label));
+  select.value = shiftOf(store.phase);
+  select.addEventListener('change', () =>
+    store.edit(() => {
+      if (select.value === 'day') delete store.phase.shift;
+      else store.phase.shift = select.value as ShiftKind;
+    }),
+  );
+  return el('div', { class: 'lane-row' }, 'Work hours ', select);
 }
 
 /** The posted limit over this phase's work stretch. Lower is safer but slower. */

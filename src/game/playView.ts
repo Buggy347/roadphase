@@ -27,9 +27,11 @@ function outcomeLine(o: PhaseOutcome): string {
   return `+${Math.round(o.addedDelay[0])} s / +${Math.round(o.addedDelay[1])} s per car · ${q} · ${fmtMoney(o.delayCost)}`;
 }
 
+const basePercent = (play: PlayRun): number => ((play.step + play.run.progress) / play.stepCount) * 100;
+
 /** Where the play is up to, in words, for the banner over the road. */
 export function bannerText(play: PlayRun): string {
-  if (play.stage === 'baseline') return `Measuring today's traffic for comparison… ${Math.round(play.run.progress * 100)}%`;
+  if (play.stage === 'baseline') return `Measuring today's traffic for comparison (${play.periodLabel.toLowerCase()})… ${Math.round(basePercent(play))}%`;
   if (play.stage === 'done') return 'Done';
   const name = play.plan.phases[play.order[play.index]].name;
   const of = `${name} (${play.index + 1} of ${play.order.length})`;
@@ -37,7 +39,8 @@ export function bannerText(play: PlayRun): string {
   if (run.warmingUp) return `${of}: filling the road with traffic… ${Math.round((run.sim.steps / run.warmSteps) * 100)}%`;
   const measured = (run.sim.steps - run.warmSteps) * run.cfg.dt;
   const total = (run.totalSteps - run.warmSteps) * run.cfg.dt;
-  return `${of}: design hour, ${fmtClock(measured)} of ${fmtClock(total)}${play.skipping ? ' (skipping)' : ''}`;
+  const when = play.stepCount > 1 ? `${play.periodLabel.toLowerCase()} (${play.step + 1} of ${play.stepCount})` : play.periodLabel.toLowerCase();
+  return `${of}: ${when}, ${fmtClock(measured)} of ${fmtClock(total)}${play.skipping ? ' (skipping)' : ''}`;
 }
 
 /** Progress for the side panel: the comparison run, then each phase. */
@@ -50,7 +53,7 @@ export function renderPlayProgress(container: HTMLElement, play: PlayRun): void 
     row(
       'background:#5d6066',
       "Today's traffic",
-      play.stage === 'baseline' ? `measuring ${Math.round(play.run.progress * 100)}%` : `delay ${play.baseline?.delay.map((b) => `${b.toFixed(0)} s`).join(' / ')} per car (not charged)`,
+      play.stage === 'baseline' ? `measuring ${Math.round(basePercent(play))}%` : `delay ${play.baseline?.delay.map((b) => `${b.toFixed(0)} s`).join(' / ')} per car (not charged)`,
       play.stage === 'baseline' ? 'running' : 'done',
     ),
   );
@@ -61,7 +64,7 @@ export function renderPlayProgress(container: HTMLElement, play: PlayRun): void 
     const status = done
       ? `${done.problems.length ? '✗ ' : '✓ '}${outcomeLine(done)}`
       : running
-        ? `${play.run.warmingUp ? 'filling the road' : 'measuring'} ${Math.round(play.run.progress * 100)}%`
+        ? `${play.stepCount > 1 ? `${play.periodLabel.toLowerCase()}: ` : ''}${play.run.warmingUp ? 'filling the road' : 'measuring'} ${Math.round(((play.step + play.run.progress) / play.stepCount) * 100)}%`
         : 'waiting';
     rows.push(row(`background:${phaseColor(p)}`, phase.name, status, done ? (done.problems.length ? 'failed' : 'done') : running ? 'running' : 'waiting'));
   });

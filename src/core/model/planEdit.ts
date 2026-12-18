@@ -1,6 +1,7 @@
 import type { Level } from './level';
 import { isSimple, rectPolygon } from '../geometry/polygon';
 import { mToFt } from '../units';
+import { SHIFTS, SHIFT_KINDS, shiftOf, type ShiftKind } from './shifts';
 import { DEVICE_KINDS, SIGN_KINDS, deviceOf, type DeviceKind, type SignKind } from './devices';
 import { MAX_ABS_D, pavingCost } from './paving';
 import { emptyControl, planSegments, workZoneId, workZones, type PavePatch, type Phase, type Sign, type PhaseControl, type Plan } from './plan';
@@ -163,7 +164,7 @@ export function phaseDays(level: Level, plan: Plan, i: number): number {
   let days = 0;
   for (const item of level.workItems) {
     const len = lengthByItem.get(item.id);
-    if (len) days = Math.max(days, Math.ceil(len / item.ratePerDay - 1e-9));
+    if (len) days = Math.max(days, Math.ceil(len / (item.ratePerDay * SHIFTS[shiftOf(plan.phases[i])].crew) - 1e-9));
   }
   return days;
 }
@@ -208,10 +209,12 @@ export function signCost(level: Level, plan: Plan): number {
 
 /** Costs that do not depend on traffic: setting up each phase that has work, and building temporary paving. */
 export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; devices: number; signs: number; phasesWithWork: number } {
-  const phasesWithWork = plan.phases.filter((p) => p.workZoneIds.length > 0).length;
+  const working = plan.phases.filter((p) => p.workZoneIds.length > 0);
+  const phasesWithWork = working.length;
+  const setup = working.reduce((sum, p) => sum + level.costs.setupPerPhase * (1 + (SHIFTS[shiftOf(p)].premium ? level.costs.nightPremium : 0)), 0);
   return {
     phasesWithWork,
-    setup: phasesWithWork * level.costs.setupPerPhase,
+    setup: Math.round(setup),
     paving: pavingCost(level, plan),
     devices: deviceCost(level, plan),
     signs: signCost(level, plan),
@@ -223,7 +226,7 @@ export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: n
 export const PLAN_FORMAT = 'road-work-zone-plan';
 
 export function serializePlan(plan: Plan): string {
-  return JSON.stringify({ format: PLAN_FORMAT, version: 4, plan }, null, 2);
+  return JSON.stringify({ format: PLAN_FORMAT, version: 5, plan }, null, 2);
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -232,6 +235,12 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 function parsePoint(v: unknown, where: string): { s: number; d: number } {
   if (!isObj(v) || !isNum(v.s) || !isNum(v.d)) throw new Error(`${where}: expected {s, d} numbers`);
   return { s: v.s, d: v.d };
+}
+
+function parseShift(p: Record<string, unknown>, where: string): { shift?: ShiftKind } {
+  if (p.shift === undefined || p.shift === null || p.shift === 'day') return {};
+  if (!SHIFT_KINDS.includes(p.shift as ShiftKind)) throw new Error(`${where}: unknown work hours`);
+  return { shift: p.shift as ShiftKind };
 }
 
 function parseSigns(c: Record<string, unknown>, where: string): { signs?: Sign[] } {
@@ -293,6 +302,7 @@ export function parsePlan(text: string, level: Level): Plan {
       id: p.id,
       name: `Phase ${i + 1}`,
       workZoneIds: [...new Set(p.workZoneIds as string[])],
+      ...parseShift(p, where),
       control: {
         lanes: c.lanes.map((l: unknown) => {
           if (!isObj(l) || typeof l.laneId !== 'string' || !laneIds.has(l.laneId)) throw new Error(`${where}: unknown lane`);

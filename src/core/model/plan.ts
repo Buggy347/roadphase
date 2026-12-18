@@ -1,6 +1,7 @@
 import type { SurfacePatch } from '../geometry/crossSection';
 import type { StationOffset } from '../geometry/lanePath';
 import type { DeviceKind, SignKind } from './devices';
+import type { ShiftKind } from './shifts';
 import type { Dir, Level, Rect } from './level';
 
 export type { StationOffset };
@@ -44,6 +45,8 @@ export interface PhaseControl {
 export interface Phase {
   id: string;
   name: string;
+  /** When the crew works; absent means the day shift. */
+  shift?: ShiftKind;
   workZoneIds: string[];
   control: PhaseControl;
 }
