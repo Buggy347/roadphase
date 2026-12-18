@@ -27,7 +27,7 @@ function outcomeLine(o: PhaseOutcome): string {
   return `+${Math.round(o.addedDelay[0])} s / +${Math.round(o.addedDelay[1])} s per car · ${q} · ${fmtMoney(o.delayCost)}`;
 }
 
-const basePercent = (play: PlayRun): number => ((play.step + play.run.progress) / play.stepCount) * 100;
+const basePercent = (play: PlayRun): number => play.groupProgress * 100;
 
 /** Where the play is up to, in words, for the banner over the road. */
 export function bannerText(play: PlayRun): string {
@@ -39,7 +39,8 @@ export function bannerText(play: PlayRun): string {
   if (run.warmingUp) return `${of}: filling the road with traffic… ${Math.round((run.sim.steps / run.warmSteps) * 100)}%`;
   const measured = (run.sim.steps - run.warmSteps) * run.cfg.dt;
   const total = (run.totalSteps - run.warmSteps) * run.cfg.dt;
-  const when = play.stepCount > 1 ? `${play.periodLabel.toLowerCase()} (${play.step + 1} of ${play.stepCount})` : play.periodLabel.toLowerCase();
+  const where = play.stepCount > 1 ? `${play.periodLabel.toLowerCase()} (${play.step + 1} of ${play.stepCount})` : play.periodLabel.toLowerCase();
+  const when = play.incident ? `${where}, with a breakdown in each direction` : where;
   return `${of}: ${when}, ${fmtClock(measured)} of ${fmtClock(total)}${play.skipping ? ' (skipping)' : ''}`;
 }
 
@@ -64,7 +65,7 @@ export function renderPlayProgress(container: HTMLElement, play: PlayRun): void 
     const status = done
       ? `${done.problems.length ? '✗ ' : '✓ '}${outcomeLine(done)}`
       : running
-        ? `${play.stepCount > 1 ? `${play.periodLabel.toLowerCase()}: ` : ''}${play.run.warmingUp ? 'filling the road' : 'measuring'} ${Math.round(((play.step + play.run.progress) / play.stepCount) * 100)}%`
+        ? `${play.stepCount > 1 ? `${play.periodLabel.toLowerCase()}: ` : ''}${play.incident ? 'breakdown test, ' : ''}${play.run.warmingUp ? 'filling the road' : 'measuring'} ${Math.round(play.groupProgress * 100)}%`
         : 'waiting';
     rows.push(row(`background:${phaseColor(p)}`, phase.name, status, done ? (done.problems.length ? 'failed' : 'done') : running ? 'running' : 'waiting'));
   });
@@ -127,6 +128,7 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
     ['Signs and boards', fmtMoney(score.costs.signs)],
     ['Driver delay', fmtMoney(score.costs.delay)],
     ['Safety events', fmtMoney(score.costs.safety)],
+    ['Breakdowns', fmtMoney(score.costs.incidents)],
   ];
 
   const back = el('button', { class: 'btn' }, 'Back to planning');

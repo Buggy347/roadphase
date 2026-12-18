@@ -40,6 +40,8 @@ export interface DirSummary {
 }
 
 export interface PhaseSummary {
+  /** What happened to each breakdown, if the run had any. */
+  incidents?: { dir: Dir; pulledOff: boolean }[];
   duration: number;
   dirs: [DirSummary, DirSummary];
 }
@@ -107,6 +109,7 @@ export class Metrics {
   afterStep(sim: Simulation, dt: number): void {
     const { cfg } = this;
     for (const veh of sim.vehicles) {
+      if (veh.stalled) continue;
       const ev = this.events[dirIndex(veh.dir)];
       const near = sim.net.exposureAt(sim.net.lanes[veh.lane], veh.x);
       if (near > 0) this.workerExposure[dirIndex(veh.dir)] += (near * (veh.v / sim.net.speedLimit) ** 2 * veh.v * dt) / 1000;

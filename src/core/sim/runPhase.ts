@@ -1,7 +1,7 @@
 import type { SimConfig } from './config';
 import type { LaneNetwork } from './laneNetwork';
 import type { PhaseSummary } from './metrics';
-import { Simulation, type SimStats } from './sim';
+import { Simulation, type IncidentSpec, type SimStats } from './sim';
 
 export interface PhaseRunOptions {
   seed?: number;
@@ -11,6 +11,8 @@ export interface PhaseRunOptions {
   duration?: number;
   demand?: [number, number];
   truckShare?: number;
+  /** Vehicles that break down during the run (times in seconds from the start of the warm-up). */
+  incidents?: IncidentSpec[];
 }
 
 export interface PhaseRunResult extends PhaseSummary {
@@ -36,6 +38,7 @@ export class PhaseRun {
       seed: opts.seed ?? 1,
       demand: opts.demand ?? net.level.demand,
       truckShare: opts.truckShare ?? net.level.truckShare,
+      incidents: opts.incidents,
     });
     this.warmSteps = Math.round((opts.warmup ?? 300) / cfg.dt);
     this.totalSteps = this.warmSteps + Math.round((opts.duration ?? 900) / cfg.dt);
@@ -72,7 +75,8 @@ export class PhaseRun {
   }
 
   result(): PhaseRunResult {
-    return { ...this.sim.metrics.summary(this.sim.t), stats: { ...this.sim.stats } };
+    const incidents = this.sim.incidentLog.map((r) => ({ dir: r.dir, pulledOff: r.pulledOff }));
+    return { ...this.sim.metrics.summary(this.sim.t), ...(incidents.length ? { incidents } : {}), stats: { ...this.sim.stats } };
   }
 }
 

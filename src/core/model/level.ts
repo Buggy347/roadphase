@@ -46,6 +46,14 @@ export interface DayPeriod {
   demandFactor: number;
 }
 
+/** How often vehicles break down or crash on the project stretch. */
+export interface LevelIncidents {
+  /** Incidents per hour on the whole project stretch, both directions, at design-hour traffic. */
+  perHourAtDesign: number;
+  /** Incidents are this many times more likely where work is going on. */
+  workZoneFactor: number;
+}
+
 export interface LevelCosts {
   /** Extra share of a phase's setup cost when it works nights or round the clock. */
   nightPremium: number;
@@ -87,6 +95,7 @@ export interface Level {
   demand: [number, number];
   /** Traffic through the day: the periods, and which period each hour (0-23) belongs to. */
   periods: DayPeriod[];
+  incidents: LevelIncidents;
   hourPeriod: number[];
   truckShare: number;
   projectLimits: { sMin: number; sMax: number };

@@ -96,6 +96,12 @@ export interface SimConfig {
   /** m/s^2: a lane change that makes the car behind brake harder than this is a merge conflict. */
   mergeConflictDecel: number;
 
+  // --- incidents ---
+  /** m: room beside a lane that a broken-down car needs to get out of the way. */
+  pullOffWidth: number;
+  /** m/s^2: how hard a failing vehicle brakes to a stop in its lane. */
+  stallDecel: number;
+
   // --- shared (two-way, one lane) sections ---
   zoneClaimMargin: number;
 
@@ -180,6 +186,9 @@ export const DEFAULT_CONFIG: Readonly<SimConfig> = {
   closeFollowGap: 1.0,
   closeFollowMinSpeed: 10,
   mergeConflictDecel: 3.0,
+
+  pullOffWidth: 2.4,
+  stallDecel: 3.0,
 
   zoneClaimMargin: 30,
 

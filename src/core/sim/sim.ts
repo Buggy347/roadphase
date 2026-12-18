@@ -44,9 +44,31 @@ export interface Vehicle extends DriverParams {
   claims: number[];
   delay: number;
   removed: boolean;
+  /** Broken down: braking to a stop and staying there until it is towed. */
+  stalled: boolean;
+  stalledUntil: number;
+}
+
+/** A vehicle that is due to break down: which way, when (seconds from the start), for how long, and a 0-1 roll that picks the vehicle. */
+export interface IncidentSpec {
+  dir: Dir;
+  time: number;
+  duration: number;
+  pick: number;
+}
+
+/** What happened to an incident once it started. */
+export interface IncidentRecord {
+  dir: Dir;
+  time: number;
+  /** Where the vehicle stopped, in travel coordinates. */
+  x: number;
+  /** True if it could get out of the way onto a shoulder and blocked nothing. */
+  pulledOff: boolean;
 }
 
 export interface SimOptions {
+  incidents?: IncidentSpec[];
   seed: number;
   /** veh/h by dirIndex */
   demand: [number, number];
@@ -81,6 +103,8 @@ export class Simulation {
   readonly stats: SimStats = { collisions: 0, blockViolations: 0, zoneViolations: 0, laneChanges: 0, forcedMerges: 0 };
   /** Per conflict zone: how many vehicles of each direction hold it. */
   readonly zoneHolders: [number, number][];
+  readonly incidentLog: IncidentRecord[] = [];
+  private readonly incidentQueue: IncidentSpec[];
 
   private readonly nextArrival: [number, number] = [Infinity, Infinity];
   private readonly rng: Rng;
@@ -95,6 +119,7 @@ export class Simulation {
     this.rng = new Rng(opts.seed);
     this.demand = [opts.demand[0], opts.demand[1]];
     this.truckShare = opts.truckShare;
+    this.incidentQueue = [...(opts.incidents ?? [])].sort((a, b) => a.time - b.time);
     this.laneVeh = net.lanes.map(() => []);
     this.zoneHolders = net.zones.map(() => [0, 0]);
     this.metrics = new Metrics(cfg);
@@ -109,12 +134,47 @@ export class Simulation {
     }
     this.spawn();
     this.insert();
+    this.runIncidents();
     this.changeLanes();
     this.accelerate();
     this.move(dt);
     this.steps++;
     this.t = this.steps * dt;
     this.metrics.afterStep(this, dt);
+  }
+
+  // ---------- incidents ----------
+
+  /** Start due incidents on a vehicle inside the project stretch, and tow the ones whose time is up. */
+  private runIncidents(): void {
+    for (const veh of this.vehicles) if (veh.stalled && this.t >= veh.stalledUntil) veh.x = this.net.length + 1;
+    while (this.incidentQueue.length && this.incidentQueue[0].time <= this.t) {
+      const spec = this.incidentQueue[0];
+      const { sMin, sMax } = this.net.level.projectLimits;
+      const inStretch = this.vehicles.filter((v) => {
+        if (v.dir !== spec.dir || v.stalled) return false;
+        const s = this.net.sOf(v.dir, v.x);
+        return s >= sMin && s <= sMax;
+      });
+      if (inStretch.length === 0) return; // nobody to break down yet: wait for traffic
+      this.incidentQueue.shift();
+      const veh = inStretch[Math.min(inStretch.length - 1, Math.floor(spec.pick * inStretch.length))];
+      const pulledOff = this.net.canPullOff(this.net.lanes[veh.lane], veh.x);
+      this.incidentLog.push({ dir: spec.dir, time: this.t, x: veh.x, pulledOff });
+      if (pulledOff) {
+        // Out of the way: it leaves the traffic stream.
+        veh.removed = true;
+        for (const z of veh.claims) this.release(veh, z);
+        veh.claims = [];
+        this.metrics.onExit(veh, this.t);
+        this.vehicles = this.vehicles.filter((v) => !v.removed);
+        this.laneVeh[veh.lane] = this.laneVeh[veh.lane].filter((v) => !v.removed);
+        this.reindex(veh.lane);
+      } else {
+        veh.stalled = true;
+        veh.stalledUntil = this.t + spec.duration;
+      }
+    }
   }
 
   // ---------- demand ----------
@@ -205,6 +265,8 @@ export class Simulation {
       claims: [],
       delay: 0,
       removed: false,
+      stalled: false,
+      stalledUntil: 0,
     };
     this.vehicles.push(veh);
     this.laneVeh[lane].unshift(veh);
@@ -217,6 +279,7 @@ export class Simulation {
     const { net, cfg } = this;
     for (const veh of this.vehicles) veh.yieldTo = null;
     for (const veh of this.vehicles) {
+      if (veh.stalled) continue;
       const lane = net.lanes[veh.lane];
       const blk = net.nextBlock(lane, veh.x);
       veh.dEnd = blk ? blk.x0 - veh.x : Infinity;
@@ -390,6 +453,10 @@ export class Simulation {
       const arr = this.laneVeh[l];
       for (let i = 0; i < arr.length; i++) {
         const veh = arr[i];
+        if (veh.stalled) {
+          veh.acc = veh.v > 0 ? -cfg.stallDecel : 0;
+          continue;
+        }
         const lead = arr[i + 1];
         let a = this.accelWith(veh, l, gapTo(lead, veh.x), lead ? lead.v : 0);
         a = Math.min(a, this.zoneAccel(veh));

@@ -78,6 +78,12 @@ export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view
       ctx.fillRect(-L / 2 - 0.15, -W / 2, 0.45, 0.5);
       ctx.fillRect(-L / 2 - 0.15, W / 2 - 0.5, 0.45, 0.5);
     }
+    if (veh.stalled) {
+      // Broken down: an orange hazard outline.
+      ctx.strokeStyle = '#ff9a1f';
+      ctx.lineWidth = Math.max(0.3, 2.5 / view.scale);
+      ctx.strokeRect(-L / 2 - 0.6, -W / 2 - 0.6, L + 1.2, W + 1.2);
+    }
     if (veh.id === selectedId) {
       ctx.strokeStyle = COLORS.select;
       ctx.lineWidth = Math.max(0.3, 2 / view.scale);

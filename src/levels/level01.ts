@@ -88,6 +88,7 @@ export const level01: Level = {
     { id: 'evening', label: 'Evening', demandFactor: 0.25 },
     { id: 'night', label: 'Overnight', demandFactor: 0.05 },
   ],
+  incidents: { perHourAtDesign: 0.4, workZoneFactor: 1.5 },
   hourPeriod: [3, 3, 3, 3, 3, 3, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 2, 2, 2, 2, 2],
   truckShare: 0.08,
   projectLimits: LEVEL01_PROJECT,
@@ -108,9 +109,9 @@ export const level01: Level = {
   },
   scoring: {
     // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts), all on the day shift:
-    // closing the outside lanes for the tie-ins ~$175k, a three-phase staged plan ~$166k,
-    // a well-shifted two-phase plan ~$118k. Doing the closure at night is cheaper (~$117k), so it also earns 3 stars.
-    starCosts: [200_000, 170_000, 135_000],
+    // closing the outside lanes for the tie-ins ~$186k, a three-phase staged plan ~$171k,
+    // a well-shifted two-phase plan ~$122k. Doing the closure at night is cheaper, so it also earns 3 stars.
+    starCosts: [210_000, 180_000, 140_000],
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,
