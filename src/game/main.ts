@@ -17,7 +17,7 @@ import {
 import { makeConfig } from '../core/sim/config';
 import { LaneNetwork } from '../core/sim/laneNetwork';
 import { Simulation } from '../core/sim/sim';
-import { DEVICES, DEVICE_KINDS, deviceOf, type DeviceKind } from '../core/model/devices';
+import { DEVICES, DEVICE_KINDS, SIGNS, SIGN_KINDS, deviceOf, type DeviceKind, type SignKind } from '../core/model/devices';
 import { groundAt, pavePolygonsUnderLane, pavingArea } from '../core/model/paving';
 import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
@@ -32,7 +32,7 @@ import { drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRende
 import { Viewport } from '../render/viewport';
 import { el, section } from '../ui/dom';
 import type { Baseline, PlanScore } from '../core/scoring/score';
-import { drawConeHandles, drawPaveHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
+import { drawConeHandles, drawPaveHandles, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
 import { PlayRun } from './play';
 import { bannerText, renderPlayProgress, renderResults, starsText } from './playView';
 import { PlanStore } from './store';
@@ -50,7 +50,7 @@ const QUEUE_EDGE = 22.5;
 const STATION_EDGE = 26;
 const SPEEDS = [1, 4, 16];
 const WARM_UP = 60;
-const TOOLS: ToolId[] = ['look', 'split', 'work', 'lanes', 'cones', 'pave'];
+const TOOLS: ToolId[] = ['look', 'split', 'work', 'lanes', 'cones', 'pave', 'signs'];
 
 const fmtFt = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
 const fmtLen = (m: number): string => (mToFt(m) >= 2640 ? `${(mToFt(m) / 5280).toFixed(2)} mi` : fmtFt(m));
@@ -193,6 +193,8 @@ function describe(t: Target | null): string {
       return `Click to pin the ${laneName(t.laneId)} at ${formatStation(t.s)}, then drag to shift it.`;
     case 'cone':
       return t.end ? 'Drag to move this end of the cone line (Shift keeps it along the road). Right-click removes the line.' : 'Drag to move this cone line. Right-click removes it.';
+    case 'sign':
+      return 'Sign: drag to move it along the road, right-click to remove it.';
     case 'pave':
       return t.corner !== null
         ? 'Drag to move this corner of the paving. Right-click removes the corner (or the patch, if it has only three).'
@@ -395,6 +397,7 @@ function refreshPanel(): void {
     plural(ctrl.lanes.length, 'shifted lane'),
     plural(ctrl.cones.length, 'cone line'),
     plural(ctrl.paving.length, 'paving patch', 'paving patches'),
+    plural(ctrl.signs?.length ?? 0, 'sign'),
   ];
   const prev = store.active - 1;
   activeBox.replaceChildren(
@@ -411,6 +414,7 @@ function refreshPanel(): void {
     ),
     speedLimitRow(),
     ...deviceRows(),
+    signRow(),
     ...ctrl.lanes.map((lc) =>
       el(
         'div',
@@ -462,6 +466,7 @@ function refreshPanel(): void {
         'tbody',
         {},
         el('tr', {}, el('th', {}, 'Phase setup'), el('td', {}, `${fixed.phasesWithWork} × ${fmtMoney(level.costs.setupPerPhase)} = ${fmtMoney(fixed.setup)}`)),
+        el('tr', {}, el('th', {}, 'Signs and boards'), el('td', {}, fmtMoney(fixed.signs))),
         el('tr', {}, el('th', {}, 'Drums and barriers'), el('td', {}, fmtMoney(fixed.devices))),
         el('tr', {}, el('th', {}, 'Temporary paving'), el('td', {}, `${Math.round(pavingArea(level, plan) * 10.7639).toLocaleString()} sq ft = ${fmtMoney(fixed.paving)}`)),
         el('tr', {}, el('th', {}, 'Construction time'), el('td', {}, plural(totalDays, 'working day'))),
@@ -493,6 +498,15 @@ function updateLive(): void {
 }
 
 // ---------- controls ----------
+
+/** Which sign the Signs tool puts up next. */
+function signRow(): HTMLElement {
+  const select = el('select', { title: 'What the next sign placed with the Signs tool is.' });
+  for (const k of SIGN_KINDS) select.append(el('option', { value: k, title: SIGNS[k].help }, `${SIGNS[k].label} ($${level.costs.signEach[k].toLocaleString()})`));
+  select.value = editor.signKind;
+  select.addEventListener('change', () => (editor.signKind = select.value as SignKind));
+  return el('div', { class: 'lane-row' }, 'New signs are ', select);
+}
 
 /** What cone lines are made of: a choice for new lines, and one per existing line. */
 function deviceRows(): HTMLElement[] {
@@ -702,6 +716,7 @@ function draw(): void {
     if (editor.tool === 'lanes') drawLaneGuides(ctx, net, control, st, view);
     if (editor.tool === 'cones') drawConeHandles(ctx, cl, control, st, view);
     if (editor.tool === 'pave') drawPaveHandles(ctx, cl, control, st, view);
+    if (editor.tool === 'signs') drawSignHandles(ctx, cl, control, st, view);
   }
   drawLabels(ctx, cam, cl, level, view, STATION_EDGE, { workItems: !p && editor.tool === 'work', highlight: null });
   drawEditorLabels(ctx, cam, cl, st, view);

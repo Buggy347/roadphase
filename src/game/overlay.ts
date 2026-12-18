@@ -8,7 +8,7 @@ import { formatStation } from '../render/annotations';
 import type { Camera } from '../render/camera';
 import { phaseColor, workItemColor } from '../render/colors';
 import { fillBand, type RoadView } from '../render/roadRenderer';
-import type { Readout, Target, ToolId } from './tools';
+import { SIGN_D, type Readout, type Target, type ToolId } from './tools';
 
 /** Drawing for the editor: what is assigned where, and handles for the active tool. */
 
@@ -240,6 +240,22 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     ctx.stroke();
     points.forEach((c, k) => corner(c, k === 0 && points.length >= 3));
   }
+  ctx.restore();
+}
+
+/** A highlight ring on the sign under the pointer (Signs tool). */
+export function drawSignHandles(ctx: CanvasRenderingContext2D, cl: Centerline, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
+  const px = 1 / view.scale;
+  ctx.save();
+  (control.signs ?? []).forEach((g, i) => {
+    const p = cl.toWorld(g.s, g.dir * SIGN_D);
+    const hot = st.hover?.kind === 'sign' && st.hover.index === i;
+    ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = (hot ? 3 : 1.5) * px;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 9 * px, 0, Math.PI * 2);
+    ctx.stroke();
+  });
   ctx.restore();
 }
 

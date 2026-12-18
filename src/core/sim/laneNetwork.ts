@@ -1,4 +1,4 @@
-import { DEVICES, EXPOSURE_REACH, deviceOf } from '../model/devices';
+import { DEVICES, EXPOSURE_REACH, SIGNS, SIGN_REACH, deviceOf } from '../model/devices';
 import { mphToMs } from '../units';
 import { Centerline } from '../geometry/centerline';
 import { SurfaceMap, tempPatch, type TempPatch } from '../geometry/crossSection';
@@ -106,16 +106,27 @@ interface LaneScan {
 }
 
 /** The reduced limit a phase posts over the stretch its work zones cover, or null if there is none. */
-function workZoneLimit(level: Level, input: PhaseInput, cfg: SimConfig): { v: number; sMin: number; sMax: number } | null {
+function workZoneLimit(level: Level, input: PhaseInput, cfg: SimConfig): ZoneLimit | null {
   const mph = input.control.speedLimitMph;
   if (mph === undefined || input.activeZones.length === 0) return null;
   const v = mphToMs(mph) * cfg.workZoneSpeedMargin;
   if (v >= level.speedLimit) return null;
-  return {
-    v,
-    sMin: Math.min(...input.activeZones.map((z) => z.sMin)),
-    sMax: Math.max(...input.activeZones.map((z) => z.sMax)),
-  };
+  const sMin = Math.min(...input.activeZones.map((z) => z.sMin));
+  const sMax = Math.max(...input.activeZones.map((z) => z.sMax));
+  // A speed sign upstream moves where the limit starts for the traffic it faces.
+  const signs = (input.control.signs ?? []).filter((s) => s.kind === 'speed');
+  const eb = signs.filter((s) => s.dir > 0 && s.s < sMin).map((s) => s.s);
+  const wb = signs.filter((s) => s.dir < 0 && s.s > sMax).map((s) => s.s);
+  return { v, sMin, sMax, startEb: eb.length ? Math.min(...eb) : sMin, startWb: wb.length ? Math.max(...wb) : sMax };
+}
+
+interface ZoneLimit {
+  v: number;
+  sMin: number;
+  sMax: number;
+  /** Where the limit begins for eastbound traffic (s) and for westbound traffic. */
+  startEb: number;
+  startWb: number;
 }
 
 export class LaneNetwork {
@@ -124,7 +135,7 @@ export class LaneNetwork {
   readonly n: number;
   readonly speedLimit: number;
   /** Reduced posted limit (m/s) and the stretch of road it applies to, if any. */
-  readonly zoneLimit: { v: number; sMin: number; sMax: number } | null;
+  readonly zoneLimit: ZoneLimit | null;
   readonly centerline: Centerline;
   readonly surface: SurfaceMap;
   readonly pavePatches: TempPatch[];
@@ -236,6 +247,24 @@ export class LaneNetwork {
 
   capAt(lane: NetLane, x: number): number {
     return lane.capAhead[this.kOfS(x)];
+  }
+
+  /**
+   * How many times earlier than usual a driver at x notices a closure that starts at blockX0,
+   * because of the warning signs and arrow boards they have passed. Only closures with no
+   * cone taper in front (a bare work zone) are noticed earlier.
+   */
+  signBoost(lane: NetLane, x: number, blk: BlockInterval): number {
+    // A cone taper already tells drivers what is coming; signs matter where the closure is abrupt.
+    if (blk.kind !== 'work') return 1;
+    const blockX0 = blk.x0;
+    let boost = 1;
+    for (const sg of this.input.control.signs ?? []) {
+      if (sg.dir !== lane.dir || sg.kind === 'speed') continue;
+      const sx = sg.dir > 0 ? sg.s : this.length - sg.s;
+      if (x >= sx && blockX0 - sx >= 0 && blockX0 - sx <= SIGN_REACH) boost = Math.max(boost, SIGNS[sg.kind].perceive);
+    }
+    return boost;
   }
 
   /** How exposed workers beside the lane are to a vehicle at x (0 = none). */
@@ -457,7 +486,8 @@ export class LaneNetwork {
       else if (wheelL === 'grass' || wheelR === 'grass') abs = Math.min(abs, cfg.edgeDropSpeed);
       if (center === 'temp') abs = Math.min(abs, cfg.tempSurfaceSpeed);
       if (center === 'shoulder') f *= cfg.shoulderFactor;
-      if (this.zoneLimit && s >= this.zoneLimit.sMin && s <= this.zoneLimit.sMax) abs = Math.min(abs, this.zoneLimit.v);
+      const zl = this.zoneLimit;
+      if (zl && (lane.dir > 0 ? s >= zl.startEb && s <= zl.sMax : s >= zl.sMin && s <= zl.startWb)) abs = Math.min(abs, zl.v);
 
       lane.cap[k] = f < 0.999 ? Math.min(abs, limit * cfg.capReference * f) : abs;
       lane.workNear[k] = sc.workNear[k];

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { baselineRun, phaseRun } from '../src/core/scoring/score';
-import { addPhase, deviceCost, newPlan, parsePlan, serializePlan } from '../src/core/model/planEdit';
+import { addPhase, deviceCost, newPlan, parsePlan, serializePlan, signCost } from '../src/core/model/planEdit';
 import { makeConfig } from '../src/core/sim/config';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
+import { runPhase } from '../src/core/sim/runPhase';
+import { scenarioById } from '../src/levels/scenarios';
 import { buildPhaseInput } from '../src/core/model/plan';
 import { mphToMs } from '../src/core/units';
 import { level01 } from '../src/levels/level01';
@@ -105,5 +107,69 @@ describe('cone line devices', () => {
     const bad = JSON.parse(serializePlan(plan));
     bad.plan.phases[0].control.cones[0].device = 'lasers';
     expect(() => parsePlan(JSON.stringify(bad), level01)).toThrow(/device/);
+  });
+});
+
+describe('signs and boards', () => {
+  const sc = scenarioById('closure-bare')!;
+  const runWith = (kind?: 'warning' | 'arrow') => {
+    let delay = 0;
+    let hard = 0;
+    for (const seed of [1, 2, 3]) {
+      const input = JSON.parse(JSON.stringify(sc.input));
+      if (kind) input.control.signs = [{ kind, s: 100, dir: 1 }, { kind, s: 2500, dir: -1 }];
+      const r = runPhase(new LaneNetwork(level01, input, cfg), cfg, { seed, demand: [1500, 1500] });
+      delay += r.dirs[0].avgDelay / 3;
+      hard += (r.dirs[0].events.hardBraking + r.dirs[1].events.hardBraking) / 3;
+    }
+    return { delay, hard };
+  };
+
+  it('an arrow board ahead of a bare closure cuts delay and hard braking', () => {
+    const none = runWith();
+    const arrow = runWith('arrow');
+    expect(arrow.delay).toBeLessThan(none.delay);
+    expect(arrow.hard).toBeLessThan(none.hard);
+  });
+
+  it('only help drivers who have passed them, in the direction they face, and only upstream of the closure', () => {
+    const base = new LaneNetwork(level01, sc.input, cfg);
+    const closed = base.lanes.find((l) => l.dir === 1 && l.blocks.length > 0)!;
+    const x0 = closed.blocks[0].x0;
+    const input = JSON.parse(JSON.stringify(sc.input));
+    input.control.signs = [{ kind: 'arrow', s: x0 - 400, dir: 1 }];
+    const net = new LaneNetwork(level01, input, cfg);
+    const lane = net.lanes.find((l) => l.id === closed.id)!;
+    const blk = lane.blocks[0];
+    expect(net.signBoost(lane, x0 - 500, blk)).toBe(1); // before the sign
+    expect(net.signBoost(lane, x0 - 300, blk)).toBeGreaterThan(1.5);
+    const other = net.lanes.find((l) => l.dir === -1)!;
+    expect(net.signBoost(other, x0 - 300, blk)).toBe(1); // faces the other way
+    const far = JSON.parse(JSON.stringify(sc.input));
+    far.control.signs = [{ kind: 'arrow', s: x0 + 100, dir: 1 }]; // past the closure: no help
+    const netFar = new LaneNetwork(level01, far, cfg);
+    expect(netFar.signBoost(lane, x0 + 200, netFar.lanes.find((l) => l.id === closed.id)!.blocks[0])).toBe(1);
+  });
+
+  it('a speed sign starts the reduced limit upstream of the work, for its direction only', () => {
+    const plan = withLimit(0, 45);
+    plan.phases[0].control.signs = [{ kind: 'speed', s: 300, dir: 1 }];
+    const net = new LaneNetwork(level01, buildPhaseInput(level01, plan, 0), cfg);
+    const eb = net.lanes.find((l) => l.id === 'eb-in')!;
+    const wb = net.lanes.find((l) => l.id === 'wb-in')!;
+    const x = 450; // between the sign and the work, in travel coordinates
+    expect(net.capAt(eb, x)).toBeLessThanOrEqual(mphToMs(45) * cfg.workZoneSpeedMargin + 1e-4);
+    expect(net.capAt(wb, net.length - x)).toBeGreaterThan(mphToMs(60));
+  });
+
+  it('are charged once per distinct sign, saved in plan files and checked when read', () => {
+    const plan = newPlan(level01);
+    plan.phases[0].control.signs = [{ kind: 'arrow', s: 400, dir: 1 }, { kind: 'warning', s: 400, dir: 1 }];
+    addPhase(plan, 0, 0);
+    expect(signCost(level01, plan)).toBe(level01.costs.signEach.arrow + level01.costs.signEach.warning);
+    expect(parsePlan(serializePlan(plan), level01)).toEqual(plan);
+    const bad = JSON.parse(serializePlan(plan));
+    bad.plan.phases[0].control.signs[0].kind = 'banner';
+    expect(() => parsePlan(JSON.stringify(bad), level01)).toThrow(/sign/);
   });
 });

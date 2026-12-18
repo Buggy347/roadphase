@@ -1,9 +1,9 @@
 import type { Level } from './level';
 import { isSimple, rectPolygon } from '../geometry/polygon';
 import { mToFt } from '../units';
-import { DEVICE_KINDS, deviceOf, type DeviceKind } from './devices';
+import { DEVICE_KINDS, SIGN_KINDS, deviceOf, type DeviceKind, type SignKind } from './devices';
 import { MAX_ABS_D, pavingCost } from './paving';
-import { emptyControl, planSegments, workZoneId, workZones, type PavePatch, type Phase, type PhaseControl, type Plan } from './plan';
+import { emptyControl, planSegments, workZoneId, workZones, type PavePatch, type Phase, type Sign, type PhaseControl, type Plan } from './plan';
 
 /**
  * Edits to a plan, as plain functions that change the plan in place. The
@@ -195,14 +195,26 @@ export function deviceCost(level: Level, plan: Plan): number {
   return Math.round(total);
 }
 
+/** The same sign in the same place in several phases is bought once. */
+export function signCost(level: Level, plan: Plan): number {
+  const seen = new Map<string, number>();
+  for (const p of plan.phases) {
+    for (const s of p.control.signs ?? []) seen.set(`${s.kind}|${Math.round(s.s)}|${s.dir}`, level.costs.signEach[s.kind]);
+  }
+  let total = 0;
+  for (const v of seen.values()) total += v;
+  return total;
+}
+
 /** Costs that do not depend on traffic: setting up each phase that has work, and building temporary paving. */
-export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; devices: number; phasesWithWork: number } {
+export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; devices: number; signs: number; phasesWithWork: number } {
   const phasesWithWork = plan.phases.filter((p) => p.workZoneIds.length > 0).length;
   return {
     phasesWithWork,
     setup: phasesWithWork * level.costs.setupPerPhase,
     paving: pavingCost(level, plan),
     devices: deviceCost(level, plan),
+    signs: signCost(level, plan),
   };
 }
 
@@ -211,7 +223,7 @@ export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: n
 export const PLAN_FORMAT = 'road-work-zone-plan';
 
 export function serializePlan(plan: Plan): string {
-  return JSON.stringify({ format: PLAN_FORMAT, version: 3, plan }, null, 2);
+  return JSON.stringify({ format: PLAN_FORMAT, version: 4, plan }, null, 2);
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -220,6 +232,16 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 function parsePoint(v: unknown, where: string): { s: number; d: number } {
   if (!isObj(v) || !isNum(v.s) || !isNum(v.d)) throw new Error(`${where}: expected {s, d} numbers`);
   return { s: v.s, d: v.d };
+}
+
+function parseSigns(c: Record<string, unknown>, where: string): { signs?: Sign[] } {
+  if (c.signs === undefined || c.signs === null) return {};
+  if (!Array.isArray(c.signs)) throw new Error(`${where}: signs must be a list`);
+  const signs = c.signs.map((x: unknown) => {
+    if (!isObj(x) || !SIGN_KINDS.includes(x.kind as SignKind) || !isNum(x.s) || (x.dir !== 1 && x.dir !== -1)) throw new Error(`${where}: bad sign`);
+    return { kind: x.kind as SignKind, s: x.s, dir: x.dir as 1 | -1 };
+  });
+  return signs.length ? { signs } : {};
 }
 
 function parseSpeedLimit(c: Record<string, unknown>, where: string): { speedLimitMph?: number } {
@@ -288,6 +310,7 @@ export function parsePlan(text: string, level: Level): Plan {
         }),
         paving: parsePaving(c, level, where),
         ...parseSpeedLimit(c, where),
+        ...parseSigns(c, where),
       },
     };
   });

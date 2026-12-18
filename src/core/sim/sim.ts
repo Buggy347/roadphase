@@ -220,7 +220,7 @@ export class Simulation {
       const lane = net.lanes[veh.lane];
       const blk = net.nextBlock(lane, veh.x);
       veh.dEnd = blk ? blk.x0 - veh.x : Infinity;
-      const perceive = blk ? Math.max(cfg.minPerceive, perceiveDistance(cfg, blk.kind) * veh.eagerness) : 0;
+      const perceive = blk ? Math.max(cfg.minPerceive, perceiveDistance(cfg, blk.kind) * veh.eagerness * net.signBoost(lane, veh.x, blk)) : 0;
       veh.mandatory = blk !== null && veh.dEnd < perceive;
       veh.mergeTarget = -1;
       if (blk && veh.mandatory) this.tryMandatory(veh, lane, blk.x0, perceive);
@@ -263,7 +263,7 @@ export class Simulation {
       const t = side < 0 ? lane.left : lane.right;
       if (t < 0 || !this.canChangeHere(veh, lane, side)) continue;
       const tb = net.nextBlock(net.lanes[t], veh.x);
-      if (tb && tb.x0 - veh.x < Math.max(cfg.minPerceive, perceiveDistance(cfg, tb.kind) * veh.eagerness)) continue;
+      if (tb && tb.x0 - veh.x < Math.max(cfg.minPerceive, perceiveDistance(cfg, tb.kind) * veh.eagerness * net.signBoost(net.lanes[t], veh.x, tb))) continue;
       const gain = this.evaluate(veh, t, false, 0, false);
       if (gain === null) continue;
       const score = gain + (side > 0 ? cfg.keepRightBias : -cfg.keepRightBias) - cfg.lcThreshold;

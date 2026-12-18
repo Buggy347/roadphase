@@ -1,7 +1,7 @@
 import type { SurfacePatch } from '../geometry/crossSection';
 import type { StationOffset } from '../geometry/lanePath';
-import type { DeviceKind } from './devices';
-import type { Level, Rect } from './level';
+import type { DeviceKind, SignKind } from './devices';
+import type { Dir, Level, Rect } from './level';
 
 export type { StationOffset };
 
@@ -24,12 +24,21 @@ export interface PavePatch {
   points: StationOffset[];
 }
 
+/** A sign or board at station s, facing the traffic that travels in direction `dir` (1 = toward +s). */
+export interface Sign {
+  kind: SignKind;
+  s: number;
+  dir: Dir;
+}
+
 export interface PhaseControl {
   lanes: LaneControl[];
   cones: ConeLine[];
   paving: PavePatch[];
   /** Posted limit over the work stretch, in mph. Absent means the road's normal limit. */
   speedLimitMph?: number;
+  /** Signs and boards; absent means none. */
+  signs?: Sign[];
 }
 
 export interface Phase {

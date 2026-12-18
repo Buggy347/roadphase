@@ -28,6 +28,7 @@ Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
 | Work | W | Click or drag across work zones to put them in the selected phase (click again to take out) |
 | Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping) |
 | Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust |
+| Signs | G | Click beside the road to put up the sign chosen in the side panel (it faces the traffic on that side); drag along the road to move it; right-click removes it |
 | Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes; Esc cancels); drag corners to reshape; right-click removes a corner or patch. The "Pave under" button beside a shifted lane paves where that lane leaves pavement |
 
 Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+Y undo and redo,
@@ -46,6 +47,7 @@ or skipped. Watching or skipping gives the same result, which matches `npm run s
   × working days × value of time. Total = delay + safety events + $ setup per phase with work + $ per m² of temporary paving over bare ground (each spot is built once, however many phases use it; paving over pavement is free).
 - Work-zone speed limit: each phase has a limit box in the side panel (normal, or 55 down to 25 mph), applied over the stretch the phase's work zones cover (drivers run about 8% over the sign). Lower limits cost delay but cut close following.
 - Cone lines can be cones (free), drums ($2/ft, a little more worker protection and room) or concrete barrier ($20/ft, shields workers almost fully). Pick what new lines are made of, or change a line, in the side panel. Each distinct line is bought once however many phases keep it.
+- Signs: a road-work-ahead sign ($400) or arrow board ($1,500) makes drivers who have passed it, within 1.5 km upstream, notice a closure sooner (1.4x / 1.7x). This helps where a closure has no cone taper in front of it (less delay and hard braking); a cone taper already warns drivers. A reduced-speed sign ($300) starts the phase's reduced limit at the sign instead of at the work, for the traffic it faces. Identical signs in several phases are bought once.
 - Worker exposure: vehicles driving within 3 m of an active work zone count by distance, weighted by how much the devices in between shield the workers and by speed squared. Level 1 charges $0.20 per weighted vehicle-km, in the safety line.
 - Safety events are counted in the measured hour: hard braking (harder than 4.5 m/s²), close following (under a 1 s gap at speed) and merge conflicts (a lane change that makes the car behind brake hard). Only events above today's road are charged, priced per event in the level data (level 1: $8, $0.40, $4) and scaled to the working days like delay.
 - A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).

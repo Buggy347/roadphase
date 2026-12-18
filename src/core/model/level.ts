@@ -1,4 +1,4 @@
-import type { DeviceKind } from './devices';
+import type { DeviceKind, SignKind } from './devices';
 import type { Vec2 } from '../geometry/centerline';
 import type { Strip, Surface } from '../geometry/crossSection';
 
@@ -45,6 +45,8 @@ export interface LevelCosts {
   valueOfTimePerVehHour: number;
   /** What each safety event is worth, in dollars. Charged only above what today's road produces. */
   /** Dollars per foot of line, setup and removal, for each device. Charged once per distinct line in the plan. */
+  /** Dollars per sign, set up and taken down. Identical signs in several phases are bought once. */
+  signEach: Record<SignKind, number>;
   devicePerFt: Record<DeviceKind, number>;
   /** Dollars per vehicle-kilometer driven past unprotected workers at the posted speed (scaled by shielding and speed squared). */
   workerExposurePerVehKm: number;

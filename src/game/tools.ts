@@ -1,10 +1,10 @@
 import type { Vec2 } from '../core/geometry/centerline';
 import type { StationOffset } from '../core/geometry/lanePath';
 import type { Level } from '../core/model/level';
-import { DEVICES, deviceOf, type DeviceKind } from '../core/model/devices';
+import { DEVICES, SIGNS, deviceOf, type DeviceKind, type SignKind } from '../core/model/devices';
 import { isSimple, pointInPolygon, polygonBounds, rectPolygon } from '../core/geometry/polygon';
 import { MAX_ABS_D, patchArea } from '../core/model/paving';
-import { workZones, type ConeLine, type LaneControl, type PavePatch, type Phase, type WorkZone } from '../core/model/plan';
+import { workZones, type ConeLine, type LaneControl, type PavePatch, type Phase, type Sign, type WorkZone } from '../core/model/plan';
 import { addSplit, assignZone, moveSplit, phaseOfZone, removeSplit } from '../core/model/planEdit';
 import type { SimConfig } from '../core/sim/config';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
@@ -13,7 +13,7 @@ import type { Camera } from '../render/camera';
 import type { PointerTool } from '../render/viewport';
 import type { PlanStore } from './store';
 
-export type ToolId = 'look' | 'split' | 'work' | 'lanes' | 'cones' | 'pave';
+export type ToolId = 'look' | 'split' | 'work' | 'lanes' | 'cones' | 'pave' | 'signs';
 
 /** What the pointer is over (or dragging), for highlighting and Delete. */
 export type Target =
@@ -23,7 +23,8 @@ export type Target =
   | { kind: 'pin'; laneId: string; index: number }
   | { kind: 'lane'; laneId: string; s: number }
   | { kind: 'cone'; index: number; end: 'a' | 'b' | null }
-  | { kind: 'pave'; index: number; corner: number | null };
+  | { kind: 'pave'; index: number; corner: number | null }
+  | { kind: 'sign'; index: number };
 
 /** Text shown next to the pointer while dragging. */
 export interface Readout {
@@ -34,6 +35,8 @@ export interface Readout {
 /** How far from the centerline the editable road extends (the verge beyond is ignored). */
 const ROAD_HALF = 24;
 const GRAB_PX = 9;
+/** Signs stand this far from the centerline, beyond the shoulder. */
+export const SIGN_D = 19.5;
 
 const snapTo = (v: number, step: number): number => Math.round(v / step) * step;
 /** Stations snap to whole feet multiples so they read cleanly in stationing. */
@@ -78,6 +81,13 @@ export const TOOL_INFO: Record<ToolId, { label: string; key: string; help: strin
     key: 'C',
     help: 'Drag to place a line of cones; traffic cannot cross it. Hold Shift for a line along the road. Drag an end to adjust it; right-click a line to remove it.',
   },
+  signs: {
+    label: 'Signs',
+    key: 'G',
+    help:
+      'Click beside the road to put up the sign chosen in the side panel; it faces the traffic on the side you click. Drag to move it along the road, right-click to remove it. ' +
+      'Warning signs and arrow boards make drivers merge earlier where a closure comes with no cone taper. A speed sign starts the reduced limit upstream of the work.',
+  },
   pave: {
     label: 'Pave',
     key: 'B',
@@ -98,6 +108,8 @@ export interface EditorHost {
 
 export class Editor {
   tool: ToolId = 'work';
+  /** What the next sign placed with the Signs tool is. */
+  signKind: SignKind = 'warning';
   /** What new lines in the Cones tool are made of. */
   coneDevice: DeviceKind = 'cone';
   hover: Target | null = null;
@@ -211,6 +223,16 @@ export class Editor {
     return null;
   }
 
+  private signAt(p: StationOffset): Target | null {
+    const signs = this.phase.control.signs ?? [];
+    const tol = this.px(GRAB_PX);
+    for (let i = signs.length - 1; i >= 0; i--) {
+      const g = signs[i];
+      if (Math.abs(g.s - p.s) < Math.max(tol, 2) && Math.abs(p.d - g.dir * SIGN_D) < 3) return { kind: 'sign', index: i };
+    }
+    return null;
+  }
+
   private paveAt(p: StationOffset): Target | null {
     const tol = this.px(GRAB_PX);
     const ps = this.phase.control.paving;
@@ -254,6 +276,8 @@ export class Editor {
         return this.coneAt(p);
       case 'pave':
         return this.paveAt(p);
+      case 'signs':
+        return this.signAt(p);
     }
   }
 
@@ -381,6 +405,13 @@ export class Editor {
       at,
       lines: [`${fmtFt(b.sMax - b.sMin)} x ${fmtFt(b.dMax - b.dMin)}`, `${Math.round(sqft).toLocaleString()} sq ft of new paving, about $${(Math.round(cost / 100) * 100).toLocaleString()}`],
     };
+  }
+
+  private signReadout(sign: Sign): Readout {
+    const cost = this.level.costs.signEach[sign.kind];
+    const lines = [`${SIGNS[sign.kind].label} at ${fmtStation(sign.s)}, facing ${this.level.directionNames[sign.dir > 0 ? 0 : 1].toLowerCase()} traffic`, `$${cost.toLocaleString()} to set up and take down`];
+    if (sign.kind === 'speed' && this.phase.control.speedLimitMph === undefined) lines.push('Set a work-zone speed limit in the side panel for this to do anything.');
+    return { at: { s: sign.s, d: sign.dir * SIGN_D }, lines };
   }
 
   // ---------- paving outline in progress ----------
@@ -590,6 +621,33 @@ export class Editor {
         );
       }
 
+      case 'signs': {
+        const signs = (this.phase.control.signs ??= []);
+        let sign: Sign;
+        store.begin();
+        if (target?.kind === 'sign') sign = signs[target.index];
+        else {
+          if (!this.onRoad(p)) {
+            store.cancel();
+            return false;
+          }
+          sign = { kind: this.signKind, s: Math.min(this.host.net().length, Math.max(0, snapStation(p.s, 25))), dir: p.d >= 0 ? 1 : -1 };
+          signs.push(sign);
+          store.live();
+        }
+        this.readout = this.signReadout(sign);
+        return this.startDrag(
+          (q) => {
+            sign.s = Math.min(this.host.net().length, Math.max(0, snapStation(q.s, 25)));
+            this.readout = this.signReadout(sign);
+            store.live();
+          },
+          () => {
+            if (this.phase.control.signs?.length === 0) delete this.phase.control.signs;
+          },
+        );
+      }
+
       case 'pave': {
         const paving = this.phase.control.paving;
         if (target?.kind === 'pave' && target.corner !== null) {
@@ -662,6 +720,12 @@ export class Editor {
         break;
       case 'cone':
         store.edit(() => ctrl.cones.splice(target.index, 1));
+        break;
+      case 'sign':
+        store.edit(() => {
+          ctrl.signs?.splice(target.index, 1);
+          if (ctrl.signs?.length === 0) delete ctrl.signs;
+        });
         break;
       case 'pave':
         store.edit(() => {

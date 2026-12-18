@@ -121,6 +121,7 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
     ['Phase setup', fmtMoney(score.costs.setup)],
     ['Temporary paving', fmtMoney(score.costs.paving)],
     ['Drums and barriers', fmtMoney(score.costs.devices)],
+    ['Signs and boards', fmtMoney(score.costs.signs)],
     ['Driver delay', fmtMoney(score.costs.delay)],
     ['Safety events', fmtMoney(score.costs.safety)],
   ];

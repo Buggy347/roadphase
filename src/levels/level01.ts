@@ -93,6 +93,7 @@ export const level01: Level = {
     // Rough: a near-miss is a small share of a crash's cost. Hard braking and forced merges are rare and matter most.
     safetyPerEvent: { hardBraking: 8, closeFollowing: 0.4, mergeConflict: 4 },
     designHourShare: 0.1,
+    signEach: { warning: 400, arrow: 1_500, speed: 300 },
     devicePerFt: { cone: 0, drum: 2, barrier: 20 },
     workerExposurePerVehKm: 0.2,
   },

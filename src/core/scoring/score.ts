@@ -104,7 +104,7 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, summary: P
 export interface PlanScore {
   outcomes: PhaseOutcome[];
   baseline: Baseline;
-  costs: { setup: number; paving: number; devices: number; delay: number; safety: number; total: number };
+  costs: { setup: number; paving: number; devices: number; signs: number; delay: number; safety: number; total: number };
   days: number;
   /** Work zones not in any phase. */
   unassigned: number;
@@ -118,7 +118,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   const fixed = fixedCosts(level, plan);
   const delay = outcomes.reduce((sum, o) => sum + o.delayCost, 0);
   const safety = outcomes.reduce((sum, o) => sum + o.safetyCost, 0);
-  const total = fixed.setup + fixed.paving + fixed.devices + delay + safety;
+  const total = fixed.setup + fixed.paving + fixed.devices + fixed.signs + delay + safety;
   const cov = coverage(level, plan);
   const problems: string[] = [];
   if (outcomes.length === 0) problems.push('No phase has any work in it.');
@@ -130,7 +130,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   return {
     outcomes,
     baseline,
-    costs: { setup: fixed.setup, paving: fixed.paving, devices: fixed.devices, delay, safety, total },
+    costs: { setup: fixed.setup, paving: fixed.paving, devices: fixed.devices, signs: fixed.signs, delay, safety, total },
     days: outcomes.reduce((sum, o) => sum + o.days, 0),
     unassigned: cov.unassigned.length,
     problems,

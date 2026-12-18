@@ -200,6 +200,22 @@ describe('editor tools', () => {
     expect(store.phase.control.cones[1].device).toBe('barrier');
   });
 
+  it('signs: click puts one up facing that side, drag moves it, right-click removes it', () => {
+    editor.signKind = 'arrow';
+    click('signs', [700, 14]);
+    const signs = store.phase.control.signs!;
+    expect(signs).toHaveLength(1);
+    expect(signs[0]).toMatchObject({ kind: 'arrow', dir: 1 });
+    click('signs', [900, -14]);
+    expect(store.phase.control.signs![1].dir).toBe(-1);
+    drag('signs', [signs[0].s, 19.5], [1000, 19.5]);
+    expect(Math.abs(store.phase.control.signs![0].s - 1000)).toBeLessThan(ftToM(13));
+    click('signs', [store.phase.control.signs![0].s, 19.5], { button: 2 });
+    expect(store.phase.control.signs).toHaveLength(1);
+    click('signs', [store.phase.control.signs![0].s, -19.5], { button: 2 });
+    expect(store.phase.control.signs).toBeUndefined();
+  });
+
   it('Escape during a drag puts things back', () => {
     editor.tool = 'cones';
     editor.pointer.down!({ x: 500, y: 14.4 }, ev());

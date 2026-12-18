@@ -74,6 +74,7 @@ export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: 
   for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view);
   drawMarkings(ctx, net, view);
   drawCones(ctx, net, view);
+  drawSigns(ctx, net, view);
 }
 
 function outlineRect(ctx: CanvasRenderingContext2D, cl: Centerline, r: Rect, view: RoadView): void {
@@ -199,6 +200,43 @@ function strokeRuns(ctx: CanvasRenderingContext2D, net: LaneNetwork, k0: number,
   }
   ctx.stroke();
 }
+
+/** Signs stand beside the road, facing their traffic: a yellow diamond, an arrow board, a speed circle. */
+function drawSigns(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
+  const cl = net.centerline;
+  const r = Math.max(1.4, 6 / view.scale);
+  for (const g of net.input.control.signs ?? []) {
+    if (g.s < view.s0 - 20 || g.s > view.s1 + 20) continue;
+    const p = cl.toWorld(g.s, g.dir * SIGN_STAND);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (g.kind === 'warning') {
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#f5b800';
+      ctx.fillRect(-r * 0.75, -r * 0.75, r * 1.5, r * 1.5);
+    } else if (g.kind === 'arrow') {
+      ctx.fillStyle = '#15181c';
+      ctx.fillRect(-r * 1.3, -r * 0.7, r * 2.6, r * 1.4);
+      ctx.fillStyle = '#ffb400';
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.arc(i * r * 0.7, 0, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#d6322c';
+      ctx.lineWidth = r * 0.28;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+const SIGN_STAND = 19.5;
 
 function drawCones(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
   const cl = net.centerline;

@@ -21,3 +21,24 @@ export const deviceOf = (line: { device?: DeviceKind }): DeviceKind => line.devi
 
 /** Workers closer than this (m) to a lane are exposed to its traffic. */
 export const EXPOSURE_REACH = 3.0;
+
+/** Signs and boards that stand at one spot and face one direction of traffic. */
+export type SignKind = 'warning' | 'arrow' | 'speed';
+
+export const SIGN_KINDS: SignKind[] = ['warning', 'arrow', 'speed'];
+
+export interface SignInfo {
+  label: string;
+  help: string;
+  /** Drivers who have passed it notice a lane closure this many times earlier (1 = no change). */
+  perceive: number;
+}
+
+export const SIGNS: Record<SignKind, SignInfo> = {
+  warning: { label: 'Road work ahead sign', help: 'Drivers past it start moving over earlier.', perceive: 1.4 },
+  arrow: { label: 'Arrow board', help: 'Shows which way to merge. Drivers past it move over much earlier.', perceive: 1.7 },
+  speed: { label: 'Reduced speed sign', help: 'Starts the phase\'s reduced speed limit here, upstream of the work.', perceive: 1 },
+};
+
+/** Farthest upstream (m) of a lane closure that a sign still helps. */
+export const SIGN_REACH = 1500;
