@@ -1,6 +1,7 @@
 import type { Vec2 } from '../core/geometry/centerline';
 import type { StationOffset } from '../core/geometry/lanePath';
 import type { Level } from '../core/model/level';
+import { DEVICES, deviceOf, type DeviceKind } from '../core/model/devices';
 import { isSimple, pointInPolygon, polygonBounds, rectPolygon } from '../core/geometry/polygon';
 import { MAX_ABS_D, patchArea } from '../core/model/paving';
 import { workZones, type ConeLine, type LaneControl, type PavePatch, type Phase, type WorkZone } from '../core/model/plan';
@@ -97,6 +98,8 @@ export interface EditorHost {
 
 export class Editor {
   tool: ToolId = 'work';
+  /** What new lines in the Cones tool are made of. */
+  coneDevice: DeviceKind = 'cone';
   hover: Target | null = null;
   readout: Readout | null = null;
   private drag: (() => void) | null = null;
@@ -338,7 +341,11 @@ export class Editor {
   private coneReadout(c: ConeLine): Readout {
     const along = Math.abs(c.b.s - c.a.s);
     const across = Math.abs(c.b.d - c.a.d);
-    const lines = [`${fmtFt(Math.hypot(along, across))} of cones`];
+    const dev = deviceOf(c);
+    const length = Math.hypot(along, across);
+    const lines = [`${fmtFt(length)} of ${DEVICES[dev].label.toLowerCase()}`];
+    const cost = mToFt(length) * this.level.costs.devicePerFt[dev];
+    if (cost > 0) lines.push(`about $${(Math.round(cost / 100) * 100).toLocaleString()} to set up and remove`);
     if (across >= 0.3) {
       const mph = msToMph(this.level.speedLimit);
       // MUTCD merging taper: L = W x S (feet, mph) at 45 mph and above.
@@ -568,6 +575,7 @@ export class Editor {
         store.begin();
         const a = place(p, e.altKey);
         const line: ConeLine = { a, b: { ...a } };
+        if (this.coneDevice !== 'cone') line.device = this.coneDevice;
         cones.push(line);
         return this.startDrag(
           (q, ev) => {

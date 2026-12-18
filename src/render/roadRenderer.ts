@@ -1,3 +1,4 @@
+import { deviceOf } from '../core/model/devices';
 import type { Centerline } from '../core/geometry/centerline';
 import type { Rect } from '../core/model/level';
 import type { LaneNetwork, NetLane } from '../core/sim/laneNetwork';
@@ -206,6 +207,9 @@ function drawCones(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadVi
   ctx.fillStyle = COLORS.cone;
   ctx.beginPath();
   for (const c of net.input.control.cones) {
+    const dev = deviceOf(c);
+    if (dev === 'barrier') continue;
+    const rr = dev === 'drum' ? r * 1.5 : r;
     const len = Math.hypot(c.b.s - c.a.s, c.b.d - c.a.d);
     const n = Math.max(1, Math.round(len / spacing));
     for (let i = 0; i <= n; i++) {
@@ -213,9 +217,22 @@ function drawCones(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadVi
       const s = c.a.s + (c.b.s - c.a.s) * t;
       if (s < view.s0 || s > view.s1) continue;
       const p = cl.toWorld(s, c.a.d + (c.b.d - c.a.d) * t);
-      ctx.moveTo(p.x + r, p.y);
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.moveTo(p.x + rr, p.y);
+      ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
     }
   }
   ctx.fill();
+  // Concrete barrier: a solid grey wall.
+  ctx.strokeStyle = '#b9bcc2';
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = Math.max(0.5, 2.2 / view.scale);
+  for (const c of net.input.control.cones) {
+    if (deviceOf(c) !== 'barrier') continue;
+    const p = cl.toWorld(c.a.s, c.a.d);
+    const q = cl.toWorld(c.b.s, c.b.d);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+    ctx.stroke();
+  }
 }

@@ -1,5 +1,7 @@
 import type { Level } from './level';
 import { isSimple, rectPolygon } from '../geometry/polygon';
+import { mToFt } from '../units';
+import { DEVICE_KINDS, deviceOf, type DeviceKind } from './devices';
 import { MAX_ABS_D, pavingCost } from './paving';
 import { emptyControl, planSegments, workZoneId, workZones, type PavePatch, type Phase, type PhaseControl, type Plan } from './plan';
 
@@ -178,13 +180,29 @@ export function coverage(level: Level, plan: Plan): Coverage {
   return { total: all.length, assigned: all.length - unassigned.length, unassigned };
 }
 
+/** Lines made of the same device between the same points (to the nearest meter) are bought once, however many phases use them. */
+export function deviceCost(level: Level, plan: Plan): number {
+  const seen = new Map<string, number>();
+  for (const p of plan.phases) {
+    for (const c of p.control.cones) {
+      const device = deviceOf(c);
+      const [a, b] = [c.a, c.b].map((q) => `${Math.round(q.s)},${Math.round(q.d)}`).sort();
+      seen.set(`${device}|${a}|${b}`, mToFt(Math.hypot(c.b.s - c.a.s, c.b.d - c.a.d)) * level.costs.devicePerFt[device]);
+    }
+  }
+  let total = 0;
+  for (const v of seen.values()) total += v;
+  return Math.round(total);
+}
+
 /** Costs that do not depend on traffic: setting up each phase that has work, and building temporary paving. */
-export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; phasesWithWork: number } {
+export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; devices: number; phasesWithWork: number } {
   const phasesWithWork = plan.phases.filter((p) => p.workZoneIds.length > 0).length;
   return {
     phasesWithWork,
     setup: phasesWithWork * level.costs.setupPerPhase,
     paving: pavingCost(level, plan),
+    devices: deviceCost(level, plan),
   };
 }
 
@@ -193,7 +211,7 @@ export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: n
 export const PLAN_FORMAT = 'road-work-zone-plan';
 
 export function serializePlan(plan: Plan): string {
-  return JSON.stringify({ format: PLAN_FORMAT, version: 2, plan }, null, 2);
+  return JSON.stringify({ format: PLAN_FORMAT, version: 3, plan }, null, 2);
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -261,7 +279,12 @@ export function parsePlan(text: string, level: Level): Plan {
         }),
         cones: c.cones.map((k: unknown) => {
           if (!isObj(k)) throw new Error(`${where}: bad cone line`);
-          return { a: parsePoint(k.a, `${where} cones`), b: parsePoint(k.b, `${where} cones`) };
+          const line: { a: { s: number; d: number }; b: { s: number; d: number }; device?: DeviceKind } = { a: parsePoint(k.a, `${where} cones`), b: parsePoint(k.b, `${where} cones`) };
+          if (k.device !== undefined && k.device !== 'cone') {
+            if (!DEVICE_KINDS.includes(k.device as DeviceKind)) throw new Error(`${where}: unknown device`);
+            line.device = k.device as DeviceKind;
+          }
+          return line;
         }),
         paving: parsePaving(c, level, where),
         ...parseSpeedLimit(c, where),

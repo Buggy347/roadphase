@@ -192,6 +192,14 @@ describe('editor tools', () => {
     expect(store.phase.control.paving).toHaveLength(0);
   });
 
+  it('cones: new lines are made of the chosen device', () => {
+    drag('cones', [800, 10.8], [1200, 10.8]);
+    expect(store.phase.control.cones[0].device).toBeUndefined();
+    editor.coneDevice = 'barrier';
+    drag('cones', [800, 14.4], [1200, 14.4]);
+    expect(store.phase.control.cones[1].device).toBe('barrier');
+  });
+
   it('Escape during a drag puts things back', () => {
     editor.tool = 'cones';
     editor.pointer.down!({ x: 500, y: 14.4 }, ev());

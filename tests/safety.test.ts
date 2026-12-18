@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { baselineRun, phaseRun } from '../src/core/scoring/score';
-import { addPhase, newPlan, parsePlan, serializePlan } from '../src/core/model/planEdit';
+import { addPhase, deviceCost, newPlan, parsePlan, serializePlan } from '../src/core/model/planEdit';
 import { makeConfig } from '../src/core/sim/config';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
 import { buildPhaseInput } from '../src/core/model/plan';
@@ -67,5 +67,43 @@ describe('safety events', () => {
     const hard = closure.dirs[0].events.hardBraking + closure.dirs[1].events.hardBraking;
     const merges = closure.dirs[0].events.mergeConflicts + closure.dirs[1].events.mergeConflicts;
     expect(hard + merges).toBeGreaterThan(0);
+  });
+});
+
+describe('cone line devices', () => {
+  const exposure = (device?: 'drum' | 'barrier') => {
+    const plan = level01Example();
+    for (const c of plan.phases[0].control.cones) if (device) c.device = device;
+    const r = phaseRun(level01, plan, 0, cfg).finish();
+    return r.dirs[0].exposure + r.dirs[1].exposure;
+  };
+
+  it('barriers shield workers far better than drums, and drums a little better than cones', () => {
+    const cone = exposure();
+    const drum = exposure('drum');
+    const barrier = exposure('barrier');
+    expect(cone).toBeGreaterThan(50);
+    expect(drum).toBeLessThan(cone);
+    expect(barrier).toBeLessThan(cone * 0.2);
+  });
+
+  it('are charged per foot, once for the same line in several phases', () => {
+    const plan = newPlan(level01);
+    plan.phases[0].control.cones.push({ a: { s: 600, d: 13.6 }, b: { s: 1600, d: 13.6 }, device: 'barrier' });
+    const metersToFeet = 1000 / 0.3048;
+    expect(deviceCost(level01, plan)).toBe(Math.round(metersToFeet * level01.costs.devicePerFt.barrier));
+    addPhase(plan, 0, 0);
+    expect(deviceCost(level01, plan)).toBe(Math.round(metersToFeet * level01.costs.devicePerFt.barrier));
+    plan.phases[1].control.cones.push({ a: { s: 600, d: 13.6 }, b: { s: 1600, d: 13.6 } });
+    expect(deviceCost(level01, plan)).toBe(Math.round(metersToFeet * level01.costs.devicePerFt.barrier));
+  });
+
+  it('are saved in plan files and checked when read', () => {
+    const plan = newPlan(level01);
+    plan.phases[0].control.cones.push({ a: { s: 600, d: 13.6 }, b: { s: 900, d: 13.6 }, device: 'drum' });
+    expect(parsePlan(serializePlan(plan), level01)).toEqual(plan);
+    const bad = JSON.parse(serializePlan(plan));
+    bad.plan.phases[0].control.cones[0].device = 'lasers';
+    expect(() => parsePlan(JSON.stringify(bad), level01)).toThrow(/device/);
   });
 });

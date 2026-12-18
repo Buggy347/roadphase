@@ -17,6 +17,7 @@ import {
 import { makeConfig } from '../core/sim/config';
 import { LaneNetwork } from '../core/sim/laneNetwork';
 import { Simulation } from '../core/sim/sim';
+import { DEVICES, DEVICE_KINDS, deviceOf, type DeviceKind } from '../core/model/devices';
 import { groundAt, pavePolygonsUnderLane, pavingArea } from '../core/model/paving';
 import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
@@ -409,6 +410,7 @@ function refreshPanel(): void {
       ),
     ),
     speedLimitRow(),
+    ...deviceRows(),
     ...ctrl.lanes.map((lc) =>
       el(
         'div',
@@ -460,6 +462,7 @@ function refreshPanel(): void {
         'tbody',
         {},
         el('tr', {}, el('th', {}, 'Phase setup'), el('td', {}, `${fixed.phasesWithWork} × ${fmtMoney(level.costs.setupPerPhase)} = ${fmtMoney(fixed.setup)}`)),
+        el('tr', {}, el('th', {}, 'Drums and barriers'), el('td', {}, fmtMoney(fixed.devices))),
         el('tr', {}, el('th', {}, 'Temporary paving'), el('td', {}, `${Math.round(pavingArea(level, plan) * 10.7639).toLocaleString()} sq ft = ${fmtMoney(fixed.paving)}`)),
         el('tr', {}, el('th', {}, 'Construction time'), el('td', {}, plural(totalDays, 'working day'))),
       ),
@@ -490,6 +493,35 @@ function updateLive(): void {
 }
 
 // ---------- controls ----------
+
+/** What cone lines are made of: a choice for new lines, and one per existing line. */
+function deviceRows(): HTMLElement[] {
+  const choices = (current: DeviceKind): HTMLSelectElement => {
+    const select = el('select');
+    for (const k of DEVICE_KINDS) {
+      const cost = level.costs.devicePerFt[k];
+      select.append(el('option', { value: k }, cost > 0 ? `${DEVICES[k].label} ($${cost}/ft)` : DEVICES[k].label));
+    }
+    select.value = current;
+    return select;
+  };
+  const forNew = choices(editor.coneDevice);
+  forNew.title = 'What the next line you draw with the Cones tool is made of. Barriers protect workers best but cost the most.';
+  forNew.addEventListener('change', () => (editor.coneDevice = forNew.value as DeviceKind));
+  const rows = [el('div', { class: 'lane-row' }, 'New lines are ', forNew)];
+  store.phase.control.cones.forEach((line, i) => {
+    const select = choices(deviceOf(line));
+    select.addEventListener('change', () =>
+      store.edit(() => {
+        if (select.value === 'cone') delete line.device;
+        else line.device = select.value as DeviceKind;
+      }),
+    );
+    const feet = Math.round(mToFt(Math.hypot(line.b.s - line.a.s, line.b.d - line.a.d)));
+    rows.push(el('div', { class: 'lane-row' }, `Line ${i + 1} (${feet.toLocaleString()} ft) `, select));
+  });
+  return rows;
+}
 
 /** The posted limit over this phase's work stretch. Lower is safer but slower. */
 function speedLimitRow(): HTMLElement {

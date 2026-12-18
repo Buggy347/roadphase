@@ -45,11 +45,13 @@ or skipped. Watching or skipping gives the same result, which matches `npm run s
 - Delay cost = (delay per vehicle above today's road) × daily vehicles (design hour ÷ design-hour share)
   × working days × value of time. Total = delay + safety events + $ setup per phase with work + $ per m² of temporary paving over bare ground (each spot is built once, however many phases use it; paving over pavement is free).
 - Work-zone speed limit: each phase has a limit box in the side panel (normal, or 55 down to 25 mph), applied over the stretch the phase's work zones cover (drivers run about 8% over the sign). Lower limits cost delay but cut close following.
+- Cone lines can be cones (free), drums ($2/ft, a little more worker protection and room) or concrete barrier ($20/ft, shields workers almost fully). Pick what new lines are made of, or change a line, in the side panel. Each distinct line is bought once however many phases keep it.
+- Worker exposure: vehicles driving within 3 m of an active work zone count by distance, weighted by how much the devices in between shield the workers and by speed squared. Level 1 charges $0.20 per weighted vehicle-km, in the safety line.
 - Safety events are counted in the measured hour: hard braking (harder than 4.5 m/s²), close following (under a 1 s gap at speed) and merge conflicts (a lane change that makes the car behind brake hard). Only events above today's road are charged, priced per event in the level data (level 1: $8, $0.40, $4) and scaled to the working days like delay.
 - A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).
   A failed or unfinished plan earns no stars; otherwise stars come from the total cost (level data).
 - Level 1 stars were calibrated on the reference plans in `tests/fixtures/level01Plans.ts`
-  (1 star ≈ $292k, 2 stars ≈ $192k, 3 stars ≈ $122k; star limits $300k / $200k / $135k) and are checked in `tests/score.test.ts`.
+  (1 star ≈ $311k, 2 stars ≈ $212k, 3 stars ≈ $144k; star limits $320k / $220k / $150k) and are checked in `tests/score.test.ts`.
 
 ## URL options
 

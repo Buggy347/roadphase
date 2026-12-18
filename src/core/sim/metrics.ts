@@ -21,6 +21,8 @@ export interface SafetyEvents {
 
 export interface DirSummary {
   events: SafetyEvents;
+  /** Vehicle-kilometers driven beside workers, weighted by shielding and by speed squared against the limit. */
+  exposure: number;
   arrivals: number;
   exits: number;
   /** veh/h leaving the road */
@@ -65,6 +67,7 @@ export class Metrics {
   private speedSamples: [number, number] = [0, 0];
   private sinceSample = 0;
   events: [SafetyEvents, SafetyEvents] = [noEvents(), noEvents()];
+  workerExposure: [number, number] = [0, 0];
   private readonly braking = new WeakSet<Vehicle>();
   private readonly tailgating = new WeakSet<Vehicle>();
 
@@ -80,6 +83,7 @@ export class Metrics {
     this.speedSum = [0, 0];
     this.speedSamples = [0, 0];
     this.events = [noEvents(), noEvents()];
+    this.workerExposure = [0, 0];
   }
 
   /** A lane change that made the car behind brake hard. */
@@ -104,6 +108,8 @@ export class Metrics {
     const { cfg } = this;
     for (const veh of sim.vehicles) {
       const ev = this.events[dirIndex(veh.dir)];
+      const near = sim.net.exposureAt(sim.net.lanes[veh.lane], veh.x);
+      if (near > 0) this.workerExposure[dirIndex(veh.dir)] += (near * (veh.v / sim.net.speedLimit) ** 2 * veh.v * dt) / 1000;
       // Each event is counted once when it starts, and again only after it has ended.
       if (veh.acc < -cfg.hardBrakeDecel) {
         if (!this.braking.has(veh)) {
@@ -151,6 +157,7 @@ export class Metrics {
     const duration = Math.max(1e-9, t - this.windowStart);
     const dir = (i: 0 | 1): DirSummary => ({
       events: { ...this.events[i] },
+      exposure: this.workerExposure[i],
       arrivals: this.arrivals[i],
       exits: this.exits[i],
       flowOut: (this.exits[i] / duration) * 3600,

@@ -70,6 +70,8 @@ export interface PhaseOutcome {
   delayCost: number;
   /** Safety events above today's road, priced and scaled to the whole phase. */
   safetyCost: number;
+  /** Weighted vehicle-km beside workers in the measured hour, both directions. */
+  exposure: number;
   /** Events in the measured hour, both directions together. */
   events: SafetyEvents;
   /** Why this phase fails, if it does. */
@@ -82,7 +84,8 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, summary: P
   const daily = level.demand.map((d) => d / level.costs.designHourShare);
   const delayCost = addedDelay.reduce((sum, sec, i) => sum + (sec / 3600) * daily[i] * days * level.costs.valueOfTimePerVehHour, 0);
   const hourly = [0, 1].reduce((sum, i) => sum + Math.max(0, eventValue(level, summary.dirs[i].events) - baseline.safety[i]), 0);
-  const safetyCost = (hourly / level.costs.designHourShare) * days;
+  const exposure = summary.dirs[0].exposure + summary.dirs[1].exposure;
+  const safetyCost = ((hourly + exposure * level.costs.workerExposurePerVehKm) / level.costs.designHourShare) * days;
   const events: SafetyEvents = {
     hardBraking: summary.dirs[0].events.hardBraking + summary.dirs[1].events.hardBraking,
     closeFollowing: summary.dirs[0].events.closeFollowing + summary.dirs[1].events.closeFollowing,
@@ -95,13 +98,13 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, summary: P
     if (d.gridlock) problems.push(`${name} traffic gridlocked`);
     else if (d.throughput < level.scoring.minThroughput) problems.push(`only ${Math.floor(d.throughput * 100)}% of ${name} traffic got through`);
   });
-  return { phase, days, summary, addedDelay, delayCost: Math.round(delayCost), safetyCost: Math.round(safetyCost), events, problems };
+  return { phase, days, summary, addedDelay, delayCost: Math.round(delayCost), safetyCost: Math.round(safetyCost), exposure, events, problems };
 }
 
 export interface PlanScore {
   outcomes: PhaseOutcome[];
   baseline: Baseline;
-  costs: { setup: number; paving: number; delay: number; safety: number; total: number };
+  costs: { setup: number; paving: number; devices: number; delay: number; safety: number; total: number };
   days: number;
   /** Work zones not in any phase. */
   unassigned: number;
@@ -115,7 +118,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   const fixed = fixedCosts(level, plan);
   const delay = outcomes.reduce((sum, o) => sum + o.delayCost, 0);
   const safety = outcomes.reduce((sum, o) => sum + o.safetyCost, 0);
-  const total = fixed.setup + fixed.paving + delay + safety;
+  const total = fixed.setup + fixed.paving + fixed.devices + delay + safety;
   const cov = coverage(level, plan);
   const problems: string[] = [];
   if (outcomes.length === 0) problems.push('No phase has any work in it.');
@@ -127,7 +130,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   return {
     outcomes,
     baseline,
-    costs: { setup: fixed.setup, paving: fixed.paving, delay, safety, total },
+    costs: { setup: fixed.setup, paving: fixed.paving, devices: fixed.devices, delay, safety, total },
     days: outcomes.reduce((sum, o) => sum + o.days, 0),
     unassigned: cov.unassigned.length,
     problems,

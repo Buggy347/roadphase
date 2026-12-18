@@ -1,5 +1,6 @@
 import type { SurfacePatch } from '../geometry/crossSection';
 import type { StationOffset } from '../geometry/lanePath';
+import type { DeviceKind } from './devices';
 import type { Level, Rect } from './level';
 
 export type { StationOffset };
@@ -14,6 +15,8 @@ export interface LaneControl {
 export interface ConeLine {
   a: StationOffset;
   b: StationOffset;
+  /** What the line is made of; absent means cones. */
+  device?: DeviceKind;
 }
 
 /** Temporary pavement: a polygon of at least 3 corners in road coordinates. */

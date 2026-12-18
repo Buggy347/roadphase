@@ -1,3 +1,4 @@
+import type { DeviceKind } from './devices';
 import type { Vec2 } from '../geometry/centerline';
 import type { Strip, Surface } from '../geometry/crossSection';
 
@@ -43,6 +44,10 @@ export interface LevelCosts {
   tempPavingPerSqm: number;
   valueOfTimePerVehHour: number;
   /** What each safety event is worth, in dollars. Charged only above what today's road produces. */
+  /** Dollars per foot of line, setup and removal, for each device. Charged once per distinct line in the plan. */
+  devicePerFt: Record<DeviceKind, number>;
+  /** Dollars per vehicle-kilometer driven past unprotected workers at the posted speed (scaled by shielding and speed squared). */
+  workerExposurePerVehKm: number;
   safetyPerEvent: { hardBraking: number; closeFollowing: number; mergeConflict: number };
   /** Share of daily traffic that travels in the design hour the simulation runs. */
   designHourShare: number;

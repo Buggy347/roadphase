@@ -93,12 +93,14 @@ export const level01: Level = {
     // Rough: a near-miss is a small share of a crash's cost. Hard braking and forced merges are rare and matter most.
     safetyPerEvent: { hardBraking: 8, closeFollowing: 0.4, mergeConflict: 4 },
     designHourShare: 0.1,
+    devicePerFt: { cone: 0, drum: 2, barrier: 20 },
+    workerExposurePerVehKm: 0.2,
   },
   scoring: {
     // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts):
-    // closing the outside lanes for the tie-ins ~$292k, a three-phase staged plan
-    // ~$192k, a well-shifted two-phase plan ~$122k (floor: $80k setup + ~$19k delay + ~$7k safety).
-    starCosts: [300_000, 200_000, 135_000],
+    // closing the outside lanes for the tie-ins ~$311k, a three-phase staged plan
+    // ~$212k, a well-shifted two-phase plan ~$144k (floor: $80k setup + ~$19k delay + ~$30k safety and worker exposure).
+    starCosts: [320_000, 220_000, 150_000],
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,

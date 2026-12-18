@@ -1,3 +1,4 @@
+import { DEVICES, EXPOSURE_REACH, deviceOf } from '../model/devices';
 import { mphToMs } from '../units';
 import { Centerline } from '../geometry/centerline';
 import { SurfaceMap, tempPatch, type TempPatch } from '../geometry/crossSection';
@@ -74,6 +75,8 @@ export interface NetLane {
   /** 1 where work or cones are close enough that drivers leave longer gaps. */
   readonly workNear: Uint8Array;
   readonly cap: Float32Array;
+  /** Per s-sample: how exposed workers beside the lane are to its traffic (0 none, 1 fully). */
+  readonly exposure: Float32Array;
   /** Per travel sample: speed cap including braking ahead of slower stretches. */
   readonly capAhead: Float32Array;
   blocks: BlockInterval[];
@@ -84,6 +87,8 @@ interface Obstacle {
   dMin: number;
   dMax: number;
   kind: 'work' | 'cone';
+  /** For lines of devices: how much of the danger to workers behind them still gets through. */
+  shield?: number;
 }
 
 interface LaneScan {
@@ -96,6 +101,8 @@ interface LaneScan {
   coneNear: Uint8Array;
   workNear: Uint8Array;
   oppAdj: Uint8Array;
+  /** 0 = no workers near this lane; otherwise the share of danger left after any devices in between. */
+  exposure: Float32Array;
 }
 
 /** The reduced limit a phase posts over the stretch its work zones cover, or null if there is none. */
@@ -161,6 +168,7 @@ export class LaneNetwork {
         lcRight: new Uint8Array(n),
         workNear: new Uint8Array(n),
         cap: new Float32Array(n).fill(Infinity),
+        exposure: new Float32Array(n),
         capAhead: new Float32Array(n).fill(Infinity),
         blocks: [],
         zones: [],
@@ -230,6 +238,11 @@ export class LaneNetwork {
     return lane.capAhead[this.kOfS(x)];
   }
 
+  /** How exposed workers beside the lane are to a vehicle at x (0 = none). */
+  exposureAt(lane: NetLane, x: number): number {
+    return lane.exposure[this.kAt(lane, x)];
+  }
+
   /** Multiplier on drivers' time gap: they hang back more beside work and cones. */
   headwayAt(lane: NetLane, x: number): number {
     return lane.workNear[this.kAt(lane, x)] ? this.cfg.workZoneHeadwayFactor : 1;
@@ -264,6 +277,7 @@ export class LaneNetwork {
       coneNear: new Uint8Array(n),
       workNear: new Uint8Array(n),
       oppAdj: new Uint8Array(n),
+      exposure: new Float32Array(n),
     };
     const half = lane.width / 2;
     let prev: [number, number] | null = null;
@@ -312,6 +326,20 @@ export class LaneNetwork {
         if (o.kind === 'cone' && o.dMax > bLo - 1 && o.dMin < bHi + 1) sc.coneNear[k] = 1;
       }
       sc.clearance[k] = clearance;
+
+      // Workers within reach of this lane, less whatever devices stand between.
+      for (const w of obs) {
+        if (w.kind !== 'work') continue;
+        const gap = Math.max(0, w.dMin - bHi, bLo - w.dMax);
+        if (gap > EXPOSURE_REACH) continue;
+        let shield = 1;
+        for (const c of obs) {
+          if (c.kind !== 'cone' || c.shield === undefined) continue;
+          const between = w.dMin >= bHi ? c.dMin >= bHi - 0.5 && c.dMax <= w.dMin + 0.5 : w.dMax <= bLo ? c.dMax <= bLo + 0.5 && c.dMin >= w.dMax - 0.5 : false;
+          if (between) shield = Math.min(shield, c.shield);
+        }
+        sc.exposure[k] = Math.max(sc.exposure[k], shield);
+      }
     }
     return sc;
   }
@@ -433,6 +461,7 @@ export class LaneNetwork {
 
       lane.cap[k] = f < 0.999 ? Math.min(abs, limit * cfg.capReference * f) : abs;
       lane.workNear[k] = sc.workNear[k];
+      lane.exposure[k] = sc.exposure[k];
     }
 
     // Drivers ease off ahead of a slower stretch instead of braking at its edge.
@@ -520,7 +549,10 @@ function sampleObstacles(input: PhaseInput, n: number, ds: number, cfg: SimConfi
     }
     for (const c of input.control.cones) {
       const r = clipCone(c, lo, hi);
-      if (r) list.push({ dMin: r[0] - cfg.conePad, dMax: r[1] + cfg.conePad, kind: 'cone' });
+      if (!r) continue;
+      const dev = DEVICES[deviceOf(c)];
+      const pad = dev.pad ?? cfg.conePad;
+      list.push({ dMin: r[0] - pad, dMax: r[1] + pad, kind: 'cone', shield: dev.shield });
     }
     out.push(list);
   }

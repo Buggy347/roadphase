@@ -19,6 +19,7 @@ function summary(avgDelay: [number, number], opts: { gridlock?: boolean; through
     flowOut: 1800,
     avgDelay: avgDelay[i],
     events: { hardBraking: 0, closeFollowing: 0, mergeConflicts: 0 },
+    exposure: 0,
     vehHoursDelay: 0,
     maxQueue: 0,
     throughput: opts.throughput ?? 1,

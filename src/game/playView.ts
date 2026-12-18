@@ -120,6 +120,7 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
   const costRows: [string, string][] = [
     ['Phase setup', fmtMoney(score.costs.setup)],
     ['Temporary paving', fmtMoney(score.costs.paving)],
+    ['Drums and barriers', fmtMoney(score.costs.devices)],
     ['Driver delay', fmtMoney(score.costs.delay)],
     ['Safety events', fmtMoney(score.costs.safety)],
   ];
