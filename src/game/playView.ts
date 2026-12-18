@@ -3,7 +3,7 @@ import type { Plan } from '../core/model/plan';
 import type { PhaseOutcome, PlanScore } from '../core/scoring/score';
 import { mToFt } from '../core/units';
 import { phaseColor } from '../render/colors';
-import { el } from '../ui/dom';
+import { el, tip, tooltip } from '../ui/dom';
 import type { PlayRun } from './play';
 
 /** DOM for playing a plan: progress in the side panel, a banner, and the results card. */
@@ -74,6 +74,93 @@ export function renderPlayProgress(container: HTMLElement, play: PlayRun): void 
   container.replaceChildren(...rows);
 }
 
+/** What each part of the score means and how it is worked out, from the level's prices. */
+export function costTips(level: Level): Record<keyof PlanScore['costs'], { label: string; tip: () => HTMLElement }> {
+  const c = level.costs;
+  const s = c.safetyPerEvent;
+  const perSqFt = (c.tempPavingPerSqm / 10.7639).toFixed(2);
+  return {
+    setup: {
+      label: 'Phase setup',
+      tip: () =>
+        tip('Phase setup', [
+          `Each phase with work costs ${fmtMoney(c.setupPerPhase)} to set up: moving crews and equipment, and putting out and picking up traffic control.`,
+          `Night and round-the-clock phases cost ${Math.round(c.nightPremium * 100)}% more.`,
+          'Phases with no work are free.',
+        ]),
+    },
+    paving: {
+      label: 'Temporary paving',
+      tip: () =>
+        tip('Temporary paving', [
+          `${fmtMoney(c.tempPavingPerSqm)} per square meter (about $${perSqFt} per sq ft), to build it and take it away again.`,
+          'Only bare ground is charged: paving over road or shoulder that is already there is free.',
+        ]),
+    },
+    devices: {
+      label: 'Drums and barriers',
+      tip: () =>
+        tip('Drums and barriers', [
+          `Drums cost ${fmtMoney(c.devicePerFt.drum)} and concrete barrier ${fmtMoney(c.devicePerFt.barrier)} per foot of line. Cones are free.`,
+          'A line kept in the same place through several phases is only bought once.',
+        ]),
+    },
+    signs: {
+      label: 'Signs and boards',
+      tip: () =>
+        tip('Signs and boards', [
+          `Road work ahead sign ${fmtMoney(c.signEach.warning)}, arrow board ${fmtMoney(c.signEach.arrow)}, reduced speed sign ${fmtMoney(c.signEach.speed)}.`,
+          'The same sign in the same place in several phases is only bought once.',
+        ]),
+    },
+    delay: {
+      label: 'Driver delay',
+      tip: () =>
+        tip('Driver delay', [
+          `Extra time drivers lose compared with today's road, at ${fmtMoney(c.valueOfTimePerVehHour)} per vehicle-hour.`,
+          'Counted for every vehicle on every working day, hour by hour: rush hours count the most, nights the least.',
+        ]),
+    },
+    safety: {
+      label: 'Safety',
+      tip: () =>
+        tip('Safety', [
+          "Near misses the work zone causes, above what today's road already has:",
+          [`Hard braking: ${fmtMoney(s.hardBraking)} each`, `Last-moment forced merge: ${fmtMoney(s.mergeConflict)} each`, `Tailgating: $${s.closeFollowing.toFixed(2)} each`],
+          `Also the danger to workers from traffic passing close by: $${c.workerExposurePerVehKm.toFixed(2)} per vehicle-km, less behind drums or barrier and at lower speeds.`,
+        ]),
+    },
+    incidents: {
+      label: 'Breakdowns',
+      tip: () =>
+        tip('Breakdowns', [
+          `The expected cost of vehicles breaking down. About ${level.incidents.perHourAtDesign} breakdowns an hour at busy times, ${level.incidents.workZoneFactor}× as often where work is going on.`,
+          'A car that can pull onto a shoulder causes little trouble. Where there is no room, it blocks the lane until it is towed.',
+        ]),
+    },
+    total: {
+      label: 'Total',
+      tip: () => tip('Total', ['Everything above added up. Lower is better: it decides your stars.']),
+    },
+  };
+}
+
+/** A two-column table of the score's costs, each row explained in a tooltip. */
+export function costTable(level: Level, costs: PlanScore['costs'], withTotal = false): HTMLElement {
+  const tips = costTips(level);
+  const keys: (keyof PlanScore['costs'])[] = ['setup', 'paving', 'devices', 'signs', 'delay', 'safety', 'incidents'];
+  if (withTotal) keys.push('total');
+  return el(
+    'table',
+    { class: 'facts' },
+    el(
+      'tbody',
+      {},
+      ...keys.map((k) => el('tr', { class: k === 'total' ? 'total-row' : '' }, tooltip(el('th', {}, tips[k].label), tips[k].tip, 'left'), el('td', {}, fmtMoney(costs[k])))),
+    ),
+  );
+}
+
 /** The results card shown over the road when a play finishes. */
 export function renderResults(level: Level, plan: Plan, score: PlanScore, best: { stars: number; total: number } | null, actions: { back: () => void; again: () => void }): HTMLElement {
   const [one, two, three] = level.scoring.starCosts;
@@ -121,16 +208,6 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
     ),
   );
 
-  const costRows: [string, string][] = [
-    ['Phase setup', fmtMoney(score.costs.setup)],
-    ['Temporary paving', fmtMoney(score.costs.paving)],
-    ['Drums and barriers', fmtMoney(score.costs.devices)],
-    ['Signs and boards', fmtMoney(score.costs.signs)],
-    ['Driver delay', fmtMoney(score.costs.delay)],
-    ['Safety events', fmtMoney(score.costs.safety)],
-    ['Breakdowns', fmtMoney(score.costs.incidents)],
-  ];
-
   const back = el('button', { class: 'btn' }, 'Back to planning');
   back.addEventListener('click', actions.back);
   const again = el('button', { class: 'btn' }, 'Watch again');
@@ -142,7 +219,8 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
     el('div', { class: `stars${score.passed ? '' : ' none'}` }, starsText(score.stars)),
     el('h2', {}, title),
     el('div', { class: 'total' }, fmtMoney(score.costs.total), el('span', { class: 'muted' }, ` total · ${plural(score.days, 'working day')}`)),
-    el('table', { class: 'facts' }, el('tbody', {}, ...costRows.map(([k, v]) => el('tr', {}, el('th', {}, k), el('td', {}, v))))),
+    costTable(level, score.costs),
+    el('p', { class: 'muted' }, 'Hover a cost to see how it is worked out.'),
     el('p', { class: 'muted' }, `★ up to ${fmtK(one)} · ★★ up to ${fmtK(two)} · ★★★ up to ${fmtK(three)}. Delay is counted above what today's road already causes, for every vehicle on every working day.`),
     ...(score.problems.length ? [el('ul', { class: 'problems' }, ...score.problems.map((p) => el('li', {}, p)))] : []),
     score.outcomes.length ? table : el('p', {}, 'Nothing was played.'),

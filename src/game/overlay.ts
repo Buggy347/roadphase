@@ -24,6 +24,8 @@ export interface EditorDrawState {
   readout: Readout | null;
   /** Paving outline being drawn, with the pointer position. */
   draft: { points: StationOffset[]; cursor: StationOffset | null } | null;
+  /** The cone line picked in the Cones tool, drawn highlighted. */
+  selectedCone?: number | null;
 }
 
 function strokeBox(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, dMin: number, dMax: number): void {
@@ -175,10 +177,20 @@ export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   ctx.save();
   control.cones.forEach((c, i) => {
     const hot = st.hover?.kind === 'cone' && st.hover.index === i;
+    const picked = st.selectedCone === i;
     const p = cl.toWorld(c.a.s, c.a.d);
     const q = cl.toWorld(c.b.s, c.b.d);
-    ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.6)';
-    ctx.lineWidth = (hot ? 3 : 1) * px;
+    if (picked) {
+      // A soft halo under the selected line.
+      ctx.strokeStyle = 'rgba(255,138,31,0.35)';
+      ctx.lineWidth = 9 * px;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = hot || picked ? ACCENT : 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = (hot ? 3 : picked ? 2 : 1) * px;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(q.x, q.y);

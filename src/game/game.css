@@ -4,10 +4,381 @@
   text-decoration: none;
 }
 
-#topbar .btn.tool {
+/* ---------- layout: tool strip | overview, options bar, road | panel ---------- */
+
+#app.game {
+  grid-template-columns: 64px 1fr 340px;
+  grid-template-rows: 46px 120px 40px 1fr;
+}
+
+#app.game #topbar {
+  grid-column: 1 / 4;
+}
+
+#app.game #tools {
+  grid-column: 1;
+  grid-row: 2 / 5;
+}
+
+#app.game #overviewWrap {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+#app.game #toolbar {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+#app.game #stage {
+  grid-column: 2;
+  grid-row: 4;
+}
+
+#app.game #panel {
+  grid-column: 3;
+  grid-row: 2 / 5;
+  padding-top: 0;
+}
+
+/* While playing there are no tools: the road takes their room. */
+body.playing #app.game {
+  grid-template-columns: 0 1fr 340px;
+  grid-template-rows: 46px 120px 0 1fr;
+}
+
+/* ---------- tool strip ---------- */
+
+#tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  overflow-y: auto;
+}
+
+.tool-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 54px;
+  padding: 6px 0 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.tool-btn:hover {
+  background: #2a3038;
+  color: var(--text);
+}
+
+.tool-btn.active {
+  background: var(--accent);
+  color: #1b1206;
+  font-weight: 600;
+}
+
+.tool-btn kbd {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  padding: 0 3px;
+  font-size: 9px;
+}
+
+.tool-btn.active kbd {
+  background: rgba(0, 0, 0, 0.15);
+  color: #1b1206;
+}
+
+.tool-sep {
+  width: 36px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.icon {
+  display: inline-flex;
+  line-height: 0;
+}
+
+/* ---------- tool options bar ---------- */
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: #181c21;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-width: 0;
+}
+
+#toolbar .tb-name {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+#toolbar .tb-name .icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+#toolbar .tb-sep {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+}
+
+#toolbar .tb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#toolbar .btn {
+  padding: 2px 9px;
+  font-size: 12px;
+}
+
+#toolbar .warn,
+#toolbar .ok {
+  margin: 0;
+}
+
+.seg {
+  display: inline-flex;
+  flex: none;
+}
+
+.seg .btn {
+  border-radius: 0;
+  margin-left: -1px;
+}
+
+.seg .btn:first-child {
+  border-radius: 4px 0 0 4px;
+  margin-left: 0;
+}
+
+.seg .btn:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+/* ---------- side panel tabs ---------- */
+
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  margin: 0 -14px 4px;
+  padding: 8px 8px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 2px 7px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.active {
+  margin-bottom: -1px;
+  border-color: var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab .badge {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #39414b;
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.tab .badge[hidden] {
+  display: none;
+}
+
+.tab-body[hidden] {
+  display: none;
+}
+
+#panel > section.play-only:first-child {
+  margin-top: 6px;
+  border-top: none;
+}
+
+#panel .tab-body > section:first-child,
+#panel .tab-body > details:first-child {
+  border-top: none;
+}
+
+details.brief {
+  padding: 8px 0 10px;
+}
+
+details.brief summary {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+details.brief p {
+  margin: 6px 0 0;
+}
+
+.phase-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 2px;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.setting-name {
+  color: var(--muted);
+  border-bottom: 1px dotted #4a525c;
+  cursor: help;
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 3px 0;
+}
+
+.summary-row > .muted:first-child {
+  width: 52px;
+  flex: none;
+}
+
+.btn.small {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+}
+
+.btn.small .icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+table.facts tr.total-row th,
+table.facts tr.total-row td {
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Row names that explain themselves on hover. */
+table.facts th,
+table.readout tbody th,
+.work-row .grow {
+  cursor: help;
+}
+
+/* ---------- tooltips ---------- */
+
+.tip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 300px;
+  padding: 8px 10px;
+  border: 1px solid #4a525c;
+  border-radius: 6px;
+  background: #0f1215;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s;
+}
+
+.tip.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+.tip .tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 3px;
+  color: var(--accent);
+}
+
+.tip p {
+  margin: 3px 0 0;
+}
+
+.tip ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.tip li {
+  margin: 2px 0;
+}
+
+.hint:empty {
+  display: none;
 }
 
 kbd {

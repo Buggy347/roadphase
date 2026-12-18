@@ -21,15 +21,26 @@ Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
 
 ## The editor (game page)
 
+The screen has four parts:
+
+- **Tool strip** (left): one button per tool, with its key. Hover a tool for what it does and how to use it.
+- **Options bar** (above the road): changes with the tool. Cones: what new lines are made of, and the selected
+  line's material (click a line to select it). Signs: which sign goes up next. Lanes: "Pave under" and "Reset"
+  for each shifted lane. Work: the phase you are adding to and how much work still needs a phase. Pave: the paving cost so far.
+- **Side panel tabs** (right): *Phases* (the job, the last score, the phase list, saving), *Phase* (work hours,
+  speed limit and a summary of the selected phase's traffic control), *Work* (which phase each piece of work is in),
+  *Costs* (building costs now, the full score from the last play) and *Traffic* (live numbers). The chosen tab is remembered.
+- **Tooltips** everywhere: hover a choice for its price and effect, or a cost or number for what it means and how it is worked out.
+
 | Tool | Key | What it does |
 | --- | --- | --- |
 | Look | V | Pan and zoom only |
 | Split | S | Click inside the project to split it into segments; drag to move; right-click/Delete removes |
 | Work | W | Click or drag across work zones to put them in the selected phase (click again to take out) |
 | Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping) |
-| Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust |
-| Signs | G | Click beside the road to put up the sign chosen in the side panel (it faces the traffic on that side); drag along the road to move it; right-click removes it |
-| Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes; Esc cancels); drag corners to reshape; right-click removes a corner or patch. The "Pave under" button beside a shifted lane paves where that lane leaves pavement |
+| Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust; click a line to select it and change its material in the options bar |
+| Signs | G | Click beside the road to put up the sign chosen in the options bar (it faces the traffic on that side); drag along the road to move it; right-click removes it |
+| Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes; Esc cancels); drag corners to reshape; right-click removes a corner or patch. With the Lanes tool, "Pave under" in the options bar paves where a shifted lane leaves pavement |
 
 Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+Y undo and redo,
 Escape cancels a drag. Live traffic restarts (same random seed) after each edit and runs the selected phase.
@@ -41,13 +52,13 @@ The plan autosaves to browser storage (`src/platform/storage.ts`) and can be sav
 Each phase gets a 5-minute warm-up (fast-forwarded) and a measured 15-minute design hour, watched at 1×/4×/16×
 or skipped. Watching or skipping gives the same result, which matches `npm run score`.
 
-- Time of day: traffic follows the day (rush hour = the design hour; daytime 50%, evening 25%, overnight 5%). Each phase has a "Work hours" box: day shift (7 am to 5 pm), night shift (9 pm to 5 am; crews are 25% slower and setup costs 25% more) or round the clock (1.75x the work per day, with the night premium). Lane closures and work zones exist only while the crew works. Play runs every period of the day the crew works in and charges delay, safety events and worker exposure for those hours; the existing road is measured at every traffic level for comparison.
+- Time of day: traffic follows the day (rush hour = the design hour; daytime 50%, evening 25%, overnight 5%). Each phase has a "Work hours" choice in the Phase tab: day shift (7 am to 5 pm), night shift (9 pm to 5 am; crews are 25% slower and setup costs 25% more) or round the clock (1.75x the work per day, with the night premium). Lane closures and work zones exist only while the crew works. Play runs every period of the day the crew works in and charges delay, safety events and worker exposure for those hours; the existing road is measured at every traffic level for comparison.
 - Phase length: each work item has one crew, so an item's zones in a phase are built one after another,
   while different items run side by side. Splitting work into more segments never makes it faster.
 - Delay cost = (delay per vehicle above today's road) × daily vehicles (design hour ÷ design-hour share)
   × working days × value of time (per period of the day, over the hours the crew is there). Total = delay + safety events + $ setup per phase with work + $ per m² of temporary paving over bare ground (each spot is built once, however many phases use it; paving over pavement is free).
-- Work-zone speed limit: each phase has a limit box in the side panel (normal, or 55 down to 25 mph), applied over the stretch the phase's work zones cover (drivers run about 8% over the sign). Lower limits cost delay but cut close following.
-- Cone lines can be cones (free), drums ($2/ft, a little more worker protection and room) or concrete barrier ($20/ft, shields workers almost fully). Pick what new lines are made of, or change a line, in the side panel. Each distinct line is bought once however many phases keep it.
+- Work-zone speed limit: each phase has a limit box in the Phase tab (normal, or 55 down to 25 mph), applied over the stretch the phase's work zones cover (drivers run about 8% over the sign). Lower limits cost delay but cut close following.
+- Cone lines can be cones (free), drums ($2/ft, a little more worker protection and room) or concrete barrier ($20/ft, shields workers almost fully). Pick what new lines are made of, or change a selected line, in the Cones tool's options bar. Each distinct line is bought once however many phases keep it.
 - Signs: a road-work-ahead sign ($400) or arrow board ($1,500) makes drivers who have passed it, within 1.5 km upstream, notice a closure sooner (1.4x / 1.7x). This helps where a closure has no cone taper in front of it (less delay and hard braking); a cone taper already warns drivers. A reduced-speed sign ($300) starts the phase's reduced limit at the sign instead of at the work, for the traffic it faces. Identical signs in several phases are bought once.
 - Breakdowns: besides each normal run, every phase and period is run again with one vehicle breaking down in each direction (5 to 9 minutes, then towed). A car with room beside its lane (about 2.4 m of pavement or shoulder, clear of work, cones and other lanes) pulls off and blocks nothing; otherwise it stops in the lane and traffic queues or goes around. The extra delay and safety events, times how often breakdowns happen (level 1: 0.4 an hour on the project at rush-hour traffic, 1.5 times more in a work zone), minus what they cost on today's road, is charged as "Breakdowns". Keeping shoulders open and leaving escape room therefore saves money. Play takes twice as many runs; the extra ones are labelled as breakdown tests.
 - Worker exposure: vehicles driving within 3 m of an active work zone count by distance, weighted by how much the devices in between shield the workers and by speed squared. Level 1 charges $0.20 per weighted vehicle-km, in the safety line.
@@ -60,7 +71,7 @@ or skipped. Watching or skipping gives the same result, which matches `npm run s
 ## URL options
 
 `sandbox.html?scenario=crossover&warm=600&s=700&zoom=6&speed=16&paused=1`
-`index.html?tool=lanes&phase=2&s=700&zoom=4&warm=300&paused=1` (dev builds also take `example=1`, which loads the example plan)
+`index.html?tool=lanes&phase=2&s=700&zoom=4&warm=300&paused=1&tab=costs` (dev builds also take `example=1`, which loads the example plan; `tab` opens a side panel tab: phases, phase, work, costs or traffic)
 `index.html?play=1&watch=600` starts playing and plays 600 watched seconds; `index.html?results=1` plays to the end at once
 
 - `warm`: seconds to simulate before showing

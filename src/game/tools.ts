@@ -57,43 +57,95 @@ function snapD(d: number, magnets: number[], radius: number, free: boolean): num
   return snapTo(d, 0.1);
 }
 
-export const TOOL_INFO: Record<ToolId, { label: string; key: string; help: string }> = {
-  look: { label: 'Look', key: 'V', help: 'Drag to pan and scroll to zoom. Nothing changes in this mode.' },
+export interface ToolInfo {
+  label: string;
+  key: string;
+  /** SVG path markup for the tool strip icon. */
+  icon: string;
+  /** One line for the tool options bar. */
+  short: string;
+  /** What the tool is for, in a sentence. */
+  what: string;
+  /** How to use it, one step per line. */
+  steps: string[];
+}
+
+export const TOOL_INFO: Record<ToolId, ToolInfo> = {
+  look: {
+    label: 'Look',
+    key: 'V',
+    icon: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    short: 'Drag to move around, scroll to zoom. Nothing changes in this mode.',
+    what: 'Move around the road without changing anything.',
+    steps: ['Drag to pan.', 'Scroll to zoom in and out.', 'Click the strip at the top to jump along the road.'],
+  },
   split: {
     label: 'Split',
     key: 'S',
-    help: 'Click the road inside the project to split it into segments. Drag a split to move it. Right-click or press Delete to remove one.',
+    icon: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
+    short: 'Click the road to cut the project into segments.',
+    what: 'Cut the project into segments, so each piece of work can go into a different phase.',
+    steps: ['Click the road inside the project to add a split.', 'Drag a split to move it.', 'Right-click a split (or press Delete) to remove it.'],
   },
   work: {
     label: 'Work',
     key: 'W',
-    help: 'Click a work zone to put it in the selected phase, or click again to take it out. Drag across several zones to paint them. Right-click removes.',
+    icon: '<path d="M3 18h18M5 18v-3a7 7 0 0 1 14 0v3M10 8.5V5h4v3.5"/>',
+    short: 'Click work zones to put them in the selected phase.',
+    what: 'Decide which work happens in the selected phase.',
+    steps: ['Click a work zone to put it in the selected phase; click again to take it out.', 'Drag across several zones to paint them in one go.', 'Right-click a zone to take it out of its phase.'],
   },
   lanes: {
     label: 'Lanes',
     key: 'L',
-    help:
-      'Click a lane to pin it, then drag the pin sideways to shift the lane. The lane curves smoothly between pins, so add a pin where the shift starts and one where it is complete. ' +
-      'Shift-drag keeps the station; Alt turns off snapping. Right-click a pin to remove it.',
+    icon: '<path d="M6 3v5c0 4 12 4 12 8v5M6 21v-5M18 3v5"/>',
+    short: 'Click a lane to pin it, then drag the pin sideways to shift the lane.',
+    what: 'Shift lanes sideways to make room for the work while keeping traffic moving.',
+    steps: [
+      'Click a lane to drop a pin, then drag the pin sideways.',
+      'The lane curves smoothly between pins: put one pin where the shift starts and one where it is complete.',
+      'Hold Shift while dragging to keep the pin at the same spot along the road.',
+      'Hold Alt to turn off snapping. Right-click a pin to remove it.',
+    ],
   },
   cones: {
     label: 'Cones',
     key: 'C',
-    help: 'Drag to place a line of cones; traffic cannot cross it. Hold Shift for a line along the road. Drag an end to adjust it; right-click a line to remove it.',
-  },
-  signs: {
-    label: 'Signs',
-    key: 'G',
-    help:
-      'Click beside the road to put up the sign chosen in the side panel; it faces the traffic on the side you click. Drag to move it along the road, right-click to remove it. ' +
-      'Warning signs and arrow boards make drivers merge earlier where a closure comes with no cone taper. A speed sign starts the reduced limit upstream of the work.',
+    icon: '<path d="M10 3h4l5 16H5z"/><path d="M8.2 10h7.6M6.9 14.5h10.2M3 19h18"/>',
+    short: 'Drag to draw a line of cones. Traffic cannot cross it.',
+    what: 'Draw lines of cones, drums or barrier to close lanes and protect workers.',
+    steps: [
+      'Drag on the road to draw a line. Traffic cannot cross it.',
+      'Hold Shift for a line straight along the road.',
+      'Drag an end to adjust it, or the middle to move the whole line.',
+      'Click a line to select it and change what it is made of. Right-click removes it.',
+    ],
   },
   pave: {
     label: 'Pave',
     key: 'B',
-    help:
-      'Drag to pave a temporary rectangle, or click corners to outline any shape (click the first corner, press Enter or double-click to finish; Esc cancels). ' +
-      'Drag a corner to reshape. Right-click a corner to remove it, or inside to delete the patch. Alt turns off snapping. Paving only costs money over bare ground.',
+    icon: '<rect x="3" y="4" width="14" height="6" rx="1.5"/><path d="M17 7h3v5h-8v3"/><rect x="10" y="15" width="4" height="6" rx="1"/>',
+    short: 'Drag for a rectangle, or click corners to outline any shape.',
+    what: 'Lay temporary pavement so traffic can drive where there is only grass today.',
+    steps: [
+      'Drag to pave a rectangle.',
+      'Or click corners one by one to outline any shape: click the first corner, press Enter or double-click to finish. Esc cancels.',
+      'Drag a corner to reshape. Right-click a corner to remove it, or inside the patch to delete it.',
+      'Hold Alt to turn off snapping. Paving only costs money where it covers bare ground.',
+    ],
+  },
+  signs: {
+    label: 'Signs',
+    key: 'G',
+    icon: '<path d="M12 2.5 19.5 10 12 17.5 4.5 10z"/><path d="M12 17.5V22M12 7v3.5M12 13v.01"/>',
+    short: 'Click beside the road to put up a sign facing that side\'s traffic.',
+    what: 'Put up signs and arrow boards that warn drivers ahead of the work.',
+    steps: [
+      'Pick the sign in the bar above the road, then click beside the road. It faces the traffic on the side you click.',
+      'Drag a sign to move it along the road. Right-click removes it.',
+      'Warning signs and arrow boards make drivers merge earlier, which matters where a lane closes without a cone taper.',
+      'A reduced speed sign starts the phase\'s lower speed limit at that spot.',
+    ],
   },
 };
 
@@ -112,6 +164,8 @@ export class Editor {
   signKind: SignKind = 'warning';
   /** What new lines in the Cones tool are made of. */
   coneDevice: DeviceKind = 'cone';
+  /** The cone line last clicked or drawn in the selected phase, so its device can be changed. */
+  selectedCone: number | null = null;
   hover: Target | null = null;
   readout: Readout | null = null;
   private drag: (() => void) | null = null;
@@ -576,6 +630,7 @@ export class Editor {
         const magnets = this.coneMagnets();
         const place = (q: StationOffset, free: boolean): StationOffset => ({ s: snapStation(q.s, 5), d: snapD(q.d, magnets, 0.35, free) });
         if (target?.kind === 'cone') {
+          this.selectedCone = target.index;
           store.begin();
           const line = cones[target.index];
           if (target.end) {
@@ -608,6 +663,7 @@ export class Editor {
         const line: ConeLine = { a, b: { ...a } };
         if (this.coneDevice !== 'cone') line.device = this.coneDevice;
         cones.push(line);
+        this.selectedCone = cones.length - 1;
         return this.startDrag(
           (q, ev) => {
             line.b = place(q, ev.altKey);
@@ -616,7 +672,10 @@ export class Editor {
             store.live();
           },
           () => {
-            if (Math.hypot(line.b.s - line.a.s, line.b.d - line.a.d) < 2) this.phase.control.cones = this.phase.control.cones.filter((c) => c !== line);
+            if (Math.hypot(line.b.s - line.a.s, line.b.d - line.a.d) < 2) {
+              this.phase.control.cones = this.phase.control.cones.filter((c) => c !== line);
+              this.selectedCone = null;
+            }
           },
         );
       }
@@ -719,6 +778,7 @@ export class Editor {
         });
         break;
       case 'cone':
+        this.selectedCone = null;
         store.edit(() => ctrl.cones.splice(target.index, 1));
         break;
       case 'sign':
