@@ -710,3 +710,212 @@ body.playing .edit-only {
   margin: 4px 0 0;
   padding-left: 18px;
 }
+
+/* ---------- phone layout (the "Phone view" switch in the top bar) ---------- */
+
+body:not(.phone) .phone-only {
+  display: none !important;
+}
+
+body.phone {
+  overflow: hidden;
+  font-size: 14px;
+  /* No double-tap zoom on buttons, no text selection or callouts on long presses. */
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* One column: top bar, overview strip, tool options, road, tools along the bottom. */
+body.phone #app.game,
+body.phone.playing #app.game {
+  height: 100vh;
+  height: 100dvh;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 56px auto minmax(0, 1fr) auto;
+}
+
+body.phone #app.game #topbar {
+  grid-column: 1;
+  grid-row: 1;
+  height: auto;
+  min-height: 52px;
+  padding: 6px 8px;
+  padding-top: max(6px, env(safe-area-inset-top));
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+body.phone #topbar .level-name,
+body.phone #topbar .spacer {
+  display: none;
+}
+
+body.phone #topbar .btn {
+  flex: none;
+}
+
+body.phone #app.game #overviewWrap {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+body.phone #app.game #toolbar {
+  grid-column: 1;
+  grid-row: 3;
+  min-height: 50px;
+  padding: 5px 10px;
+  gap: 8px;
+}
+
+body.phone #app.game #stage {
+  grid-column: 1;
+  grid-row: 4;
+}
+
+/* Tools become a bar along the bottom, within thumb reach. */
+body.phone #app.game #tools {
+  grid-column: 1;
+  grid-row: 5;
+  flex-direction: row;
+  justify-content: space-around;
+  gap: 2px;
+  padding: 4px 4px max(4px, env(safe-area-inset-bottom));
+  border-right: 0;
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+body.phone .tool-sep {
+  width: 1px;
+  height: 36px;
+  margin: 0 2px;
+  flex: none;
+}
+
+body.phone .tool-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 44px;
+  max-width: 76px;
+  padding: 8px 0 6px;
+  font-size: 11px;
+}
+
+body.phone .tool-btn kbd,
+body.phone kbd {
+  display: none;
+}
+
+body.phone .tool-btn:hover:not(.active) {
+  background: transparent;
+  color: var(--muted);
+}
+
+/* Bigger targets for fingers. */
+body.phone .btn {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+body.phone #topbar .group .btn {
+  padding: 0 10px;
+}
+
+/* The side panel becomes a sheet that slides up from the bottom ("Panel" in the top bar). */
+body.phone #app.game #panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  height: min(64dvh, 620px);
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  border-left: 0;
+  border-top: 1px solid #39414b;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5);
+  transform: translateY(105%);
+  visibility: hidden;
+  transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  overscroll-behavior: contain;
+}
+
+body.phone.panel-open #app.game #panel {
+  transform: none;
+  visibility: visible;
+  transition: transform 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.phone #app.game #panel,
+  body.phone.panel-open #app.game #panel {
+    transition: none;
+  }
+}
+
+/* Buttons over the road for Delete, finishing a shape, and the Shift/Alt switches. */
+#phoneBar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+#phoneBar.empty {
+  display: none;
+}
+
+#phoneBar .btn {
+  pointer-events: auto;
+  min-height: 44px;
+  background: rgba(32, 37, 44, 0.94);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+#phoneBar .btn.active {
+  background: var(--accent);
+}
+
+#phoneBar .btn.danger {
+  border-color: var(--bad);
+  color: #ffd0d0;
+}
+
+#phoneBar .btn:disabled {
+  opacity: 0.5;
+}
+
+/* The hint moves to the top so fingers and the buttons above don't hide it. */
+body.phone #stage .hint {
+  top: 8px;
+  bottom: auto;
+  left: 8px;
+  right: 8px;
+  font-size: 13px;
+}
+
+body.phone .toast {
+  top: auto;
+  bottom: 66px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  white-space: normal;
+  text-align: center;
+}
+
+body.phone .results-host {
+  padding: 10px;
+  align-items: flex-start;
+  overflow-y: auto;
+}

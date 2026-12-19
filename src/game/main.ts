@@ -119,7 +119,9 @@ const statusEl = el('div', { class: 'hint' });
 const toastEl = el('div', { class: 'toast' });
 const bannerEl = el('div', { class: 'banner play-only' });
 const resultsHost = el('div', { class: 'results-host' });
-const stage = el('div', { id: 'stage' }, statusEl, toastEl, bannerEl, resultsHost);
+/** Phone layout: buttons over the road for what a mouse or keyboard does on a computer. */
+const phoneBar = el('div', { id: 'phoneBar', class: 'phone-only edit-only' });
+const stage = el('div', { id: 'stage' }, statusEl, toastEl, bannerEl, resultsHost, phoneBar);
 const panel = el('aside', { id: 'panel' });
 const clock = el('span', { class: 'clock' }, '0:00');
 const pauseBtn = el('button', { class: 'btn' }, 'Pause');
@@ -132,6 +134,8 @@ const speedBtns = SPEEDS.map((s) => el('button', { class: 'btn speed' }, `${s}×
 const undoBtn = el('button', { class: 'btn' }, 'Undo');
 const redoBtn = el('button', { class: 'btn' }, 'Redo');
 const sandboxLink = el('a', { class: 'btn', href: './sandbox.html' }, 'Sandbox');
+const layoutBtn = el('button', { class: 'btn layout-btn' }, 'Phone view');
+const panelBtn = el('button', { class: 'btn phone-only panel-btn', 'aria-expanded': 'false' }, 'Panel');
 tooltip(playBtn, () => tip('Play the plan', ['Runs every phase with traffic, then scores the whole plan: building costs plus the time drivers lose.'], 'P'));
 tooltip(trafficBtn, () => tip('Live traffic', ['Turns the traffic running through the selected phase on or off while you plan. It does not affect the score.'], 'T'));
 tooltip(pauseBtn, () => tip('Pause', ['Freezes the traffic.'], 'Space'));
@@ -143,10 +147,12 @@ tooltip(undoBtn, () => tip('Undo', ['Takes back the last change.'], 'Ctrl+Z'));
 tooltip(redoBtn, () => tip('Redo', ['Puts back a change you undid.'], 'Ctrl+Y'));
 tooltip(clock, () => tip('Traffic clock', ['Minutes of simulated traffic so far.']));
 tooltip(sandboxLink, () => tip('Traffic sandbox', ['A separate page for trying lane closures and traffic settings without a plan.']));
+tooltip(layoutBtn, () => tip(layout === 'phone' ? 'Desktop view' : 'Phone view', [layout === 'phone' ? 'Switch to the layout for a computer with a mouse and keyboard.' : 'Switch to a layout for a phone or tablet: bigger buttons, tools along the bottom, and on-screen buttons for Delete and the like.']));
 const topbar = el(
   'header',
   { id: 'topbar' },
-  el('strong', {}, level.name),
+  panelBtn,
+  el('strong', { class: 'level-name' }, level.name),
   el('span', { class: 'group edit-only' }, undoBtn, redoBtn),
   el('span', { class: 'spacer' }),
   playBtn,
@@ -157,6 +163,7 @@ const topbar = el(
   pauseBtn,
   el('span', { class: 'group' }, ...speedBtns),
   clock,
+  layoutBtn,
   sandboxLink,
 );
 
@@ -183,6 +190,47 @@ app.append(topbar, toolStrip, overviewWrap, toolbar, stage, panel);
 
 const viewport = new Viewport(stage);
 const cam = viewport.cam;
+
+// ---------- phone / desktop layout ----------
+
+type Layout = 'phone' | 'desktop';
+const LAYOUT_KEY = 'ui:layout';
+
+/** ?layout= wins, then the last choice made with the switch, then a guess from the screen. */
+function initialLayout(): Layout {
+  const q = new URLSearchParams(location.search).get('layout');
+  if (q === 'phone' || q === 'desktop') return q;
+  const saved = storage.get(LAYOUT_KEY);
+  if (saved === 'phone' || saved === 'desktop') return saved;
+  return window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-width: 1100px)').matches ? 'phone' : 'desktop';
+}
+
+let layout: Layout = initialLayout();
+const isPhone = (): boolean => layout === 'phone';
+/** Pick the wording for the layout in use. */
+const say = (desktop: string, phone: string): string => (isPhone() ? phone : desktop);
+
+function setLayout(l: Layout, remember: boolean): void {
+  layout = l;
+  if (remember) storage.set(LAYOUT_KEY, l);
+  document.body.classList.toggle('phone', l === 'phone');
+  layoutBtn.textContent = l === 'phone' ? 'Desktop view' : 'Phone view';
+  setPanelOpen(false);
+  lastStatus = '';
+  phoneBarKey = '';
+  renderToolOptions();
+}
+
+function setPanelOpen(open: boolean): void {
+  document.body.classList.toggle('panel-open', open);
+  panelBtn.classList.toggle('active', open);
+  panelBtn.setAttribute('aria-expanded', String(open));
+  panelBtn.textContent = open ? 'Close panel' : 'Panel';
+}
+
+layoutBtn.addEventListener('click', () => setLayout(isPhone() ? 'desktop' : 'phone', true));
+panelBtn.addEventListener('click', () => setPanelOpen(!document.body.classList.contains('panel-open')));
+
 const overview = new Overview(overviewCanvas);
 
 let toastTimer = 0;
@@ -195,6 +243,7 @@ function message(text: string): void {
 
 const editor = new Editor({ level, cfg, store, cam, net: () => net, message });
 viewport.tool = editor.pointer;
+viewport.onGestureStart = () => editor.cancelPress();
 
 // ---------- names ----------
 
@@ -211,27 +260,33 @@ function describe(t: Target | null): string {
   if (!t) return '';
   switch (t.kind) {
     case 'newSplit':
-      return `Click to split the project at ${formatStation(t.s)}.`;
+      return `${say('Click', 'Tap')} to split the project at ${formatStation(t.s)}.`;
     case 'split':
-      return `Split at ${formatStation(store.plan.splits[t.index])}: drag to move it, right-click or Delete to remove it.`;
+      return `Split at ${formatStation(store.plan.splits[t.index])}: drag to move it, ${say('right-click or Delete', 'or tap Remove split')} to remove it.`;
     case 'zone': {
       const z = workZones(level, store.plan).find((w) => w.id === t.id);
       const item = z && level.workItems.find((w) => w.id === z.itemId);
       if (!z || !item) return '';
       const p = phaseOfZone(store.plan, z.id);
       const where = p < 0 ? 'not in any phase yet' : `in Phase ${p + 1}`;
-      const action = p === store.active ? 'click to take it out' : `click to put it in Phase ${store.active + 1}`;
+      const verb = say('click', 'tap');
+      const action = p === store.active ? `${verb} to take it out` : `${verb} to put it in Phase ${store.active + 1}`;
       return `${item.label}, ${formatStation(z.rect.sMin)} to ${formatStation(z.rect.sMax)} (${fmtLen(z.length)}, ${plural(Math.ceil(z.length / item.ratePerDay), 'day')}): ${where}. ${action[0].toUpperCase()}${action.slice(1)}.`;
     }
     case 'pin':
-      return `Pin on the ${laneName(t.laneId)}: drag to shift the lane (Shift keeps the station), right-click to remove.`;
+      return say(
+        `Pin on the ${laneName(t.laneId)}: drag to shift the lane (Shift keeps the station), right-click to remove.`,
+        `Pin on the ${laneName(t.laneId)}: drag to shift the lane ("Keep station" holds it in place along the road).`,
+      );
     case 'lane':
-      return `Click to pin the ${laneName(t.laneId)} at ${formatStation(t.s)}, then drag to shift it.`;
+      return `${say('Click', 'Tap')} to pin the ${laneName(t.laneId)} at ${formatStation(t.s)}, then drag to shift it.`;
     case 'cone':
+      if (isPhone()) return t.end ? 'End of a cone line: drag to move it ("Straight" keeps it along the road).' : 'Cone line: drag to move it.';
       return t.end ? 'Drag to move this end of the cone line (Shift keeps it along the road). Right-click removes the line.' : 'Drag to move this cone line. Right-click removes it.';
     case 'sign':
-      return 'Sign: click to select it (then Flip turns it around), drag to move it, right-click to remove it.';
+      return say('Sign: click to select it (then Flip turns it around), drag to move it, right-click to remove it.', 'Sign: drag to move it. Flip (in the bar above) turns it around.');
     case 'pave':
+      if (isPhone()) return t.corner !== null ? 'Corner of the paving: drag to move it.' : 'Temporary paving.';
       return t.corner !== null
         ? 'Drag to move this corner of the paving. Right-click removes the corner (or the patch, if it has only three).'
         : 'Temporary paving. Click to select it (Delete removes it); right-click deletes the patch.';
@@ -811,7 +866,8 @@ let toolbarKey = '';
 function renderToolOptions(): void {
   toolbarKey = toolbarState();
   const t = editor.tool;
-  const info = TOOL_INFO[t];
+  const base = TOOL_INFO[t];
+  const info = { ...base, short: say(base.short, base.touch) };
   const ctrl = store.phase.control;
   const sep = (): HTMLElement => el('span', { class: 'tb-sep' });
   const text = (s: string, cls = 'muted'): HTMLElement => el('span', { class: cls }, s);
@@ -888,12 +944,12 @@ function renderToolOptions(): void {
               }),
           ),
         );
-      } else parts.push(sep(), text(ctrl.cones.length ? 'Click a line to change what it is made of.' : info.short));
+      } else parts.push(sep(), text(ctrl.cones.length ? say('Click a line to change what it is made of.', 'Tap a line to change what it is made of.') : info.short));
       break;
     }
     case 'pave':
       if (editor.draft) {
-        parts.push(text(`Outlining: ${plural(editor.draft.length, 'corner')}.`, ''), text('Click the first corner, press Enter or double-click to finish. Esc cancels.'));
+        parts.push(text(`Outlining: ${plural(editor.draft.length, 'corner')}.`, ''), text(say('Click the first corner, press Enter or double-click to finish. Esc cancels.', 'Tap the first corner or Finish shape to close it.')));
       } else {
         const sqft = Math.round(pavingArea(level, store.plan) * 10.7639);
         const sel = editor.selectedPave !== null ? ctrl.paving[editor.selectedPave] : undefined;
@@ -904,7 +960,7 @@ function renderToolOptions(): void {
             button('Delete patch', () => editor.remove({ kind: 'pave', index, corner: null }), { title: 'Remove this paving patch from the phase (Delete key). Undo brings it back.' }),
             sep(),
           );
-        } else parts.push(text('Click a patch to select it.', ''), sep());
+        } else parts.push(text(say('Click a patch to select it.', 'Tap a patch to select it.'), ''), sep());
         parts.push(
           text(info.short),
           sep(),
@@ -1105,6 +1161,87 @@ function cursorFor(t: Target | null): string {
 }
 
 let lastStatus = '';
+
+// ---------- phone action bar ----------
+
+/** What a Delete press would remove, and what to call it on the button. */
+function deleteAction(): { label: string; run: () => boolean } | null {
+  if (editor.dragging) return null;
+  const ctrl = store.phase.control;
+  if (editor.tool === 'pave' && editor.selectedPave !== null && ctrl.paving[editor.selectedPave]) {
+    const index = editor.selectedPave;
+    const h = editor.hover;
+    if (h?.kind === 'pave' && h.index === index && h.corner !== null && !ctrl.paving[index].lane && ctrl.paving[index].points.length > 3) {
+      return { label: 'Remove corner', run: () => editor.remove(h) };
+    }
+    return { label: 'Delete patch', run: () => editor.remove({ kind: 'pave', index, corner: null }) };
+  }
+  if (editor.tool === 'signs' && editor.selectedSign !== null && ctrl.signs?.[editor.selectedSign]) {
+    const index = editor.selectedSign;
+    return { label: 'Delete sign', run: () => editor.remove({ kind: 'sign', index }) };
+  }
+  const h = editor.hover;
+  if (!h) return null;
+  switch (h.kind) {
+    case 'split':
+      return { label: 'Remove split', run: () => editor.remove(h) };
+    case 'zone':
+      return phaseOfZone(store.plan, h.id) < 0 ? null : { label: 'Take out of its phase', run: () => editor.remove(h) };
+    case 'pin':
+      return { label: 'Remove pin', run: () => editor.remove(h) };
+    case 'cone':
+      return { label: 'Delete cone line', run: () => editor.remove(h) };
+    default:
+      return null;
+  }
+}
+
+const phoneBarState = (): string => {
+  const d = deleteAction();
+  return [editor.tool, editor.draft?.length ?? -1, d?.label ?? '', JSON.stringify(editor.hover), editor.lockStraight, editor.noSnap].join('|');
+};
+let phoneBarKey = '';
+
+function renderPhoneBar(): void {
+  phoneBarKey = phoneBarState();
+  const toggle = (label: string, on: boolean, flip: () => void, about: string): HTMLButtonElement => {
+    const b = button(label, () => {
+      flip();
+      renderPhoneBar();
+    });
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = about;
+    return b;
+  };
+  const parts: HTMLElement[] = [];
+  const t = editor.tool;
+  if (t === 'pave' && editor.draft) {
+    const finish = button('Finish shape', () => editor.finishDraft());
+    if (editor.draft.length < 3) finish.disabled = true;
+    parts.push(
+      finish,
+      button('Undo corner', () => editor.undoCorner()),
+      button('Cancel', () => editor.cancelDrag()),
+    );
+  } else {
+    const d = deleteAction();
+    if (d) {
+      const b = button(d.label, () => {
+        d.run();
+        renderPhoneBar();
+      });
+      b.classList.add('danger');
+      parts.push(b);
+    }
+  }
+  if (t === 'lanes') parts.push(toggle('Keep station', editor.lockStraight, () => (editor.lockStraight = !editor.lockStraight), 'While on, dragging a pin only moves it sideways, not along the road.'));
+  if (t === 'cones') parts.push(toggle('Straight', editor.lockStraight, () => (editor.lockStraight = !editor.lockStraight), 'While on, new cone lines run straight along the road.'));
+  if (t === 'lanes' || t === 'cones' || t === 'pave') parts.push(toggle('Snap', !editor.noSnap, () => (editor.noSnap = !editor.noSnap), 'While on, points jump to lane edges and other handy lines.'));
+  phoneBar.replaceChildren(...parts);
+  phoneBar.classList.toggle('empty', parts.length === 0);
+}
+
 function draw(): void {
   if (netDirty) {
     net = buildNet();
@@ -1130,6 +1267,7 @@ function draw(): void {
     signGhost: p || editor.tool !== 'signs' ? null : editor.signGhost,
   };
   if (!p && toolbarState() !== toolbarKey) renderToolOptions();
+  if (!p && isPhone() && phoneBarState() !== phoneBarKey) renderPhoneBar();
   const ctx = viewport.begin();
   const view = visibleRange(viewNet, cam);
   const cl = viewNet.centerline;
@@ -1158,7 +1296,7 @@ function draw(): void {
   overview.draw(viewSim, view, fmtLen, { plannedWork: true, splits: st.plan.splits });
 
   viewport.canvas.style.cursor = p ? '' : editor.dragging ? 'grabbing' : cursorFor(editor.hover);
-  const status = p ? 'Drag to pan, scroll to zoom. Space pauses, Esc stops.' : editor.tool === 'signs' && editor.signGhost && !editor.signGhost.ok ? "A sign can't stand here: traffic uses this lane." : describe(editor.hover);
+  const status = p ? say('Drag to pan, scroll to zoom. Space pauses, Esc stops.', 'Drag to move around, pinch to zoom.') : editor.tool === 'signs' && editor.signGhost && !editor.signGhost.ok ? "A sign can't stand here: traffic uses this lane." : describe(editor.hover);
   if (status !== lastStatus) {
     statusEl.textContent = status;
     lastStatus = status;
@@ -1215,6 +1353,8 @@ function start(): void {
   if (phase !== null) store.setActive(phase - 1);
   const warm = num('warm');
   if (warm !== null) while (sim.t < warm) sim.step();
+  setLayout(layout, false);
+  if (q.get('panel') === '1') setPanelOpen(true);
   viewport.resize();
   cam.scale = num('zoom') ?? Math.max(2.5, Math.min(cam.height / 110, cam.width / 260));
   viewport.centerOn(net.centerline.toWorld(num('s') ?? level.projectLimits.sMin, 0));
