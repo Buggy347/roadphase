@@ -113,6 +113,15 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
           'The same sign in the same place in several phases is only bought once.',
         ]),
     },
+    lines: {
+      label: 'Line painting',
+      tip: () =>
+        tip('Line painting', [
+          `Moving a lane means painting temporary lines along its new path and grinding off the old ones: $${c.lineMovePerFt.toFixed(2)} per foot of line, about ${fmtMoney(c.lineMovePerFt * 5280)} per mile.`,
+          'Charged each time a lane moves: when a phase shifts it, when a later phase moves it again, and when it goes back at the end.',
+          'A lane kept in the same place from one phase to the next needs no new lines.',
+        ]),
+    },
     delay: {
       label: 'Driver delay',
       tip: () =>
@@ -148,7 +157,7 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
 /** A two-column table of the score's costs, each row explained in a tooltip. */
 export function costTable(level: Level, costs: PlanScore['costs'], withTotal = false): HTMLElement {
   const tips = costTips(level);
-  const keys: (keyof PlanScore['costs'])[] = ['setup', 'paving', 'devices', 'signs', 'delay', 'safety', 'incidents'];
+  const keys: (keyof PlanScore['costs'])[] = ['setup', 'paving', 'devices', 'signs', 'lines', 'delay', 'safety', 'incidents'];
   if (withTotal) keys.push('total');
   return el(
     'table',

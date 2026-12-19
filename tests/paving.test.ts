@@ -93,11 +93,12 @@ describe('paving cost', () => {
 });
 
 describe('plan files', () => {
-  it('writes version 5 and round-trips paving', () => {
+  it('writes version 6 and round-trips paving, with its lane tag, and signs with their position', () => {
     const p = newPlan(level01);
-    p.phases[0].control.paving.push({ points: rectPolygon(500, 800, -6, 6) });
+    p.phases[0].control.paving.push({ points: rectPolygon(500, 800, -6, 6) }, { points: rectPolygon(900, 1000, 14, 16), lane: 'eb-out' });
+    p.phases[0].control.signs = [{ kind: 'arrow', s: 300, dir: 1, d: 12.5 }, { kind: 'warning', s: 200, dir: -1 }];
     const text = serializePlan(p);
-    expect(JSON.parse(text).version).toBe(5);
+    expect(JSON.parse(text).version).toBe(6);
     expect(parsePlan(text, level01)).toEqual(p);
   });
 

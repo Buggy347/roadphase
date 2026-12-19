@@ -40,5 +40,11 @@ export const SIGNS: Record<SignKind, SignInfo> = {
   speed: { label: 'Reduced speed sign', help: 'Starts the phase\'s reduced speed limit here, upstream of the work.', perceive: 1 },
 };
 
+/** Where a sign stands sideways when the plan does not say (older plans): beyond the shoulder. */
+export const SIGN_OFFSET = 19.5;
+
+/** A sign's offset from the centerline. */
+export const signD = (sign: { d?: number; dir: 1 | -1 }): number => sign.d ?? sign.dir * SIGN_OFFSET;
+
 /** Farthest upstream (m) of a lane closure that a sign still helps. */
 export const SIGN_REACH = 1500;

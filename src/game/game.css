@@ -696,3 +696,17 @@ body.playing .edit-only {
 .results-table th:first-child {
   white-space: nowrap;
 }
+
+.build-problems {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border: 1px solid #ff6b6b;
+  border-radius: 6px;
+  background: rgba(255, 80, 80, 0.12);
+  color: #ffb4b4;
+}
+
+.build-problems ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}

@@ -1,6 +1,7 @@
 import { DIRS, type Level } from '../model/level';
 import { buildPhaseInput, emptyControl, type Plan, type PhaseInput } from '../model/plan';
 import { coverage, fixedCosts, phaseDays } from '../model/planEdit';
+import { ruleProblems } from '../model/rules';
 import { SHIFTS, shiftOf } from '../model/shifts';
 import type { SimConfig } from '../sim/config';
 import { LaneNetwork } from '../sim/laneNetwork';
@@ -239,7 +240,7 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, input: Pha
 export interface PlanScore {
   outcomes: PhaseOutcome[];
   baseline: Baseline;
-  costs: { setup: number; paving: number; devices: number; signs: number; delay: number; safety: number; incidents: number; total: number };
+  costs: { setup: number; paving: number; devices: number; signs: number; lines: number; delay: number; safety: number; incidents: number; total: number };
   days: number;
   /** Work zones not in any phase. */
   unassigned: number;
@@ -254,11 +255,12 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   const delay = outcomes.reduce((sum, o) => sum + o.delayCost, 0);
   const safety = outcomes.reduce((sum, o) => sum + o.safetyCost, 0);
   const incidents = outcomes.reduce((sum, o) => sum + o.incidentCost, 0);
-  const total = fixed.setup + fixed.paving + fixed.devices + fixed.signs + delay + safety + incidents;
+  const total = fixed.setup + fixed.paving + fixed.devices + fixed.signs + fixed.lines + delay + safety + incidents;
   const cov = coverage(level, plan);
   const problems: string[] = [];
   if (outcomes.length === 0) problems.push('No phase has any work in it.');
   if (cov.unassigned.length) problems.push(`${cov.unassigned.length} of ${cov.total} work zones are not in any phase, so the project is not finished.`);
+  problems.push(...ruleProblems(level, plan, playablePhases(plan)));
   for (const o of outcomes) for (const p of o.problems) problems.push(`${plan.phases[o.phase].name}: ${p}.`);
   const passed = problems.length === 0;
   const [one, two, three] = level.scoring.starCosts;
@@ -266,7 +268,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   return {
     outcomes,
     baseline,
-    costs: { setup: fixed.setup, paving: fixed.paving, devices: fixed.devices, signs: fixed.signs, delay, safety, incidents, total },
+    costs: { setup: fixed.setup, paving: fixed.paving, devices: fixed.devices, signs: fixed.signs, lines: fixed.lines, delay, safety, incidents, total },
     days: outcomes.reduce((sum, o) => sum + o.days, 0),
     unassigned: cov.unassigned.length,
     problems,

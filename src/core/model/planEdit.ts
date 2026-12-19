@@ -2,8 +2,9 @@ import type { Level } from './level';
 import { isSimple, rectPolygon } from '../geometry/polygon';
 import { mToFt } from '../units';
 import { SHIFTS, SHIFT_KINDS, shiftOf, type ShiftKind } from './shifts';
-import { DEVICE_KINDS, SIGN_KINDS, deviceOf, type DeviceKind, type SignKind } from './devices';
+import { DEVICE_KINDS, SIGN_KINDS, deviceOf, signD, type DeviceKind, type SignKind } from './devices';
 import { MAX_ABS_D, pavingCost } from './paving';
+import { lineCost } from './striping';
 import { emptyControl, planSegments, workZoneId, workZones, type PavePatch, type Phase, type Sign, type PhaseControl, type Plan } from './plan';
 
 /**
@@ -200,15 +201,15 @@ export function deviceCost(level: Level, plan: Plan): number {
 export function signCost(level: Level, plan: Plan): number {
   const seen = new Map<string, number>();
   for (const p of plan.phases) {
-    for (const s of p.control.signs ?? []) seen.set(`${s.kind}|${Math.round(s.s)}|${s.dir}`, level.costs.signEach[s.kind]);
+    for (const s of p.control.signs ?? []) seen.set(`${s.kind}|${Math.round(s.s)}|${s.dir}|${Math.round(signD(s))}`, level.costs.signEach[s.kind]);
   }
   let total = 0;
   for (const v of seen.values()) total += v;
   return total;
 }
 
-/** Costs that do not depend on traffic: setting up each phase that has work, and building temporary paving. */
-export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; devices: number; signs: number; phasesWithWork: number } {
+/** Costs that do not depend on traffic: setting up each phase that has work, temporary paving, devices, signs and moving lane lines. */
+export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; devices: number; signs: number; lines: number; phasesWithWork: number } {
   const working = plan.phases.filter((p) => p.workZoneIds.length > 0);
   const phasesWithWork = working.length;
   const setup = working.reduce((sum, p) => sum + level.costs.setupPerPhase * (1 + (SHIFTS[shiftOf(p)].premium ? level.costs.nightPremium : 0)), 0);
@@ -218,6 +219,7 @@ export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: n
     paving: pavingCost(level, plan),
     devices: deviceCost(level, plan),
     signs: signCost(level, plan),
+    lines: lineCost(level, plan),
   };
 }
 
@@ -226,7 +228,7 @@ export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: n
 export const PLAN_FORMAT = 'road-work-zone-plan';
 
 export function serializePlan(plan: Plan): string {
-  return JSON.stringify({ format: PLAN_FORMAT, version: 5, plan }, null, 2);
+  return JSON.stringify({ format: PLAN_FORMAT, version: 6, plan }, null, 2);
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -248,7 +250,13 @@ function parseSigns(c: Record<string, unknown>, where: string): { signs?: Sign[]
   if (!Array.isArray(c.signs)) throw new Error(`${where}: signs must be a list`);
   const signs = c.signs.map((x: unknown) => {
     if (!isObj(x) || !SIGN_KINDS.includes(x.kind as SignKind) || !isNum(x.s) || (x.dir !== 1 && x.dir !== -1)) throw new Error(`${where}: bad sign`);
-    return { kind: x.kind as SignKind, s: x.s, dir: x.dir as 1 | -1 };
+    const sign: Sign = { kind: x.kind as SignKind, s: x.s, dir: x.dir as 1 | -1 };
+    // Version 6 adds where the sign stands sideways.
+    if (x.d !== undefined) {
+      if (!isNum(x.d) || Math.abs(x.d) > MAX_ABS_D) throw new Error(`${where}: bad sign position`);
+      sign.d = x.d;
+    }
+    return sign;
   });
   return signs.length ? { signs } : {};
 }
@@ -273,7 +281,8 @@ function parsePaving(c: Record<string, unknown>, level: Level, where: string): P
     const points = x.points.map((p) => parsePoint(p, `${where} paving`));
     if (points.some((p) => Math.abs(p.d) > MAX_ABS_D)) throw new Error(`${where}: paving is too far from the road`);
     if (!isSimple(points)) throw new Error(`${where}: paving outline crosses itself`);
-    return { points };
+    // Version 6: paving made for one lane ("Pave under") remembers it.
+    return typeof x.lane === 'string' && level.lanes.some((l) => l.id === x.lane) ? { points, lane: x.lane } : { points };
   });
 }
 

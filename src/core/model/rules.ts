@@ -1,0 +1,120 @@
+import { LanePath } from '../geometry/lanePath';
+import type { Level } from './level';
+import { workZones, type LaneControl, type Plan } from './plan';
+
+/**
+ * The few things a plan cannot do at all, checked before it is played.
+ * Everything else is left to the traffic simulation.
+ */
+
+/** Shifts smaller than this (m) are ignored: they are nudges, not moves. */
+const MIN_SHIFT = 0.15;
+
+/** A lane shift that moves sideways too fast for crews to build or drivers to follow. */
+export interface SharpShift {
+  phase: number;
+  laneId: string;
+  /** Stations where the shift starts and ends. */
+  s0: number;
+  s1: number;
+  /** How far it moves sideways (m). */
+  delta: number;
+  /** The shortest it may be (m). */
+  needed: number;
+}
+
+/** The too-sharp transitions in one lane's shift, against the level's limit. */
+export function sharpTransitions(level: Level, lc: LaneControl, baseD: number): { s0: number; s1: number; delta: number; needed: number }[] {
+  const out: { s0: number; s1: number; delta: number; needed: number }[] = [];
+  for (const tr of new LanePath(baseD, lc.handles).transitions()) {
+    const delta = Math.abs(tr.d1 - tr.d0);
+    if (delta <= MIN_SHIFT) continue;
+    const needed = delta / level.maxShiftSlope;
+    if (tr.s1 - tr.s0 < needed - 0.5) out.push({ s0: tr.s0, s1: tr.s1, delta, needed });
+  }
+  return out;
+}
+
+/** Every too-sharp lane shift in the plan, phase by phase. */
+export function sharpShifts(level: Level, plan: Plan, phases: number[] = plan.phases.map((_, i) => i)): SharpShift[] {
+  const out: SharpShift[] = [];
+  for (const phase of phases) {
+    for (const lc of plan.phases[phase]?.control.lanes ?? []) {
+      const def = level.lanes.find((l) => l.id === lc.laneId);
+      if (!def) continue;
+      for (const t of sharpTransitions(level, lc, def.d)) out.push({ phase, laneId: lc.laneId, ...t });
+    }
+  }
+  return out;
+}
+
+/** A work zone placed in a phase before work it has to wait for. */
+export interface OrderProblem {
+  /** The zone that is too early, and its phase. */
+  zoneId: string;
+  phase: number;
+  /** The work it waits for, and the phase that work is in. */
+  waitsFor: string;
+  waitsPhase: number;
+}
+
+/**
+ * Work items with `after` must not be in an earlier phase than the listed work
+ * over the same stretch of road. The same phase is fine: the crews follow one another.
+ */
+export function orderProblems(level: Level, plan: Plan): OrderProblem[] {
+  const zones = workZones(level, plan);
+  const phaseOf = new Map<string, number>();
+  plan.phases.forEach((p, i) => p.workZoneIds.forEach((id) => phaseOf.set(id, i)));
+  const items = new Map(level.workItems.map((w) => [w.id, w]));
+  const out: OrderProblem[] = [];
+  for (const z of zones) {
+    const after = items.get(z.itemId)?.after;
+    const phase = phaseOf.get(z.id);
+    if (!after?.length || phase === undefined) continue;
+    for (const other of zones) {
+      if (!after.includes(other.itemId)) continue;
+      if (other.rect.sMax <= z.rect.sMin + 0.5 || other.rect.sMin >= z.rect.sMax - 0.5) continue;
+      const otherPhase = phaseOf.get(other.id);
+      if (otherPhase !== undefined && otherPhase > phase) out.push({ zoneId: z.id, phase, waitsFor: other.id, waitsPhase: otherPhase });
+    }
+  }
+  return out;
+}
+
+const laneWords = (level: Level, laneId: string): string => {
+  const def = level.lanes.find((l) => l.id === laneId);
+  if (!def) return laneId;
+  const dir = level.directionNames[def.dir > 0 ? 0 : 1].toLowerCase();
+  const sameDir = level.lanes.filter((l) => l.dir === def.dir).sort((a, b) => Math.abs(a.d) - Math.abs(b.d));
+  const pos = sameDir.length < 2 ? '' : sameDir[0] === def ? 'inside ' : sameDir[sameDir.length - 1] === def ? 'outside ' : 'middle ';
+  return `${dir} ${pos}lane`;
+};
+
+const fmtStation = (s: number): string => {
+  const ft = Math.max(0, Math.round(s / 0.3048));
+  return `${Math.floor(ft / 100)}+${String(ft % 100).padStart(2, '0')}`;
+};
+
+/** Sentences for everything that makes a plan unbuildable, for the player and the score. */
+export function ruleProblems(level: Level, plan: Plan, phases?: number[]): string[] {
+  const out: string[] = [];
+  for (const s of sharpShifts(level, plan, phases)) {
+    out.push(
+      `${plan.phases[s.phase].name}: the ${laneWords(level, s.laneId)}'s shift at ${fmtStation(s.s0)} is too sharp to build. ` +
+        `It needs at least ${Math.ceil(s.needed / 0.3048)} ft, not ${Math.round((s.s1 - s.s0) / 0.3048)} ft.`,
+    );
+  }
+  const items = new Map(level.workItems.map((w) => [w.id, w]));
+  const zoneItem = new Map(workZones(level, plan).map((z) => [z.id, z.itemId]));
+  const seen = new Set<string>();
+  for (const o of orderProblems(level, plan)) {
+    const a = items.get(zoneItem.get(o.zoneId) ?? '')?.label ?? o.zoneId;
+    const b = items.get(zoneItem.get(o.waitsFor) ?? '')?.label ?? o.waitsFor;
+    const key = `${a}|${b}|${o.phase}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(`${plan.phases[o.phase].name}: "${a}" comes before "${b.toLowerCase()}" (${plan.phases[o.waitsPhase].name}). It has to wait until that is done.`);
+  }
+  return out;
+}

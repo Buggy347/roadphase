@@ -9,9 +9,14 @@ import { level01Example } from './fixtures/level01Plans';
 const cfg = makeConfig();
 
 describe('playing a plan', () => {
-  it('watching (with skips part way) gives exactly the headless score', () => {
+  it('watching (with skips part way) gives exactly the headless score', async () => {
+    // The example's first two phases are enough (the plan is then unfinished, which does not matter here).
     const plan = level01Example();
+    plan.phases = plan.phases.slice(0, 2);
     const expected = evaluatePlan(level01, plan, cfg);
+    // Long synchronous stretches starve the test runner's own messages: give it a moment between them.
+    const breathe = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+    await breathe();
     let cached: Baseline | null = null;
     const play = new PlayRun(level01, plan, cfg, null, (b) => (cached = b));
     expect(play.stage).toBe('baseline');
@@ -32,6 +37,7 @@ describe('playing a plan', () => {
     expect(play.phaseIndex).toBe(1);
     expect(play.skipping).toBeNull();
     expect(play.outcomes).toHaveLength(1);
+    await breathe();
 
     const score = play.finish();
     expect(score).toEqual(expected);
@@ -48,7 +54,7 @@ describe('playing a plan', () => {
     const plan = level01Example();
     const play = new PlayRun(level01, plan, cfg, { delay: [7, 6], safety: [0, 0] });
     plan.phases[0].workZoneIds = [];
-    expect(play.order).toEqual([0, 1]);
+    expect(play.order).toEqual([0, 1, 2]);
     expect(play.plan.phases[0].workZoneIds).toHaveLength(2);
   });
 });

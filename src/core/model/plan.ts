@@ -23,6 +23,8 @@ export interface ConeLine {
 /** Temporary pavement: a polygon of at least 3 corners in road coordinates. */
 export interface PavePatch {
   points: StationOffset[];
+  /** Made by "Pave under" for this lane, so it can be removed with the lane's paving. */
+  lane?: string;
 }
 
 /** A sign or board at station s, facing the traffic that travels in direction `dir` (1 = toward +s). */
@@ -30,6 +32,8 @@ export interface Sign {
   kind: SignKind;
   s: number;
   dir: Dir;
+  /** Where it stands sideways; absent means the old fixed spot beyond the shoulder (see signD). */
+  d?: number;
 }
 
 export interface PhaseControl {

@@ -42,7 +42,8 @@ export function surfaceColor(surface: Surface): string {
   }
 }
 
-const WORK_ITEM_COLORS = ['#5ec8ff', '#5ec8ff', '#d58cff', '#d58cff', '#7cf2b0', '#ffd166'];
+// Level 1 order: new lanes, tie-ins, eastbound pipe halves, westbound pipe halves, lane lines.
+const WORK_ITEM_COLORS = ['#5ec8ff', '#5ec8ff', '#d58cff', '#d58cff', '#7cf2b0', '#ffd166', '#7cf2b0', '#ffd166', '#f4f4f4', '#f4f4f4'];
 
 /** Outline colour for the level's i-th work item (same kind of work, same colour). */
 export function workItemColor(i: number): string {

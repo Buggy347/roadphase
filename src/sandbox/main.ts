@@ -354,8 +354,9 @@ window.addEventListener('keydown', (e) => {
 // ---------- loop ----------
 
 function draw(): void {
+  const alpha = state.paused ? 1 : Math.min(1, acc / cfg.dt);
   if (state.follow && state.selected && !state.selected.removed) {
-    const p = vehiclePose(sim, state.selected);
+    const p = vehiclePose(sim, state.selected, alpha);
     cam.cx = p.x;
     cam.cy = p.y;
   }
@@ -363,7 +364,7 @@ function draw(): void {
   const view = visibleRange(net, cam);
   drawRoad(ctx, net, view);
   drawQueues(ctx, sim, view, QUEUE_EDGE);
-  drawTraffic(ctx, sim, view, state.selected?.id ?? null);
+  drawTraffic(ctx, sim, view, state.selected?.id ?? null, alpha);
   drawSpillLabels(ctx, sim, cam, QUEUE_EDGE, fmtLen);
   overview.draw(sim, view, fmtLen);
 }

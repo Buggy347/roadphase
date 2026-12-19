@@ -2,15 +2,19 @@ import type { Plan } from '../../src/core/model/plan';
 import { groundAt, pavePolygonsUnderLane } from '../../src/core/model/paving';
 import { rectPolygon } from '../../src/core/geometry/polygon';
 import { level01 } from '../../src/levels/level01';
-import { level01Example } from '../../src/levels/level01Example';
+import { level01Example, pipePhase } from '../../src/levels/level01Example';
 
 /**
  * Reference plans for level 1, used to calibrate and check the star
  * thresholds. They live with the tests so the game does not ship its answers.
  *
- *   level01Example()   two phases, outside lanes closed for the tie-ins      ~$277k  1 star
- *   level01Staged()    three phases with segments, ends done under closure   ~$183k  2 stars
- *   level01TwoPhase()  two phases, outside lane moved onto the new pavement  ~$115k  3 stars
+ *   level01Example()   outside lanes closed for the tie-ins                  1 star
+ *   level01Staged()    tie-ins in segments, ends done under closure          2 stars
+ *   level01TwoPhase()  outside lane moved onto the new pavement for tie-ins  3 stars
+ *
+ * Each also puts the outside pipe halves and the lane lines in with the tie-ins
+ * (that lane is closed anyway) and digs the inside pipe halves in a night phase.
+ * See tests/score.test.ts for the totals.
  */
 
 export { level01Example };
@@ -54,15 +58,16 @@ export function level01Staged(): Plan {
   plan.phases[1] = {
     id: 'phase-2',
     name: 'Phase 2',
-    workZoneIds: ['eb-tiein@1', 'wb-tiein@1'],
+    workZoneIds: ['eb-tiein@1', 'wb-tiein@1', 'eb-pipe-out@1', 'wb-pipe-out@1'],
     control: tieInControl([550, 700, 1900, 2050], 16.6, 8.4, 700, 1900),
   };
-  plan.phases.push({
+  plan.phases[2] = {
     id: 'phase-3',
     name: 'Phase 3',
-    workZoneIds: ['eb-tiein@0', 'eb-tiein@2', 'wb-tiein@0', 'wb-tiein@2'],
+    workZoneIds: ['eb-tiein@0', 'eb-tiein@2', 'wb-tiein@0', 'wb-tiein@2', ...all('eb-lines'), ...all('wb-lines')],
     control: level01Example().phases[1].control,
-  });
+  };
+  plan.phases.push(pipePhase('phase-4', 'Phase 4', ['eb-pipe-in@1', 'wb-pipe-in@1']));
   return plan;
 }
 
@@ -86,21 +91,23 @@ export function level01Crossover(): Plan {
   const lane = (laneId: string, ...pts: [number, number][]) => ({ laneId, handles: pts.map(([s, d]) => ({ s, d })) });
   const control = () => ({
     lanes: [
-      lane('eb-in', [500, 9.0], [750, -11.2], [1850, -11.2], [2100, 9.0]),
-      lane('eb-out', [500, 12.6], [750, -7.8], [1850, -7.8], [2100, 12.6]),
+      lane('eb-in', [330, 9.0], [750, -11.2], [1850, -11.2], [2270, 9.0]),
+      lane('eb-out', [330, 12.6], [750, -7.8], [1850, -7.8], [2270, 12.6]),
       lane('wb-in', [250, -9.0], [450, -15.4], [2150, -15.4], [2350, -9.0]),
       lane('wb-out', [150, -12.6], [300, -15.4], [2350, -15.4], [2500, -12.6]),
     ],
     cones: [{ a: { s: 800, d: -13.3 }, b: { s: 1800, d: -13.3 } }],
-    paving: [crossover(480, 780), crossover(1820, 2120)],
+    paving: [crossover(320, 770), crossover(1830, 2280)],
   });
   return {
     levelId: 'level01',
     splits: [],
     phases: [
-      { id: 'phase-1', name: 'Phase 1', workZoneIds: ['eb-widen@0'], control: control() },
-      { id: 'phase-2', name: 'Phase 2', workZoneIds: ['eb-tiein@0'], control: control() },
-      { id: 'phase-3', name: 'Phase 3', workZoneIds: ['wb-widen@0', 'wb-tiein@0'], control: level01Example().phases[0].control },
+      // With eastbound traffic over on the westbound side, both eastbound pipe halves can be dug in phase 1.
+      { id: 'phase-1', name: 'Phase 1', workZoneIds: ['eb-widen@0', 'eb-pipe-in@0', 'eb-pipe-out@0'], control: control() },
+      { id: 'phase-2', name: 'Phase 2', workZoneIds: ['eb-tiein@0', 'eb-lines@0'], control: control() },
+      { id: 'phase-3', name: 'Phase 3', workZoneIds: ['wb-widen@0', 'wb-tiein@0', 'wb-pipe-out@0', 'wb-lines@0'], control: level01Example().phases[0].control },
+      pipePhase('phase-4', 'Phase 4', ['wb-pipe-in@0']),
     ],
   };
 }
@@ -115,10 +122,10 @@ export function level01OpposingOverlap(): Plan {
       workZoneIds: ['eb-widen@0', 'wb-widen@0', 'eb-tiein@0', 'wb-tiein@0'],
       control: {
         lanes: [
-          { laneId: 'eb-in', handles: [{ s: 850, d: 9.0 }, { s: 1000, d: -9.0 }, { s: 1300, d: -9.0 }, { s: 1450, d: 9.0 }] },
+          { laneId: 'eb-in', handles: [{ s: 640, d: 9.0 }, { s: 1000, d: -9.0 }, { s: 1300, d: -9.0 }, { s: 1660, d: 9.0 }] },
         ],
         cones: [],
-        paving: [crossover(820, 1030), crossover(1270, 1480)],
+        paving: [crossover(620, 1020), crossover(1280, 1680)],
       },
     },
   ];

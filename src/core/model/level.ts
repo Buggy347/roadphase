@@ -27,6 +27,10 @@ export interface WorkItem {
   result: { dMin: number; dMax: number; surface: Surface }[];
   /** Meters of road length one crew completes per day. */
   ratePerDay: number;
+  /** Work (item ids) that must be finished first over the same stretch: in an earlier phase or the same one. */
+  after?: string[];
+  /** What the crew looks like on screen while it works. */
+  crew?: 'dig' | 'pave' | 'stripe';
 }
 
 /** A travel lane as striped before the project starts. */
@@ -71,6 +75,8 @@ export interface LevelCosts {
   safetyPerEvent: { hardBraking: number; closeFollowing: number; mergeConflict: number };
   /** Share of daily traffic that travels in the design hour the simulation runs. */
   designHourShare: number;
+  /** Dollars per foot of lane line moved: painting the temporary line and grinding off the old one. */
+  lineMovePerFt: number;
 }
 
 export interface LevelScoring {
@@ -99,6 +105,8 @@ export interface Level {
   hourPeriod: number[];
   truckShare: number;
   projectLimits: { sMin: number; sMax: number };
+  /** Steepest a lane shift may be: meters sideways per meter along the road. Steeper is unbuildable. */
+  maxShiftSlope: number;
   /** Lateral extent of the median, a natural place for crossovers. */
   median: { dMin: number; dMax: number };
   workItems: WorkItem[];

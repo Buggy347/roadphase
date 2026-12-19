@@ -122,7 +122,8 @@ describe('plan editing', () => {
     assignZone(plan, zid('wb-widen', 0), 0);
     expect(phaseDays(level01, plan, 0)).toBe(25);
     const cov = coverage(level01, plan);
-    expect(cov.total).toBe(8);
+    // Per segment: two widenings, two tie-ins, two lane-line jobs, and the four pipe halves (the split at 1300 cuts through the pipe).
+    expect(cov.total).toBe(20);
     expect(cov.assigned).toBe(4);
     const costs = fixedCosts(level01, plan);
     expect(costs.phasesWithWork).toBe(1);

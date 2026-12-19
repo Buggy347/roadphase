@@ -1,4 +1,4 @@
-import { deviceOf } from '../core/model/devices';
+import { deviceOf, signD } from '../core/model/devices';
 import type { Centerline } from '../core/geometry/centerline';
 import type { Rect } from '../core/model/level';
 import type { LaneNetwork, NetLane } from '../core/sim/laneNetwork';
@@ -46,7 +46,12 @@ export function fillBand(ctx: CanvasRenderingContext2D, cl: Centerline, a: numbe
   ctx.fill();
 }
 
-export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
+/**
+ * Draw the road for one phase. While a plan plays, `opts.equipment` is off (the moving
+ * crews stand in for the parked machines) and `opts.afterZones` draws the work in
+ * progress on top of the work zones, under the lane lines, cones and signs.
+ */
+export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView, opts: { equipment?: boolean; afterZones?: () => void } = {}): void {
   const cl = net.centerline;
   const a = Math.max(-200, view.s0);
   const b = Math.min(net.length + 200, view.s1);
@@ -71,7 +76,8 @@ export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: 
     ctx.closePath();
     ctx.fill();
   }
-  for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view);
+  for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view, opts.equipment ?? true);
+  opts.afterZones?.();
   drawMarkings(ctx, net, view);
   drawCones(ctx, net, view);
   drawSigns(ctx, net, view);
@@ -98,7 +104,7 @@ function outlineRect(ctx: CanvasRenderingContext2D, cl: Centerline, r: Rect, vie
   ctx.stroke();
 }
 
-function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, view: RoadView): void {
+function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, view: RoadView, equipment: boolean): void {
   const a = Math.max(z.sMin, view.s0);
   const b = Math.min(z.sMax, view.s1);
   if (b <= a) return;
@@ -123,7 +129,7 @@ function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, vi
 
   // Some equipment, at fixed spots so it does not jump around while panning.
   const mid = (z.dMin + z.dMax) / 2;
-  for (let s = z.sMin + 70; s < z.sMax - 20; s += 160) {
+  for (let s = z.sMin + 70; equipment && s < z.sMax - 20; s += 160) {
     if (s < a - 10 || s > b + 10) continue;
     const p = cl.toWorld(s, mid);
     ctx.save();
@@ -207,9 +213,20 @@ function drawSigns(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadVi
   const r = Math.max(1.4, 6 / view.scale);
   for (const g of net.input.control.signs ?? []) {
     if (g.s < view.s0 - 20 || g.s > view.s1 + 20) continue;
-    const p = cl.toWorld(g.s, g.dir * SIGN_STAND);
+    const p = cl.toWorld(g.s, signD(g));
     ctx.save();
     ctx.translate(p.x, p.y);
+    // A small pointer on the side the sign faces: toward the traffic coming at it.
+    const back = cl.tangentAt(g.s);
+    const fx = -back.x * g.dir;
+    const fy = -back.y * g.dir;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(fx * r * 2.1, fy * r * 2.1);
+    ctx.lineTo(fx * r * 1.4 - fy * r * 0.45, fy * r * 1.4 + fx * r * 0.45);
+    ctx.lineTo(fx * r * 1.4 + fy * r * 0.45, fy * r * 1.4 - fx * r * 0.45);
+    ctx.closePath();
+    ctx.fill();
     if (g.kind === 'warning') {
       ctx.rotate(Math.PI / 4);
       ctx.fillStyle = '#f5b800';
@@ -236,7 +253,6 @@ function drawSigns(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadVi
   }
 }
 
-const SIGN_STAND = 19.5;
 
 function drawCones(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
   const cl = net.centerline;

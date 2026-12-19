@@ -8,14 +8,26 @@ import type { RoadView } from './roadRenderer';
 /**
  * Where a vehicle sits sideways on the road. The simulation only knows its
  * lane; lane changes are eased across over `lcDuration` seconds here.
+ * `t` is the moment drawn (defaults to the simulation's clock).
  */
-export function lateralOffset(sim: Simulation, veh: Vehicle, s: number): number {
+export function lateralOffset(sim: Simulation, veh: Vehicle, s: number, t = sim.t): number {
   const dNew = sim.net.lanes[veh.lane].path.dAt(s);
   if (veh.prevLane < 0) return dNew;
-  const u = (sim.t - veh.lcTime) / sim.cfg.lcDuration;
+  const u = (t - veh.lcTime) / sim.cfg.lcDuration;
   if (u >= 1) return dNew;
   const dOld = sim.net.lanes[veh.prevLane].path.dAt(s);
   return dOld + (dNew - dOld) * smoothstep(u);
+}
+
+/**
+ * Where to draw a vehicle between simulation steps. The simulation moves in
+ * steps of `dt`; drawing only those would make cars hop at slow playback, so
+ * `alpha` (0-1, how far the clock is toward the next step) slides each car
+ * from where it was at the start of the last step to where it is now.
+ */
+function drawnX(veh: Vehicle, alpha: number): number {
+  if (alpha >= 1 || veh.px > veh.x || veh.x - veh.px > 10) return veh.x;
+  return veh.px + (veh.x - veh.px) * alpha;
 }
 
 const MAX_YAW = 0.25;
@@ -28,18 +40,19 @@ export interface VehiclePose {
   d: number;
 }
 
-export function vehiclePose(sim: Simulation, veh: Vehicle): VehiclePose {
+export function vehiclePose(sim: Simulation, veh: Vehicle, alpha = 1): VehiclePose {
   const net = sim.net;
-  const s = net.sOf(veh.dir, veh.x - veh.length / 2);
-  const d = lateralOffset(sim, veh, s);
+  const now = sim.t - (1 - Math.min(1, Math.max(0, alpha))) * sim.cfg.dt;
+  const s = net.sOf(veh.dir, drawnX(veh, alpha) - veh.length / 2);
+  const d = lateralOffset(sim, veh, s, now);
   const p = net.centerline.toWorld(s, d);
   // Heading from the velocity: along the road, plus any sideways drift.
   const lane = net.lanes[veh.lane];
   const along = veh.dir * Math.max(veh.v, 2);
   let lateral = lane.path.slopeAt(s) * along;
   if (veh.prevLane >= 0) {
-    const u = (sim.t - veh.lcTime) / sim.cfg.lcDuration;
-    if (u < 1) {
+    const u = (now - veh.lcTime) / sim.cfg.lcDuration;
+    if (u >= 0 && u < 1) {
       const dOld = net.lanes[veh.prevLane].path.dAt(s);
       lateral += ((lane.path.dAt(s) - dOld) * 6 * u * (1 - u)) / sim.cfg.lcDuration;
     }
@@ -54,13 +67,14 @@ export function vehiclePose(sim: Simulation, veh: Vehicle): VehiclePose {
   return { x: p.x, y: p.y, heading, s, d };
 }
 
-export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view: RoadView, selectedId: number | null): void {
+/** Draw every vehicle on screen. `alpha` is how far the clock is toward the next step (see drawnX). */
+export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view: RoadView, selectedId: number | null, alpha = 1): void {
   const limit = sim.net.speedLimit;
   const detail = view.scale > 2.5;
   for (const veh of sim.vehicles) {
     const sMid = sim.net.sOf(veh.dir, veh.x - veh.length / 2);
     if (sMid < view.s0 - 20 || sMid > view.s1 + 20) continue;
-    const pose = vehiclePose(sim, veh);
+    const pose = vehiclePose(sim, veh, alpha);
     const L = veh.length;
     const W = veh.width;
     ctx.save();

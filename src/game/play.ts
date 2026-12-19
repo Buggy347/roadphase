@@ -134,6 +134,11 @@ export class PlayRun {
     return (this.step + ((this.incident ? 1 : 0) + this.run.progress) / 2) / Math.max(1, this.stepCount);
   }
 
+  /** How far the clock is toward the next simulation step (0-1), for drawing cars between steps. */
+  get alpha(): number {
+    return this.fast || this.stage === 'done' ? 1 : Math.min(1, Math.max(0, this.acc / this.cfg.dt));
+  }
+
   /** True while the run is going by fast rather than at watching speed. */
   get fast(): boolean {
     return this.stage === 'baseline' || this.skipping !== null || this.run.warmingUp;

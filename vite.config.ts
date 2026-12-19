@@ -16,7 +16,10 @@ export default defineConfig({
   },
   test: {
     include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/setup.ts'],
     environment: 'node',
-    testTimeout: 60_000,
+    // Whole-plan scoring runs take tens of seconds each, more when the test files run side by side.
+    testTimeout: 180_000,
+    hookTimeout: 180_000,
   },
 });

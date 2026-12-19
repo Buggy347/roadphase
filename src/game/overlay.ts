@@ -3,12 +3,16 @@ import type { Level } from '../core/model/level';
 import type { StationOffset } from '../core/geometry/lanePath';
 import { workZones, type PhaseControl, type Plan } from '../core/model/plan';
 import { phaseOfZone } from '../core/model/planEdit';
+import { sharpTransitions } from '../core/model/rules';
+import { LanePath } from '../core/geometry/lanePath';
+import { mToFt } from '../core/units';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
 import { formatStation } from '../render/annotations';
 import type { Camera } from '../render/camera';
 import { phaseColor, workItemColor } from '../render/colors';
 import { fillBand, type RoadView } from '../render/roadRenderer';
-import { SIGN_D, type Readout, type Target, type ToolId } from './tools';
+import { signD } from '../core/model/devices';
+import type { Readout, Target, ToolId } from './tools';
 
 /** Drawing for the editor: what is assigned where, and handles for the active tool. */
 
@@ -26,6 +30,12 @@ export interface EditorDrawState {
   draft: { points: StationOffset[]; cursor: StationOffset | null } | null;
   /** The cone line picked in the Cones tool, drawn highlighted. */
   selectedCone?: number | null;
+  /** The sign picked in the Signs tool. */
+  selectedSign?: number | null;
+  /** The paving patch picked in the Pave tool. */
+  selectedPave?: number | null;
+  /** Where a new sign would go, and whether it may (Signs tool). */
+  signGhost?: { at: StationOffset; ok: boolean } | null;
 }
 
 function strokeBox(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, dMin: number, dMax: number): void {
@@ -171,6 +181,47 @@ export function drawLaneGuides(ctx: CanvasRenderingContext2D, net: LaneNetwork, 
   ctx.restore();
 }
 
+/** The too-sharp stretches of the phase's lane shifts, one entry per stretch. */
+function sharpStretches(st: EditorDrawState): { path: LanePath; width: number; s0: number; s1: number; needed: number }[] {
+  const control = st.plan.phases[st.active]?.control;
+  if (!control) return [];
+  return control.lanes.flatMap((lc) => {
+    const def = st.level.lanes.find((l) => l.id === lc.laneId);
+    if (!def) return [];
+    const path = new LanePath(def.d, lc.handles);
+    return sharpTransitions(st.level, lc, def.d).map((t) => ({ path, width: def.width, s0: t.s0, s1: t.s1, needed: t.needed }));
+  });
+}
+
+/** Lane shifts too sharp to build, painted red over the lane (in every editing tool). */
+export function drawSharpShifts(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
+  const stretches = sharpStretches(st);
+  if (!stretches.length) return;
+  ctx.save();
+  for (const t of stretches) {
+    if (t.s1 < view.s0 || t.s0 > view.s1) continue;
+    const step = Math.max(0.5, (t.s1 - t.s0) / 60);
+    const half = t.width / 2;
+    ctx.beginPath();
+    for (let s = t.s0; s <= t.s1 + 1e-6; s += step) {
+      const p = cl.toWorld(s, t.path.dAt(s) - half);
+      if (s === t.s0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    for (let s = t.s1; s >= t.s0 - 1e-6; s -= step) {
+      const p = cl.toWorld(s, t.path.dAt(s) + half);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 50, 50, 0.45)';
+    ctx.fill();
+    ctx.strokeStyle = '#ff3b3b';
+    ctx.lineWidth = 2 / view.scale;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** Handles on cone lines (Cones tool). */
 export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
   const px = 1 / view.scale;
@@ -235,12 +286,20 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   ctx.save();
   control.paving.forEach((patch, i) => {
     const hot = st.hover?.kind === 'pave' && st.hover.index === i;
-    ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.7)';
-    ctx.lineWidth = 1.5 * px;
-    ctx.setLineDash([4 * px, 3 * px]);
+    const selected = st.selectedPave === i;
+    if (selected) {
+      ctx.fillStyle = 'rgba(255, 138, 31, 0.18)';
+      trace(patch.points, true);
+      ctx.fill();
+    }
+    ctx.strokeStyle = hot || selected ? ACCENT : 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = (selected ? 2.5 : 1.5) * px;
+    ctx.setLineDash(selected ? [] : [4 * px, 3 * px]);
     trace(patch.points, true);
     ctx.stroke();
     ctx.setLineDash([]);
+    // Paving made for a lane shows its many corners only once selected.
+    if (patch.lane && !selected) return;
     patch.points.forEach((c, k) => corner(c, hot && st.hover?.kind === 'pave' && st.hover.corner === k));
   });
   if (st.draft) {
@@ -260,14 +319,34 @@ export function drawSignHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   const px = 1 / view.scale;
   ctx.save();
   (control.signs ?? []).forEach((g, i) => {
-    const p = cl.toWorld(g.s, g.dir * SIGN_D);
-    const hot = st.hover?.kind === 'sign' && st.hover.index === i;
+    const p = cl.toWorld(g.s, signD(g));
+    const hot = (st.hover?.kind === 'sign' && st.hover.index === i) || st.selectedSign === i;
     ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.6)';
     ctx.lineWidth = (hot ? 3 : 1.5) * px;
     ctx.beginPath();
     ctx.arc(p.x, p.y, 9 * px, 0, Math.PI * 2);
     ctx.stroke();
   });
+  // Where a new sign would go: green if it may stand there, red with a cross if not.
+  const g = st.signGhost;
+  if (g) {
+    const p = cl.toWorld(g.at.s, g.at.d);
+    ctx.globalAlpha = 0.85;
+    ctx.strokeStyle = g.ok ? '#7cf2b0' : '#ff4d4d';
+    ctx.lineWidth = 2 * px;
+    ctx.setLineDash(g.ok ? [3 * px, 3 * px] : []);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 8 * px, 0, Math.PI * 2);
+    ctx.stroke();
+    if (!g.ok) {
+      ctx.beginPath();
+      ctx.moveTo(p.x - 5 * px, p.y - 5 * px);
+      ctx.lineTo(p.x + 5 * px, p.y + 5 * px);
+      ctx.moveTo(p.x + 5 * px, p.y - 5 * px);
+      ctx.lineTo(p.x - 5 * px, p.y + 5 * px);
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
@@ -309,6 +388,15 @@ export function drawEditorLabels(ctx: CanvasRenderingContext2D, cam: Camera, cl:
     if (s < view.s0 || s > view.s1) continue;
     const at = cam.toScreen(cl.toWorld(s, -SPLIT_HALF - 2));
     pill(formatStation(s), at.x, at.y, '#ffffff');
+  }
+
+  // "Unbuildable" tags on lane shifts that are too sharp.
+  ctx.font = '600 11px system-ui, sans-serif';
+  for (const t of sharpStretches(st)) {
+    const s = (t.s0 + t.s1) / 2;
+    if (s < view.s0 || s > view.s1) continue;
+    const at = cam.toScreen(cl.toWorld(s, t.path.dAt(s)));
+    pill(`Unbuildable: too sharp, needs ${Math.ceil(mToFt(t.needed))} ft`, at.x, at.y - 16, '#ffffff', '#c62828');
   }
 
   if (st.readout) {

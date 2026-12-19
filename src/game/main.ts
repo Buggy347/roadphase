@@ -20,6 +20,9 @@ import { Simulation } from '../core/sim/sim';
 import { SHIFTS, SHIFT_KINDS, shiftOf, type ShiftKind } from '../core/model/shifts';
 import { DEVICES, DEVICE_KINDS, SIGNS, SIGN_KINDS, SIGN_REACH, deviceOf, type DeviceKind, type SignKind } from '../core/model/devices';
 import { groundAt, pavePolygonsUnderLane, pavingArea } from '../core/model/paving';
+import { ruleProblems } from '../core/model/rules';
+import { polygonArea } from '../core/geometry/polygon';
+import { lineMoveLength } from '../core/model/striping';
 import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
@@ -29,11 +32,12 @@ import { drawLabels, drawStationing, formatStation } from '../render/annotations
 import { phaseColor, workItemColor } from '../render/colors';
 import { Overview } from '../render/overview';
 import { drawRoad, visibleRange } from '../render/roadRenderer';
+import { drawConstruction } from '../render/construction';
 import { drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRenderer';
 import { Viewport } from '../render/viewport';
 import { el, icon, section, tabs, tip, tooltip, type Tabs } from '../ui/dom';
 import type { Baseline, PlanScore } from '../core/scoring/score';
-import { drawConeHandles, drawPaveHandles, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
+import { drawConeHandles, drawPaveHandles, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
 import { PlayRun } from './play';
 import { bannerText, costTable, costTips, renderPlayProgress, renderResults, starsText } from './playView';
 import { PlanStore } from './store';
@@ -226,11 +230,11 @@ function describe(t: Target | null): string {
     case 'cone':
       return t.end ? 'Drag to move this end of the cone line (Shift keeps it along the road). Right-click removes the line.' : 'Drag to move this cone line. Right-click removes it.';
     case 'sign':
-      return 'Sign: drag to move it along the road, right-click to remove it.';
+      return 'Sign: click to select it (then Flip turns it around), drag to move it, right-click to remove it.';
     case 'pave':
       return t.corner !== null
         ? 'Drag to move this corner of the paving. Right-click removes the corner (or the patch, if it has only three).'
-        : 'Temporary paving. Drag a corner to reshape it; right-click deletes the patch.';
+        : 'Temporary paving. Click to select it (Delete removes it); right-click deletes the patch.';
   }
 }
 
@@ -427,6 +431,12 @@ function refreshResultBox(): void {
 // ---------- play ----------
 
 function startPlay(): void {
+  const problems = ruleProblems(level, store.plan, playablePhaseIndexes());
+  if (problems.length) {
+    message(`This plan can't be built yet. ${problems[0]}`);
+    panelTabs?.select('phases');
+    return;
+  }
   editor.cancelDrag();
   editor.hover = null;
   resultsHost.replaceChildren();
@@ -494,9 +504,13 @@ let shownActive = -1;
 function refreshPanel(): void {
   if (store.active !== shownActive) {
     editor.selectedCone = null;
+    editor.selectedSign = null;
+    editor.selectedPave = null;
     shownActive = store.active;
   }
   if (editor.selectedCone !== null && editor.selectedCone >= store.phase.control.cones.length) editor.selectedCone = null;
+  if (editor.selectedSign !== null && editor.selectedSign >= (store.phase.control.signs?.length ?? 0)) editor.selectedSign = null;
+  if (editor.selectedPave !== null && editor.selectedPave >= store.phase.control.paving.length) editor.selectedPave = null;
   refreshResultBox();
   refreshPhasesTab();
   refreshPhaseTab();
@@ -560,8 +574,18 @@ function refreshPhasesTab(): void {
       row.addEventListener('keydown', (e) => e.key === 'Enter' && store.setActive(i));
       return row;
     }),
+    ...buildProblemsBox(),
   );
 }
+
+/** Things that stop the plan being built at all, listed under the phases. Play is refused while there are any. */
+function buildProblemsBox(): HTMLElement[] {
+  const problems = ruleProblems(level, store.plan, playablePhaseIndexes());
+  if (!problems.length) return [];
+  return [el('div', { class: 'build-problems' }, el('b', {}, 'Can\'t be built yet'), el('ul', {}, ...problems.map((p) => el('li', {}, p))))];
+}
+
+const playablePhaseIndexes = (): number[] => store.plan.phases.flatMap((p, i) => (p.workZoneIds.length > 0 ? [i] : []));
 
 // ---------- Phase tab ----------
 
@@ -736,6 +760,7 @@ function refreshCostsTab(): void {
         row('Signs and boards', fmtMoney(fixed.signs), tips.signs.tip),
         row('Drums and barriers', fmtMoney(fixed.devices), tips.devices.tip),
         row('Temporary paving', `${fmtMoney(fixed.paving)} (${sqft.toLocaleString()} sq ft)`, tips.paving.tip),
+        row('Line painting', `${fmtMoney(fixed.lines)} (${Math.round(mToFt(lineMoveLength(level, plan))).toLocaleString()} ft of line)`, tips.lines.tip),
         row('Construction time', plural(totalDays, 'working day'), () =>
           tip('Construction time', ['All the phases\' working days added up. Delay is charged on every one of them, so shorter phases also mean less delay.']),
         ),
@@ -780,7 +805,7 @@ function signTip(k: SignKind): HTMLElement {
 }
 
 /** Changes that should redraw the options bar even when the plan itself did not change. */
-const toolbarState = (): string => `${editor.tool}|${editor.draft?.length ?? -1}|${editor.selectedCone}|${editor.coneDevice}|${editor.signKind}`;
+const toolbarState = (): string => `${editor.tool}|${editor.draft?.length ?? -1}|${editor.selectedCone}|${editor.coneDevice}|${editor.signKind}|${editor.selectedSign}|${editor.selectedPave}`;
 let toolbarKey = '';
 
 function renderToolOptions(): void {
@@ -821,7 +846,10 @@ function renderToolOptions(): void {
             'span',
             { class: 'tb-item' },
             `${name[0].toUpperCase()}${name.slice(1)}`,
-            button('Pave under', () => paveUnderLane(lc.laneId), { title: 'Add temporary paving wherever this lane leaves the existing pavement, so it has something to drive on.' }),
+            button('Pave under', () => paveUnderLane(lc.laneId), { title: 'Add temporary paving wherever this lane leaves the existing pavement, so it has something to drive on. Replaces any paving made for this lane before.' }),
+            ...(ctrl.paving.some((pp) => pp.lane === lc.laneId)
+              ? [button('Remove paving', () => store.edit(() => (store.phase.control.paving = store.phase.control.paving.filter((pp) => pp.lane !== lc.laneId))), { title: 'Take away the paving that "Pave under" made for this lane, in this phase.' })]
+              : []),
             button('Reset', () => store.edit(() => (store.phase.control.lanes = store.phase.control.lanes.filter((l) => l.laneId !== lc.laneId))), {
               title: 'Put this lane back where it normally is, in this phase.',
             }),
@@ -868,6 +896,15 @@ function renderToolOptions(): void {
         parts.push(text(`Outlining: ${plural(editor.draft.length, 'corner')}.`, ''), text('Click the first corner, press Enter or double-click to finish. Esc cancels.'));
       } else {
         const sqft = Math.round(pavingArea(level, store.plan) * 10.7639);
+        const sel = editor.selectedPave !== null ? ctrl.paving[editor.selectedPave] : undefined;
+        if (sel && editor.selectedPave !== null) {
+          const index = editor.selectedPave;
+          parts.push(
+            text(`Selected patch${sel.lane ? ` (made for the ${laneName(sel.lane)})` : ''}: ${Math.round(polygonArea(sel.points) * 10.7639).toLocaleString()} sq ft`, ''),
+            button('Delete patch', () => editor.remove({ kind: 'pave', index, corner: null }), { title: 'Remove this paving patch from the phase (Delete key). Undo brings it back.' }),
+            sep(),
+          );
+        } else parts.push(text('Click a patch to select it.', ''), sep());
         parts.push(
           text(info.short),
           sep(),
@@ -887,10 +924,23 @@ function renderToolOptions(): void {
           },
         ),
         sep(),
-        text(info.short),
-        sep(),
-        text(`${plural(ctrl.signs?.length ?? 0, 'sign')} in this phase`, ''),
       );
+      {
+        const i = editor.selectedSign;
+        const sign = i !== null ? ctrl.signs?.[i] : undefined;
+        if (sign && i !== null) {
+          parts.push(
+            text(`Selected ${SIGN_WORD[sign.kind]}, facing ${level.directionNames[sign.dir > 0 ? 0 : 1].toLowerCase()} traffic`, ''),
+            button('Flip', () => store.edit(() => {
+              const g = store.phase.control.signs?.[i];
+              if (g) g.dir = g.dir > 0 ? -1 : 1;
+            }), { title: 'Turn the sign to face the other direction of traffic (for example when eastbound traffic is crossed over to the westbound side).' }),
+            button('Delete', () => editor.remove({ kind: 'sign', index: i }), { title: 'Remove this sign (Delete key).' }),
+            sep(),
+          );
+        } else parts.push(text(info.short), sep());
+      }
+      parts.push(text(`${plural(ctrl.signs?.length ?? 0, 'sign')} in this phase`, ''));
       break;
   }
   toolbar.replaceChildren(...parts);
@@ -928,12 +978,16 @@ function paveUnderLane(laneId: string): void {
   const def = level.lanes.find((l) => l.id === laneId);
   const lc = store.phase.control.lanes.find((l) => l.laneId === laneId);
   if (!def || !lc) return;
-  const patches = pavePolygonsUnderLane(groundAt(level, store.plan, store.active), def.d, def.width, lc.handles, net.length);
+  // Paving made for this lane before is replaced, so pressing it again after moving the lane does not pile up patches.
+  const others = (): typeof store.phase.control.paving => store.phase.control.paving.filter((pp) => pp.lane !== laneId);
+  const plan = JSON.parse(JSON.stringify(store.plan)) as Plan;
+  plan.phases[store.active].control.paving = others();
+  const patches = pavePolygonsUnderLane(groundAt(level, plan, store.active), def.d, def.width, lc.handles, net.length).map((pp) => ({ ...pp, lane: laneId }));
   if (patches.length === 0) {
     message('That lane stays on pavement, so it needs no paving.');
     return;
   }
-  store.edit(() => store.phase.control.paving.push(...patches));
+  store.edit(() => (store.phase.control.paving = [...others(), ...patches]));
 }
 
 function setTool(t: ToolId): void {
@@ -1022,7 +1076,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === 't' || e.key === 'T') toggleTraffic();
   else if (e.key === 'p' || e.key === 'P') startPlay();
   else if (e.key === 'Delete' || e.key === 'Backspace') {
-    if (editor.remove()) e.preventDefault();
+    if (editor.deleteSelected() || editor.remove()) e.preventDefault();
   } else if (e.key === 'Enter' && editor.finishDraft()) {
     e.preventDefault();
   } else if (e.key === 'Escape') {
@@ -1071,21 +1125,28 @@ function draw(): void {
     readout: p ? null : editor.readout,
     draft: p || editor.tool !== 'pave' ? null : editor.draft ? { points: editor.draft, cursor: editor.cursor } : null,
     selectedCone: p ? null : editor.selectedCone,
+    selectedSign: p ? null : editor.selectedSign,
+    selectedPave: p ? null : editor.selectedPave,
+    signGhost: p || editor.tool !== 'signs' ? null : editor.signGhost,
   };
   if (!p && toolbarState() !== toolbarKey) renderToolOptions();
   const ctx = viewport.begin();
   const view = visibleRange(viewNet, cam);
   const cl = viewNet.centerline;
-  drawRoad(ctx, viewNet, view);
+  if (p && p.stage === 'phase') {
+    const phase = p.order[p.index];
+    drawRoad(ctx, viewNet, view, { equipment: false, afterZones: () => drawConstruction(ctx, cl, level, p.plan, phase, p.groupProgress, performance.now() / 1000, view) });
+  } else drawRoad(ctx, viewNet, view);
   drawZoneCells(ctx, cl, st, view);
   drawStationing(ctx, cl, level, view, STATION_EDGE);
   drawSplits(ctx, cl, st, view);
   if (traffic) {
     drawQueues(ctx, viewSim, view, QUEUE_EDGE);
-    drawTraffic(ctx, viewSim, view, null);
+    drawTraffic(ctx, viewSim, view, null, p ? p.alpha : state.paused ? 1 : Math.min(1, acc / cfg.dt));
   }
   if (!p) {
     const control = store.phase.control;
+    drawSharpShifts(ctx, cl, st, view);
     if (editor.tool === 'lanes') drawLaneGuides(ctx, net, control, st, view);
     if (editor.tool === 'cones') drawConeHandles(ctx, cl, control, st, view);
     if (editor.tool === 'pave') drawPaveHandles(ctx, cl, control, st, view);
@@ -1097,7 +1158,7 @@ function draw(): void {
   overview.draw(viewSim, view, fmtLen, { plannedWork: true, splits: st.plan.splits });
 
   viewport.canvas.style.cursor = p ? '' : editor.dragging ? 'grabbing' : cursorFor(editor.hover);
-  const status = p ? 'Drag to pan, scroll to zoom. Space pauses, Esc stops.' : describe(editor.hover);
+  const status = p ? 'Drag to pan, scroll to zoom. Space pauses, Esc stops.' : editor.tool === 'signs' && editor.signGhost && !editor.signGhost.ok ? "A sign can't stand here: traffic uses this lane." : describe(editor.hover);
   if (status !== lastStatus) {
     statusEl.textContent = status;
     lastStatus = status;

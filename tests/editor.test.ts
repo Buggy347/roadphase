@@ -200,20 +200,74 @@ describe('editor tools', () => {
     expect(store.phase.control.cones[1].device).toBe('barrier');
   });
 
-  it('signs: click puts one up facing that side, drag moves it, right-click removes it', () => {
+  it('signs: click puts one up where clicked facing that side, drag moves it, right-click removes it', () => {
     editor.signKind = 'arrow';
-    click('signs', [700, 14]);
+    click('signs', [700, 16]);
     const signs = store.phase.control.signs!;
     expect(signs).toHaveLength(1);
-    expect(signs[0]).toMatchObject({ kind: 'arrow', dir: 1 });
-    click('signs', [900, -14]);
-    expect(store.phase.control.signs![1].dir).toBe(-1);
-    drag('signs', [signs[0].s, 19.5], [1000, 19.5]);
+    expect(signs[0]).toMatchObject({ kind: 'arrow', dir: 1, d: 16 });
+    click('signs', [900, -16.2]);
+    expect(store.phase.control.signs![1]).toMatchObject({ dir: -1, d: -16 });
+    drag('signs', [signs[0].s, 16], [1000, 30]);
     expect(Math.abs(store.phase.control.signs![0].s - 1000)).toBeLessThan(ftToM(13));
-    click('signs', [store.phase.control.signs![0].s, 19.5], { button: 2 });
+    expect(store.phase.control.signs![0].d).toBe(30);
+    click('signs', [store.phase.control.signs![0].s, 30], { button: 2 });
     expect(store.phase.control.signs).toHaveLength(1);
-    click('signs', [store.phase.control.signs![0].s, -19.5], { button: 2 });
+    click('signs', [store.phase.control.signs![0].s, -16], { button: 2 });
     expect(store.phase.control.signs).toBeUndefined();
+  });
+
+  it('signs: refused in a lane traffic is using, allowed on a closed lane and the median', () => {
+    click('signs', [700, 12.6]);
+    expect(store.phase.control.signs).toBeUndefined();
+    expect(messages.at(-1)).toMatch(/lane traffic is using/);
+    click('signs', [700, 3]);
+    expect(store.phase.control.signs).toHaveLength(1);
+    // Close the eastbound outside lane with the tie-in: a sign may now stand on it.
+    store.edit((plan) => plan.phases[0].workZoneIds.push(zid('eb-tiein', 0)));
+    click('signs', [1000, 12.5]);
+    expect(store.phase.control.signs).toHaveLength(2);
+    expect(store.phase.control.signs![1].d).toBe(12.5);
+    // A dragged sign stops short of open lanes.
+    drag('signs', [1000, 12.5], [1000, 9]);
+    expect(store.phase.control.signs![1].d).not.toBe(9);
+  });
+
+  it('signs: the selected sign can be flipped and deleted', () => {
+    click('signs', [700, 16]);
+    expect(editor.selectedSign).toBe(0);
+    editor.tool = 'signs';
+    expect(editor.deleteSelected()).toBe(true);
+    expect(store.phase.control.signs).toBeUndefined();
+  });
+
+  it('pave: a click inside a patch selects it, and Delete removes it', () => {
+    drag('pave', [500, -5], [700, 5]);
+    expect(store.phase.control.paving).toHaveLength(1);
+    click('pave', [600, 0]);
+    expect(editor.selectedPave).toBe(0);
+    expect(editor.deleteSelected()).toBe(true);
+    expect(store.phase.control.paving).toHaveLength(0);
+  });
+
+  it('pave: paving made for a lane goes as a whole on right-click, even on a corner', () => {
+    const points = Array.from({ length: 40 }, (_, i) => ({ s: 500 + i * 5, d: 6 + (i % 2) * 0.01 })).concat(Array.from({ length: 40 }, (_, i) => ({ s: 695 - i * 5, d: 2 })));
+    store.edit(() => store.phase.control.paving.push({ points, lane: 'eb-in' }));
+    click('pave', [550, 6], { button: 2 });
+    expect(store.phase.control.paving).toHaveLength(0);
+  });
+
+  it('lanes: letting go of a pin where the shift is too sharp puts it back', () => {
+    store.edit(() => store.phase.control.lanes.push({ laneId: 'eb-in', handles: [{ s: 400, d: 9 }, { s: 800, d: 9 }, { s: 1600, d: 9 }] }));
+    // 3.6 m over 400 m is fine.
+    drag('lanes', [800, 9], [800, 12.6]);
+    expect(store.phase.control.lanes[0].handles[1].d).toBeCloseTo(12.6, 5);
+    // 3.6 m more over 30 m is not: the pin goes back.
+    store.edit(() => store.phase.control.lanes[0].handles.push({ s: 830, d: 12.6 }));
+    drag('lanes', [830, 12.6], [830, 9.0]);
+    const h = store.phase.control.lanes[0].handles.find((x) => Math.abs(x.s - 830) < 1)!;
+    expect(h.d).toBeCloseTo(12.6, 5);
+    expect(messages.at(-1)).toMatch(/Too sharp/);
   });
 
   it('Escape during a drag puts things back', () => {

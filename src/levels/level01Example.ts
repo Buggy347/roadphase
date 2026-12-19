@@ -1,12 +1,15 @@
 import type { Plan } from '../core/model/plan';
 
 /**
- * A straightforward two-phase plan for level 1, for tests and for checking the
- * editor (dev builds load it with ?example=1). Not a model answer: phase 2
- * closes the outside lanes, so it queues at design-hour demand.
+ * A straightforward plan for level 1, for tests and for checking the editor
+ * (dev builds load it with ?example=1). Not a model answer: phase 2 closes the
+ * outside lanes, so it queues at design-hour demand.
  *
  * Phase 1 builds both new lanes, with traffic nudged 1 m toward the median and
- * cones along the work. Phase 2 does both tie-ins behind cone tapers.
+ * cones along the work. Phase 2 does both tie-ins behind cone tapers, and with
+ * the outside lanes closed anyway, the outside halves of the drainage pipes and
+ * the final lane lines. Phase 3 digs the inside halves of the pipes at night,
+ * behind short cone tapers.
  */
 export function level01Example(): Plan {
   const shiftIn = (id: string, d: number, by: number) => ({
@@ -42,7 +45,7 @@ export function level01Example(): Plan {
       {
         id: 'phase-2',
         name: 'Phase 2',
-        workZoneIds: ['eb-tiein@0', 'wb-tiein@0'],
+        workZoneIds: ['eb-tiein@0', 'wb-tiein@0', 'eb-pipe-out@0', 'wb-pipe-out@0', 'eb-lines@0', 'wb-lines@0'],
         control: {
           lanes: [],
           cones: [
@@ -54,6 +57,30 @@ export function level01Example(): Plan {
           paving: [],
         },
       },
+      pipePhase('phase-3', 'Phase 3', ['eb-pipe-in@0', 'wb-pipe-in@0']),
     ],
+  };
+}
+
+/**
+ * A night phase digging the inside halves of the drainage pipes: a cone taper
+ * moves each direction's traffic into its outside lane past the trench.
+ */
+export function pipePhase(id: string, name: string, workZoneIds: string[]): Plan['phases'][number] {
+  return {
+    id,
+    name,
+    shift: 'night',
+    workZoneIds,
+    control: {
+      lanes: [],
+      cones: [
+        { a: { s: 1150, d: 7.2 }, b: { s: 1285, d: 10.8 } },
+        { a: { s: 1285, d: 10.8 }, b: { s: 1315, d: 10.8 } },
+        { a: { s: 1450, d: -7.2 }, b: { s: 1315, d: -10.8 } },
+        { a: { s: 1315, d: -10.8 }, b: { s: 1285, d: -10.8 } },
+      ],
+      paving: [],
+    },
   };
 }

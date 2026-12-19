@@ -46,6 +46,7 @@ function widening(dir: Dir): WorkItem {
       { ...band(18.0, 21.0, dir), surface: 'shoulder' },
     ],
     ratePerDay: 60,
+    crew: 'dig',
   };
 }
 
@@ -58,6 +59,50 @@ function tieIn(dir: Dir): WorkItem {
     footprint: { ...LEVEL01_PROJECT, ...band(10.5, 14.7, dir) },
     result: [{ ...band(10.8, 14.4, dir), surface: 'pavement' }],
     ratePerDay: 300,
+    crew: 'pave',
+  };
+}
+
+/** Where the drainage pipe crosses under the road, and how long a stretch its trench closes. */
+export const LEVEL01_PIPE = { sMin: 1292, sMax: 1308 };
+
+/**
+ * A drainage pipe across one direction's pavement, dug in two halves so traffic
+ * can use the other half meanwhile (as is usual on highways: full closures are rare).
+ * The inside half takes the median shoulder and inside lane; the outside half the
+ * outside lane. Under the outside shoulder and the new lane, the crew building the
+ * new lane lays the pipe as part of that work.
+ */
+function pipe(dir: Dir, half: 'in' | 'out'): WorkItem {
+  const name = dir > 0 ? 'eastbound' : 'westbound';
+  const inside = half === 'in';
+  return {
+    id: `${dir > 0 ? 'eb' : 'wb'}-pipe-${half}`,
+    label: `Drainage pipe under ${name} ${inside ? 'inside lane and shoulder' : 'outside lane'}`,
+    dir,
+    footprint: { ...LEVEL01_PIPE, ...(inside ? band(6.0, 10.8, dir) : band(10.8, 14.4, dir)) },
+    // Patched back as it was.
+    result: inside ? [{ ...band(6.0, 7.2, dir), surface: 'shoulder' }, { ...band(7.2, 10.8, dir), surface: 'pavement' }] : [{ ...band(10.8, 14.4, dir), surface: 'pavement' }],
+    // About three days to dig, lay the pipe, backfill and patch.
+    ratePerDay: 6,
+    crew: 'dig',
+  };
+}
+
+/** Repainting the lane lines for three lanes once the new lane is built and tied in. */
+function lines(dir: Dir): WorkItem {
+  const name = dir > 0 ? 'eastbound' : 'westbound';
+  const id = dir > 0 ? 'eb' : 'wb';
+  return {
+    id: `${id}-lines`,
+    label: `Paint final ${name} lane lines`,
+    dir,
+    // A moving operation that closes one lane at a time; the outside lane stands for it.
+    footprint: { ...LEVEL01_PROJECT, ...band(10.5, 14.7, dir) },
+    result: [],
+    ratePerDay: 1500,
+    after: [`${id}-widen`, `${id}-tiein`],
+    crew: 'stripe',
   };
 }
 
@@ -66,7 +111,8 @@ export const level01: Level = {
   name: 'Level 1: Add a lane',
   brief:
     'Widen this four-lane divided highway to six lanes: build a new outside lane in each direction, ' +
-    'then tie it in to the existing pavement. Keep the traffic moving while you do it.',
+    'then tie it in to the existing pavement and paint the final lane lines. A drainage pipe also has to go ' +
+    'under each side of the road, dug one lane at a time. Keep the traffic moving while you do it.',
   centerline: [
     { x: 0, y: 0 },
     { x: LENGTH, y: 0 },
@@ -93,7 +139,9 @@ export const level01: Level = {
   truckShare: 0.08,
   projectLimits: LEVEL01_PROJECT,
   median: { dMin: -6.0, dMax: 6.0 },
-  workItems: [widening(1), widening(-1), tieIn(1), tieIn(-1)],
+  // 1 ft sideways per 20 ft along the road. Gentler shifts still slow fast traffic a little.
+  maxShiftSlope: 1 / 20,
+  workItems: [widening(1), widening(-1), tieIn(1), tieIn(-1), pipe(1, 'in'), pipe(1, 'out'), pipe(-1, 'in'), pipe(-1, 'out'), lines(1), lines(-1)],
   costs: {
     setupPerPhase: 40_000,
     nightPremium: 0.25,
@@ -106,12 +154,13 @@ export const level01: Level = {
     signEach: { warning: 400, arrow: 1_500, speed: 300 },
     devicePerFt: { cone: 0, drum: 2, barrier: 20 },
     workerExposurePerVehKm: 0.2,
+    lineMovePerFt: 0.25,
   },
   scoring: {
-    // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts), all on the day shift:
-    // closing the outside lanes for the tie-ins ~$186k, a three-phase staged plan ~$171k,
-    // a well-shifted two-phase plan ~$122k. Doing the closure at night is cheaper, so it also earns 3 stars.
-    starCosts: [210_000, 180_000, 140_000],
+    // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts). Each digs
+    // the inside pipe halves in a night phase and does the rest on the day shift: closing the outside lanes for
+    // the tie-ins ~$248k, tie-ins staged in segments ~$238k, outside lanes shifted onto the new pavement ~$190k.
+    starCosts: [275_000, 243_000, 200_000],
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,

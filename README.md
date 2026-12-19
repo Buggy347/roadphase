@@ -25,8 +25,9 @@ The screen has four parts:
 
 - **Tool strip** (left): one button per tool, with its key. Hover a tool for what it does and how to use it.
 - **Options bar** (above the road): changes with the tool. Cones: what new lines are made of, and the selected
-  line's material (click a line to select it). Signs: which sign goes up next. Lanes: "Pave under" and "Reset"
-  for each shifted lane. Work: the phase you are adding to and how much work still needs a phase. Pave: the paving cost so far.
+  line's material (click a line to select it). Signs: which sign goes up next, and Flip / Delete for the selected sign. Lanes: "Pave under",
+  "Remove paving" and "Reset" for each shifted lane. Work: the phase you are adding to and how much work still needs a phase. Pave: the paving
+  cost so far, and Delete for the selected patch.
 - **Side panel tabs** (right): *Phases* (the job, the last score, the phase list, saving), *Phase* (work hours,
   speed limit and a summary of the selected phase's traffic control), *Work* (which phase each piece of work is in),
   *Costs* (building costs now, the full score from the last play) and *Traffic* (live numbers). The chosen tab is remembered.
@@ -37,10 +38,10 @@ The screen has four parts:
 | Look | V | Pan and zoom only |
 | Split | S | Click inside the project to split it into segments; drag to move; right-click/Delete removes |
 | Work | W | Click or drag across work zones to put them in the selected phase (click again to take out) |
-| Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping) |
+| Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping). A shift steeper than 1 ft sideways per 20 ft along the road is unbuildable: it shows red, a pin let go there goes back, and Play is refused while one exists |
 | Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust; click a line to select it and change its material in the options bar |
-| Signs | G | Click beside the road to put up the sign chosen in the options bar (it faces the traffic on that side); drag along the road to move it; right-click removes it |
-| Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes; Esc cancels); drag corners to reshape; right-click removes a corner or patch. With the Lanes tool, "Pave under" in the options bar paves where a shifted lane leaves pavement |
+| Signs | G | Click anywhere except a lane traffic is using (shoulder, median, closed lane, temporary paving, roadside) to put up the sign chosen in the options bar; it faces the traffic on that side, and Flip turns it round; drag to move it; right-click or Delete removes it |
+| Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes; Esc cancels); drag corners to reshape; right-click removes a corner or patch; click a patch to select it, then Delete removes it. With the Lanes tool, "Pave under" in the options bar paves where a shifted lane leaves pavement (whole patches, removed together by right-click or "Remove paving") |
 
 Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+Y undo and redo,
 Escape cancels a drag. Live traffic restarts (same random seed) after each edit and runs the selected phase.
@@ -50,9 +51,13 @@ The plan autosaves to browser storage (`src/platform/storage.ts`) and can be sav
 
 **Play plan** (P) measures today's road once for comparison, then runs every phase that has work in it.
 Each phase gets a 5-minute warm-up (fast-forwarded) and a measured 15-minute design hour, watched at 1×/4×/16×
-or skipped. Watching or skipping gives the same result, which matches `npm run score`.
+or skipped. Watching or skipping gives the same result, which matches `npm run score`. Cars are drawn between
+simulation steps, so slow speeds look smooth. While a phase plays, each crew works along its stretch with a machine
+and workers at the front, leaving finished road behind it (for show only).
 
 - Time of day: traffic follows the day (rush hour = the design hour; daytime 50%, evening 25%, overnight 5%). Each phase has a "Work hours" choice in the Phase tab: day shift (7 am to 5 pm), night shift (9 pm to 5 am; crews are 25% slower and setup costs 25% more) or round the clock (1.75x the work per day, with the night premium). Lane closures and work zones exist only while the crew works. Play runs every period of the day the crew works in and charges delay, safety events and worker exposure for those hours; the existing road is measured at every traffic level for comparison.
+- Level 1 work: new lane and tie-in for each direction; a drainage pipe under each direction, in two halves (inside lane and shoulder, outside lane); and the final lane lines, which may not be in an earlier phase than that direction's new lane and tie-in (the same phase is fine).
+- Line painting: whenever a lane moves (a phase shifts it, a later phase moves it again, or it goes back at the end), its temporary lines are painted and the old ones ground off, at $0.25 per foot of lane line in level 1. A lane kept in place between phases costs nothing more.
 - Phase length: each work item has one crew, so an item's zones in a phase are built one after another,
   while different items run side by side. Splitting work into more segments never makes it faster.
 - Delay cost = (delay per vehicle above today's road) × daily vehicles (design hour ÷ design-hour share)
@@ -66,7 +71,8 @@ or skipped. Watching or skipping gives the same result, which matches `npm run s
 - A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).
   A failed or unfinished plan earns no stars; otherwise stars come from the total cost (level data).
 - Level 1 stars were calibrated on the reference plans in `tests/fixtures/level01Plans.ts`
-  (1 star ≈ $186k, 2 stars ≈ $171k, 3 stars ≈ $122k; star limits $210k / $180k / $140k) and are checked in `tests/score.test.ts`.
+  (1 star ≈ $248k, 2 stars ≈ $238k, 3 stars ≈ $190k; star limits $275k / $243k / $200k) and are checked in `tests/score.test.ts`.
+  Each reference plan digs the inside pipe halves in a night phase.
 
 ## URL options
 

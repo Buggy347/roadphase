@@ -18,8 +18,8 @@ const args = process.argv.slice(2);
 const plans = args.length
   ? args.map((file) => ({ name: file, plan: parsePlan(readFileSync(file, 'utf8'), level) }))
   : [
-      { name: 'example: 2 phases, lanes closed for tie-ins', plan: level01Example() },
-      { name: 'staged: 3 phases with segments', plan: level01Staged() },
+      { name: 'example: lanes closed for tie-ins', plan: level01Example() },
+      { name: 'staged: tie-ins in segments', plan: level01Staged() },
       { name: 'two-phase: lanes shifted for tie-ins', plan: level01TwoPhase() },
     ];
 
@@ -39,6 +39,6 @@ for (const { name, plan } of plans) {
         ` | delay cost ${money(o.delayCost)}${o.problems.length ? ` | ${o.problems.join('; ')}` : ''}`,
     );
   }
-  console.log(`   setup ${money(score.costs.setup)} + paving ${money(score.costs.paving)} + devices ${money(score.costs.devices)} + signs ${money(score.costs.signs)} + delay ${money(score.costs.delay)} + safety ${money(score.costs.safety)} + breakdowns ${money(score.costs.incidents)}`);
+  console.log(`   setup ${money(score.costs.setup)} + paving ${money(score.costs.paving)} + devices ${money(score.costs.devices)} + signs ${money(score.costs.signs)} + lines ${money(score.costs.lines)} + delay ${money(score.costs.delay)} + safety ${money(score.costs.safety)} + breakdowns ${money(score.costs.incidents)}`);
   for (const p of score.problems) console.log(`   ! ${p}`);
 }

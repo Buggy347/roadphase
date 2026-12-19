@@ -109,6 +109,8 @@ export function drawLabels(
   }
 
   if (opts.workItems) {
+    // Labels that would land on one already placed move further out from the centerline.
+    const placed: { x: number; y: number; w: number }[] = [];
     level.workItems.forEach((item, i) => {
       if (opts.highlight && opts.highlight !== item.id) return;
       const r = item.footprint;
@@ -120,7 +122,13 @@ export function drawLabels(
       const isOuterMost = Math.abs(outer) > 18;
       const d = isOuterMost ? outer + Math.sign(outer) * 2.5 : inner - Math.sign(inner) * 0.5;
       const p = cam.toScreen(cl.toWorld(a + 10, d));
-      pill(item.label, Math.max(6, p.x), p.y + (isOuterMost ? 0 : Math.sign(inner) * -12), workItemColor(i));
+      const x = Math.max(6, p.x);
+      let y = p.y + (isOuterMost ? 0 : Math.sign(inner) * -12);
+      const w = ctx.measureText(item.label).width + 12;
+      const away = cam.toScreen(cl.toWorld(a, outer * 2)).y > cam.toScreen(cl.toWorld(a, 0)).y ? 1 : -1;
+      for (let tries = 0; tries < 8 && placed.some((q) => Math.abs(q.y - y) < 20 && x < q.x + q.w && q.x < x + w); tries++) y += away * 21;
+      placed.push({ x, y, w });
+      pill(item.label, x, y, workItemColor(i));
     });
   }
   ctx.restore();

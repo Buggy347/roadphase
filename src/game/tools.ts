@@ -1,7 +1,7 @@
 import type { Vec2 } from '../core/geometry/centerline';
 import type { StationOffset } from '../core/geometry/lanePath';
 import type { Level } from '../core/model/level';
-import { DEVICES, SIGNS, deviceOf, type DeviceKind, type SignKind } from '../core/model/devices';
+import { DEVICES, SIGNS, deviceOf, signD, type DeviceKind, type SignKind } from '../core/model/devices';
 import { isSimple, pointInPolygon, polygonBounds, rectPolygon } from '../core/geometry/polygon';
 import { MAX_ABS_D, patchArea } from '../core/model/paving';
 import { workZones, type ConeLine, type LaneControl, type PavePatch, type Phase, type Sign, type WorkZone } from '../core/model/plan';
@@ -35,8 +35,8 @@ export interface Readout {
 /** How far from the centerline the editable road extends (the verge beyond is ignored). */
 const ROAD_HALF = 24;
 const GRAB_PX = 9;
-/** Signs stand this far from the centerline, beyond the shoulder. */
-export const SIGN_D = 19.5;
+/** Signs may stand this far out from the centerline at most (the edge of the verge). */
+const SIGN_MAX_D = 44;
 
 const snapTo = (v: number, step: number): number => Math.round(v / step) * step;
 /** Stations snap to whole feet multiples so they read cleanly in stationing. */
@@ -130,7 +130,8 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     steps: [
       'Drag to pave a rectangle.',
       'Or click corners one by one to outline any shape: click the first corner, press Enter or double-click to finish. Esc cancels.',
-      'Drag a corner to reshape. Right-click a corner to remove it, or inside the patch to delete it.',
+      'Click a patch to select it, then Delete (or the button above the road) removes it. Right-click inside a patch also deletes it.',
+      'Drag a corner to reshape. Right-click a corner to remove just that corner. Paving made with "Pave under" shows its corners once selected.',
       'Hold Alt to turn off snapping. Paving only costs money where it covers bare ground.',
     ],
   },
@@ -138,11 +139,12 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     label: 'Signs',
     key: 'G',
     icon: '<path d="M12 2.5 19.5 10 12 17.5 4.5 10z"/><path d="M12 17.5V22M12 7v3.5M12 13v.01"/>',
-    short: 'Click beside the road to put up a sign facing that side\'s traffic.',
+    short: 'Click anywhere off the open lanes to put up a sign facing that side\'s traffic.',
     what: 'Put up signs and arrow boards that warn drivers ahead of the work.',
     steps: [
-      'Pick the sign in the bar above the road, then click beside the road. It faces the traffic on the side you click.',
-      'Drag a sign to move it along the road. Right-click removes it.',
+      'Pick the sign in the bar above the road, then click where it should stand: a shoulder, the median, a closed lane, temporary paving or beside the road. Not in a lane traffic is using.',
+      'It faces the traffic on the side you click. Click a sign to select it, then Flip turns it to face the other way.',
+      'Drag a sign to move it. Right-click or Delete removes it.',
       'Warning signs and arrow boards make drivers merge earlier, which matters where a lane closes without a cone taper.',
       'A reduced speed sign starts the phase\'s lower speed limit at that spot.',
     ],
@@ -166,6 +168,12 @@ export class Editor {
   coneDevice: DeviceKind = 'cone';
   /** The cone line last clicked or drawn in the selected phase, so its device can be changed. */
   selectedCone: number | null = null;
+  /** The sign last clicked or placed in the selected phase, so it can be flipped. */
+  selectedSign: number | null = null;
+  /** The paving patch last clicked in the selected phase, so it can be deleted. */
+  selectedPave: number | null = null;
+  /** Where a new sign would go (Signs tool), and whether it may stand there. */
+  signGhost: { at: StationOffset; ok: boolean } | null = null;
   hover: Target | null = null;
   readout: Readout | null = null;
   private drag: (() => void) | null = null;
@@ -195,6 +203,18 @@ export class Editor {
 
   private onRoad(p: StationOffset): boolean {
     return Math.abs(p.d) <= ROAD_HALF && p.s >= 0 && p.s <= this.host.net().length;
+  }
+
+  /** A sign may stand anywhere beside or between the lanes, but not in a lane traffic is using. */
+  signSpotOk(p: StationOffset): boolean {
+    const net = this.host.net();
+    if (Math.abs(p.d) > SIGN_MAX_D || p.s < 0 || p.s > net.length) return false;
+    const k = net.kOfS(p.s);
+    return !net.lanes.some((lane) => lane.open[k] === 1 && Math.abs(p.d - lane.path.dAt(p.s)) < lane.width / 2);
+  }
+
+  private signSpot(p: StationOffset): StationOffset {
+    return { s: Math.min(this.host.net().length, Math.max(0, snapStation(p.s, 25))), d: snapTo(p.d, 0.5) };
   }
 
   // ---------- hit testing ----------
@@ -282,7 +302,7 @@ export class Editor {
     const tol = this.px(GRAB_PX);
     for (let i = signs.length - 1; i >= 0; i--) {
       const g = signs[i];
-      if (Math.abs(g.s - p.s) < Math.max(tol, 2) && Math.abs(p.d - g.dir * SIGN_D) < 3) return { kind: 'sign', index: i };
+      if (Math.abs(g.s - p.s) < Math.max(tol, 2) && Math.abs(p.d - signD(g)) < Math.max(tol, 1.5)) return { kind: 'sign', index: i };
     }
     return null;
   }
@@ -291,6 +311,8 @@ export class Editor {
     const tol = this.px(GRAB_PX);
     const ps = this.phase.control.paving;
     for (let i = ps.length - 1; i >= 0; i--) {
+      // Paving made for a lane has many corners close together: they are only grabbed once it is selected.
+      if (ps[i].lane && this.selectedPave !== i) continue;
       let best = -1;
       let bestDist = tol;
       ps[i].points.forEach((c, k) => {
@@ -389,6 +411,14 @@ export class Editor {
     if (lc.handles.length <= 2 && lc.handles.every((h) => Math.abs(h.d - def.d) < 1e-6)) ctrl.lanes = ctrl.lanes.filter((l) => l !== lc);
   }
 
+  /** The shift on either side of this pin is steeper than the level allows. */
+  private pinTooSharp(laneId: string, pin: StationOffset): boolean {
+    const hs = this.phase.control.lanes.find((l) => l.laneId === laneId)?.handles ?? [];
+    const i = hs.indexOf(pin);
+    if (i < 0) return false;
+    return [hs[i - 1], hs[i + 1]].some((o) => o && Math.abs(o.d - pin.d) > 0.15 && Math.abs(o.s - pin.s) < Math.abs(o.d - pin.d) / this.level.maxShiftSlope - 0.5);
+  }
+
   private pinReadout(laneId: string, pin: StationOffset): Readout {
     const def = this.level.lanes.find((l) => l.id === laneId);
     const lc = this.phase.control.lanes.find((l) => l.laneId === laneId);
@@ -410,7 +440,9 @@ export class Editor {
         // The same curvature limit the simulation uses for its speed caps.
         const v = span * Math.sqrt((2 * this.host.cfg.lateralAccel) / (Math.PI * Math.PI * shift));
         const where = j < i ? 'Shift before' : 'Shift after';
-        lines.push(`${where}: ${fmtFt(shift)} over ${fmtFt(span)}, comfortable at ${Math.min(99, Math.round(msToMph(v)))} mph`);
+        const needed = shift / this.level.maxShiftSlope;
+        if (span < needed - 0.5) lines.push(`${where}: ${fmtFt(shift)} over ${fmtFt(span)}. UNBUILDABLE: too sharp, needs at least ${fmtFt(needed)}`);
+        else lines.push(`${where}: ${fmtFt(shift)} over ${fmtFt(span)}, comfortable at ${Math.min(99, Math.round(msToMph(v)))} mph`);
       }
     }
     return { at: pin, lines };
@@ -465,7 +497,7 @@ export class Editor {
     const cost = this.level.costs.signEach[sign.kind];
     const lines = [`${SIGNS[sign.kind].label} at ${fmtStation(sign.s)}, facing ${this.level.directionNames[sign.dir > 0 ? 0 : 1].toLowerCase()} traffic`, `$${cost.toLocaleString()} to set up and take down`];
     if (sign.kind === 'speed' && this.phase.control.speedLimitMph === undefined) lines.push('Set a work-zone speed limit in the side panel for this to do anything.');
-    return { at: { s: sign.s, d: sign.dir * SIGN_D }, lines };
+    return { at: { s: sign.s, d: signD(sign) }, lines };
   }
 
   // ---------- paving outline in progress ----------
@@ -499,6 +531,10 @@ export class Editor {
       this.cursor = w && this.draft ? this.sd(w) : null;
       if (this.drag) return;
       this.hover = w ? this.targetAt(this.sd(w)) : null;
+      if (this.tool === 'signs' && w && !this.hover) {
+        const at = this.signSpot(this.sd(w));
+        this.signGhost = { at, ok: this.signSpotOk(at) };
+      } else this.signGhost = null;
     },
     down: (w, e) => this.press(this.sd(w), e),
     drag: (w, e) => this.onMove?.(this.sd(w), e),
@@ -621,7 +657,14 @@ export class Editor {
             this.readout = this.pinReadout(laneId, pin);
             store.live();
           },
-          () => this.tidyLane(laneId),
+          () => {
+            if (this.pinTooSharp(laneId, pin)) {
+              // Unbuildable: put the pin back where it was.
+              store.cancel();
+              this.readout = null;
+              this.host.message(`Too sharp to build: a lane may move at most 1 ft sideways for every ${Math.round(1 / this.level.maxShiftSlope)} ft along the road. Drag the next pin farther away first.`);
+            } else this.tidyLane(laneId);
+          },
         );
       }
 
@@ -681,23 +724,32 @@ export class Editor {
       }
 
       case 'signs': {
+        store.begin();
         const signs = (this.phase.control.signs ??= []);
         let sign: Sign;
-        store.begin();
         if (target?.kind === 'sign') sign = signs[target.index];
         else {
-          if (!this.onRoad(p)) {
+          const at = this.signSpot(p);
+          if (!this.signSpotOk(at)) {
             store.cancel();
-            return false;
+            if (Math.abs(at.d) <= SIGN_MAX_D) this.host.message("A sign can't stand in a lane traffic is using. Put it on a shoulder, the median, a closed lane or beside the road.");
+            return Math.abs(at.d) <= SIGN_MAX_D;
           }
-          sign = { kind: this.signKind, s: Math.min(this.host.net().length, Math.max(0, snapStation(p.s, 25))), dir: p.d >= 0 ? 1 : -1 };
+          sign = { kind: this.signKind, s: at.s, dir: at.d >= 0 ? 1 : -1, d: at.d };
           signs.push(sign);
           store.live();
         }
+        this.selectedSign = signs.indexOf(sign);
+        this.signGhost = null;
         this.readout = this.signReadout(sign);
         return this.startDrag(
           (q) => {
-            sign.s = Math.min(this.host.net().length, Math.max(0, snapStation(q.s, 25)));
+            const at = this.signSpot(q);
+            // Only moves to spots where a sign may stand.
+            if (this.signSpotOk(at)) {
+              sign.s = at.s;
+              sign.d = at.d;
+            }
             this.readout = this.signReadout(sign);
             store.live();
           },
@@ -709,6 +761,7 @@ export class Editor {
 
       case 'pave': {
         const paving = this.phase.control.paving;
+        if (target?.kind === 'pave') this.selectedPave = target.index;
         if (target?.kind === 'pave' && target.corner !== null) {
           store.begin();
           const patch = paving[target.index];
@@ -729,7 +782,10 @@ export class Editor {
             },
           );
         }
-        if (target?.kind === 'pave' || !this.onRoad(p)) return false;
+        // A click inside a patch selects it (see the bar above the road to delete it).
+        if (target?.kind === 'pave') return true;
+        this.selectedPave = null;
+        if (!this.onRoad(p)) return false;
         // Press on bare ground: a drag makes a rectangle, a plain click starts an outline.
         store.begin();
         const magnets = this.paveMagnets(null);
@@ -753,6 +809,18 @@ export class Editor {
         );
       }
     }
+  }
+
+  /** Delete key: remove the selected paving patch or sign, if the tool has one picked. */
+  deleteSelected(): boolean {
+    if (this.drag) return false;
+    if (this.tool === 'pave' && this.selectedPave !== null && this.phase.control.paving[this.selectedPave]) {
+      return this.remove({ kind: 'pave', index: this.selectedPave, corner: null });
+    }
+    if (this.tool === 'signs' && this.selectedSign !== null && this.phase.control.signs?.[this.selectedSign]) {
+      return this.remove({ kind: 'sign', index: this.selectedSign });
+    }
+    return false;
   }
 
   /** Remove what a target points at. Returns false if there was nothing to remove. */
@@ -782,6 +850,7 @@ export class Editor {
         store.edit(() => ctrl.cones.splice(target.index, 1));
         break;
       case 'sign':
+        this.selectedSign = null;
         store.edit(() => {
           ctrl.signs?.splice(target.index, 1);
           if (ctrl.signs?.length === 0) delete ctrl.signs;
@@ -790,7 +859,9 @@ export class Editor {
       case 'pave':
         store.edit(() => {
           const patch = ctrl.paving[target.index];
-          if (patch && target.corner !== null && patch.points.length > 3) {
+          this.selectedPave = null;
+          // Paving made for a lane goes as a whole: removing one of its many corners is never what is meant.
+          if (patch && !patch.lane && target.corner !== null && patch.points.length > 3) {
             const rest = patch.points.filter((_, i) => i !== target.corner);
             if (isSimple(rest)) patch.points = rest;
             else this.host.message('Removing that corner would make the outline cross itself.');

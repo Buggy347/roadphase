@@ -76,9 +76,9 @@ describe('scoring arithmetic', () => {
     expect(playablePhases(plan)).toEqual([0]);
     const s = scorePlan(level01, plan, [phaseOutcome(level01, plan, 0, summary([7, 6]), base)], base);
     expect(s.costs.setup).toBe(level01.costs.setupPerPhase);
-    expect(s.unassigned).toBe(3);
+    expect(s.unassigned).toBe(level01.workItems.length - 1);
     expect(s.stars).toBe(0);
-    expect(s.problems[0]).toMatch(/3 of 4 work zones/);
+    expect(s.problems[0]).toMatch(new RegExp(`${level01.workItems.length - 1} of ${level01.workItems.length} work zones`));
   });
 
   it('awards stars by total cost', () => {
@@ -142,11 +142,11 @@ describe('crossover plans, scored end to end', () => {
   it('charges a crossover once even when several phases use it', () => {
     const plan = level01Crossover();
     expect(plan.phases.slice(0, 2).every((p) => p.control.paving.length === 2)).toBe(true);
-    // Two 300 m x 12 m crossovers: 7200 m2 at $7.
-    expect(fixedCosts(level01, plan).paving).toBe(7200 * level01.costs.tempPavingPerSqm);
+    // Two 450 m x 12 m crossovers (long enough for the shift to be buildable): 10,800 m2 at $7.
+    expect(fixedCosts(level01, plan).paving).toBe(10_800 * level01.costs.tempPavingPerSqm);
     const s = evaluatePlan(level01, plan, cfg, base);
-    expect(s.costs.paving).toBe(7200 * level01.costs.tempPavingPerSqm);
-    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.delay + s.costs.safety + s.costs.incidents);
+    expect(s.costs.paving).toBe(10_800 * level01.costs.tempPavingPerSqm);
+    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.lines + s.costs.delay + s.costs.safety + s.costs.incidents);
   });
 
   it('runs without gridlock or collisions', () => {
