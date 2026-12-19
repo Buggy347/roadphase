@@ -35,6 +35,7 @@ export interface Readout {
 /** How far from the centerline the editable road extends (the verge beyond is ignored). */
 const ROAD_HALF = 24;
 const GRAB_PX = 9;
+const TOUCH_GRAB_PX = 22;
 /** Signs may stand this far out from the centerline at most (the edge of the verge). */
 const SIGN_MAX_D = 44;
 
@@ -64,6 +65,8 @@ export interface ToolInfo {
   icon: string;
   /** One line for the tool options bar. */
   short: string;
+  /** The same line for the phone layout, where there is no mouse or keyboard. */
+  touch: string;
   /** What the tool is for, in a sentence. */
   what: string;
   /** How to use it, one step per line. */
@@ -76,6 +79,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'V',
     icon: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     short: 'Drag to move around, scroll to zoom. Nothing changes in this mode.',
+    touch: 'Drag to move around, pinch to zoom. Nothing changes in this mode.',
     what: 'Move around the road without changing anything.',
     steps: ['Drag to pan.', 'Scroll to zoom in and out.', 'Click the strip at the top to jump along the road.'],
   },
@@ -84,6 +88,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'S',
     icon: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
     short: 'Click the road to cut the project into segments.',
+    touch: 'Tap the road to cut the project into segments. Drag a split to move it.',
     what: 'Cut the project into segments, so each piece of work can go into a different phase.',
     steps: ['Click the road inside the project to add a split.', 'Drag a split to move it.', 'Right-click a split (or press Delete) to remove it.'],
   },
@@ -92,6 +97,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'W',
     icon: '<path d="M3 18h18M5 18v-3a7 7 0 0 1 14 0v3M10 8.5V5h4v3.5"/>',
     short: 'Click work zones to put them in the selected phase.',
+    touch: 'Tap work zones to put them in the selected phase; tap again to take them out.',
     what: 'Decide which work happens in the selected phase.',
     steps: ['Click a work zone to put it in the selected phase; click again to take it out.', 'Drag across several zones to paint them in one go.', 'Right-click a zone to take it out of its phase.'],
   },
@@ -100,6 +106,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'L',
     icon: '<path d="M6 3v5c0 4 12 4 12 8v5M6 21v-5M18 3v5"/>',
     short: 'Click a lane to pin it, then drag the pin sideways to shift the lane.',
+    touch: 'Tap a lane to pin it, then drag the pin sideways to shift the lane.',
     what: 'Shift lanes sideways to make room for the work while keeping traffic moving.',
     steps: [
       'Click a lane to drop a pin, then drag the pin sideways.',
@@ -113,6 +120,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'C',
     icon: '<path d="M10 3h4l5 16H5z"/><path d="M8.2 10h7.6M6.9 14.5h10.2M3 19h18"/>',
     short: 'Drag to draw a line of cones. Traffic cannot cross it.',
+    touch: 'Drag on the road to draw a line of cones. Use two fingers to move around.',
     what: 'Draw lines of cones, drums or barrier to close lanes and protect workers.',
     steps: [
       'Drag on the road to draw a line. Traffic cannot cross it.',
@@ -126,6 +134,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'B',
     icon: '<rect x="3" y="4" width="14" height="6" rx="1.5"/><path d="M17 7h3v5h-8v3"/><rect x="10" y="15" width="4" height="6" rx="1"/>',
     short: 'Drag for a rectangle, or click corners to outline any shape.',
+    touch: 'Drag for a rectangle, or tap corners one by one to outline any shape.',
     what: 'Lay temporary pavement so traffic can drive where there is only grass today.',
     steps: [
       'Drag to pave a rectangle.',
@@ -140,6 +149,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'G',
     icon: '<path d="M12 2.5 19.5 10 12 17.5 4.5 10z"/><path d="M12 17.5V22M12 7v3.5M12 13v.01"/>',
     short: 'Click anywhere off the open lanes to put up a sign facing that side\'s traffic.',
+    touch: 'Tap anywhere off the open lanes to put up a sign facing that side\'s traffic.',
     what: 'Put up signs and arrow boards that warn drivers ahead of the work.',
     steps: [
       'Pick the sign in the bar above the road, then click where it should stand: a shoulder, the median, a closed lane, temporary paving or beside the road. Not in a lane traffic is using.',
@@ -221,7 +231,7 @@ export class Editor {
 
   private splitAt(p: StationOffset): Target | null {
     if (Math.abs(p.d) > ROAD_HALF) return null;
-    const tol = this.px(GRAB_PX);
+    const tol = this.px(this.grabPx);
     let best: Target | null = null;
     let bestDist = tol;
     this.host.store.plan.splits.forEach((s, index) => {
@@ -250,7 +260,7 @@ export class Editor {
   }
 
   private pinAt(p: StationOffset): Target | null {
-    const tol = this.px(GRAB_PX);
+    const tol = this.px(this.grabPx);
     let best: Target | null = null;
     let bestDist = tol;
     for (const lc of this.phase.control.lanes) {
@@ -279,7 +289,7 @@ export class Editor {
   }
 
   private coneAt(p: StationOffset): Target | null {
-    const tol = this.px(GRAB_PX);
+    const tol = this.px(this.grabPx);
     const cones = this.phase.control.cones;
     for (let i = cones.length - 1; i >= 0; i--) {
       const c = cones[i];
@@ -299,7 +309,7 @@ export class Editor {
 
   private signAt(p: StationOffset): Target | null {
     const signs = this.phase.control.signs ?? [];
-    const tol = this.px(GRAB_PX);
+    const tol = this.px(this.grabPx);
     for (let i = signs.length - 1; i >= 0; i--) {
       const g = signs[i];
       if (Math.abs(g.s - p.s) < Math.max(tol, 2) && Math.abs(p.d - signD(g)) < Math.max(tol, 1.5)) return { kind: 'sign', index: i };
@@ -308,7 +318,7 @@ export class Editor {
   }
 
   private paveAt(p: StationOffset): Target | null {
-    const tol = this.px(GRAB_PX);
+    const tol = this.px(this.grabPx);
     const ps = this.phase.control.paving;
     for (let i = ps.length - 1; i >= 0; i--) {
       // Paving made for a lane has many corners close together: they are only grabbed once it is selected.
@@ -524,19 +534,70 @@ export class Editor {
     return true;
   }
 
+  private addCorner(p: StationOffset, free: boolean): void {
+    const draft = this.draft;
+    if (!draft) return;
+    const pt = this.snapPave(p, this.paveMagnets(null), free);
+    const first = draft[0];
+    const last = draft[draft.length - 1];
+    if (draft.length >= 3 && Math.hypot(first.s - p.s, first.d - p.d) < this.px(this.grabPx)) {
+      this.finishDraft();
+      return;
+    }
+    if (Math.hypot(last.s - pt.s, last.d - pt.d) < 0.3) {
+      if (draft.length >= 3) this.finishDraft();
+      return;
+    }
+    draft.push(pt);
+  }
+
+  /** Take back the last corner of the outline being drawn. */
+  undoCorner(): boolean {
+    if (!this.draft) return false;
+    this.draft.pop();
+    if (this.draft.length === 0) this.draft = null;
+    return true;
+  }
+
+  // ---------- touch helpers ----------
+
+  /** On-screen stand-ins for Shift (keep straight / keep the station) and Alt (no snapping). */
+  lockStraight = false;
+  noSnap = false;
+  /** How close (in screen pixels) a press must be to grab something; fingers need more room. */
+  private grabPx = GRAB_PX;
+
+  private straight(e: PointerEvent): boolean {
+    return e.shiftKey || this.lockStraight;
+  }
+
+  private free(e: PointerEvent): boolean {
+    return e.altKey || this.noSnap;
+  }
+
+  private setGrab(e: PointerEvent | null): void {
+    if (e) this.grabPx = e.pointerType === 'touch' ? TOUCH_GRAB_PX : GRAB_PX;
+  }
+
   // ---------- pointer handling ----------
 
   readonly pointer: PointerTool = {
-    hover: (w) => {
-      this.cursor = w && this.draft ? this.sd(w) : null;
+    hover: (w, e) => {
+      this.setGrab(e);
+      // A finger has no hover: the line from the last corner and the sign preview would only trail behind it.
+      const touch = e?.pointerType === 'touch';
+      this.cursor = w && this.draft && !touch ? this.sd(w) : null;
       if (this.drag) return;
       this.hover = w ? this.targetAt(this.sd(w)) : null;
-      if (this.tool === 'signs' && w && !this.hover) {
+      if (this.tool === 'signs' && w && !this.hover && !touch) {
         const at = this.signSpot(this.sd(w));
         this.signGhost = { at, ok: this.signSpotOk(at) };
       } else this.signGhost = null;
     },
-    down: (w, e) => this.press(this.sd(w), e),
+    down: (w, e) => {
+      this.setGrab(e);
+      return this.press(this.sd(w), e);
+    },
     drag: (w, e) => this.onMove?.(this.sd(w), e),
     up: () => {
       const done = this.drag;
@@ -565,12 +626,15 @@ export class Editor {
         return true;
       }
       if (e.button !== 0) return false;
-      const pt = this.snapPave(p, this.paveMagnets(null), e.altKey);
-      const first = this.draft[0];
-      const last = this.draft[this.draft.length - 1];
-      if (this.draft.length >= 3 && Math.hypot(first.s - p.s, first.d - p.d) < this.px(GRAB_PX)) return this.finishDraft();
-      if (Math.hypot(last.s - pt.s, last.d - pt.d) < 0.3) return this.draft.length >= 3 ? this.finishDraft() : true;
-      this.draft.push(pt);
+      // The corner goes down on release, so a second finger (to pinch or pan) can still call it off.
+      let at = p;
+      let free = this.free(e);
+      this.onMove = (q, ev) => {
+        at = q;
+        free = this.free(ev);
+        this.cursor = q;
+      };
+      this.drag = () => this.addCorner(at, free);
       return true;
     }
     const target = this.targetAt(p);
@@ -649,8 +713,8 @@ export class Editor {
         this.readout = this.pinReadout(laneId, pin);
         return this.startDrag(
           (q, ev) => {
-            pin.s = ev.shiftKey ? startS : Math.min(this.host.net().length, Math.max(0, snapStation(q.s, 10)));
-            pin.d = snapD(q.d, magnets, 0.45, ev.altKey);
+            pin.s = this.straight(ev) ? startS : Math.min(this.host.net().length, Math.max(0, snapStation(q.s, 10)));
+            pin.d = snapD(q.d, magnets, 0.45, this.free(ev));
             const lc = this.laneControl(laneId);
             lc.handles.sort((a, b) => a.s - b.s);
             this.hover = { kind: 'pin', laneId, index: lc.handles.indexOf(pin) };
@@ -680,8 +744,8 @@ export class Editor {
             const end = target.end;
             const other = end === 'a' ? line.b : line.a;
             return this.startDrag((q, ev) => {
-              const pt = place(q, ev.altKey);
-              if (ev.shiftKey) pt.d = other.d;
+              const pt = place(q, this.free(ev));
+              if (this.straight(ev)) pt.d = other.d;
               line[end] = pt;
               this.readout = this.coneReadout(line);
               store.live();
@@ -702,15 +766,15 @@ export class Editor {
         }
         if (!this.onRoad(p)) return false;
         store.begin();
-        const a = place(p, e.altKey);
+        const a = place(p, this.free(e));
         const line: ConeLine = { a, b: { ...a } };
         if (this.coneDevice !== 'cone') line.device = this.coneDevice;
         cones.push(line);
         this.selectedCone = cones.length - 1;
         return this.startDrag(
           (q, ev) => {
-            line.b = place(q, ev.altKey);
-            if (ev.shiftKey) line.b.d = line.a.d;
+            line.b = place(q, this.free(ev));
+            if (this.straight(ev)) line.b.d = line.a.d;
             this.readout = this.coneReadout(line);
             store.live();
           },
@@ -770,7 +834,7 @@ export class Editor {
           const magnets = this.paveMagnets(patch);
           return this.startDrag(
             (q, ev) => {
-              patch.points[k] = this.snapPave(q, magnets, ev.altKey);
+              patch.points[k] = this.snapPave(q, magnets, this.free(ev));
               this.readout = this.paveReadout(patch, patch.points[k]);
               store.live();
             },
@@ -789,12 +853,12 @@ export class Editor {
         // Press on bare ground: a drag makes a rectangle, a plain click starts an outline.
         store.begin();
         const magnets = this.paveMagnets(null);
-        const anchor = this.snapPave(p, magnets, e.altKey);
+        const anchor = this.snapPave(p, magnets, this.free(e));
         const patch: PavePatch = { points: rectPolygon(anchor.s, anchor.s, anchor.d, anchor.d) };
         paving.push(patch);
         return this.startDrag(
           (q, ev) => {
-            const c = this.snapPave(q, magnets, ev.altKey);
+            const c = this.snapPave(q, magnets, this.free(ev));
             patch.points = rectPolygon(Math.min(anchor.s, c.s), Math.max(anchor.s, c.s), Math.min(anchor.d, c.d), Math.max(anchor.d, c.d));
             this.readout = this.paveReadout(patch, c);
             store.live();
@@ -875,10 +939,15 @@ export class Editor {
     return true;
   }
 
-  /** Stop a drag without keeping it (Escape). */
+  /** Stop a drag without keeping it (Escape). Also drops an outline being drawn. */
   cancelDrag(): void {
     this.draft = null;
     this.cursor = null;
+    this.cancelPress();
+  }
+
+  /** Call off the press in progress only (a second finger came down to pinch); an outline being drawn stays. */
+  cancelPress(): void {
     if (!this.drag) return;
     this.drag = null;
     this.onMove = null;

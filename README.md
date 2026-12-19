@@ -47,6 +47,15 @@ Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+
 Escape cancels a drag. Live traffic restarts (same random seed) after each edit and runs the selected phase.
 The plan autosaves to browser storage (`src/platform/storage.ts`) and can be saved to and opened from a JSON file.
 
+### Phone view
+
+"Phone view" in the top bar switches to a layout for phones and tablets ("Desktop view" switches back; the choice is
+remembered, and a small or touch screen starts in phone view). The tools sit along the bottom, the side panel slides up
+from "Panel", and buttons are bigger. Pinch to zoom and drag with two fingers to move around (in either view); a second
+finger calls off a drag in progress. Buttons over the road stand in for the mouse and keyboard: Delete for whatever was
+last tapped (split, pin, cone line, sign, paving patch or corner, or a zone's phase), Finish shape / Undo corner / Cancel
+while outlining paving, and switches for Shift ("Keep station" with Lanes, "Straight" with Cones) and Alt ("Snap").
+
 ## Playing and scoring
 
 **Play plan** (P) measures today's road once for comparison, then runs every phase that has work in it.
@@ -83,6 +92,7 @@ and workers at the front, leaving finished road behind it (for show only).
 - `warm`: seconds to simulate before showing
 - `s`: station (m along the road) to centre on
 - `zoom`: pixels per meter
+- `layout`: `phone` or `desktop`, for this visit only; `panel=1` opens the panel sheet in phone view
 
 ## Layout
 

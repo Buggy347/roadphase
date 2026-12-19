@@ -121,9 +121,17 @@ function openTip(target: HTMLElement, content: TipContent, side: TipSide): void 
  * Show a styled pop-up when the pointer rests on (or the keyboard focuses) the target.
  * Content can be a function so prices and counts are read when it opens.
  */
+/** When a finger last touched the page: tapping focuses buttons, and that should not open their tooltips. */
+let touchedAt = -Infinity;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => e.pointerType === 'touch' && (touchedAt = performance.now()), true);
+}
+
 export function tooltip<T extends HTMLElement>(target: T, content: TipContent, side: TipSide = 'below'): T {
   target.removeAttribute('title');
-  const show = (): void => {
+  const show = (e?: Event): void => {
+    // Tooltips open on hover, which fingers don't have.
+    if ((e as PointerEvent | undefined)?.pointerType === 'touch' || performance.now() - touchedAt < 1000) return;
     clearTimeout(tipTimer);
     // Moving from one tooltip to the next opens straight away.
     const open = tipEl?.classList.contains('show') ?? false;
