@@ -297,4 +297,35 @@ describe('editor tools', () => {
     const b = new PlanStore(level01, storage);
     expect(b.plan.splits).toEqual([1234]);
   });
+
+  it('keeps a career job\'s plan apart from the free play plan', () => {
+    const storage = memoryStore();
+    new PlanStore(level01, storage).edit((plan) => plan.splits.push(1000));
+    const career = new PlanStore(level01, storage, 'career-plan:add-lane');
+    expect(career.plan.splits).toEqual([]);
+    career.edit((plan) => plan.splits.push(1500));
+    expect(new PlanStore(level01, storage).plan.splits).toEqual([1000]);
+    expect(new PlanStore(level01, storage, 'career-plan:add-lane').plan.splits).toEqual([1500]);
+  });
+
+  it('refuses to use a locked tool (a career job without the machine), and says why', () => {
+    const locked = new Editor({
+      level: level01,
+      cfg,
+      store,
+      cam: Object.assign(new Camera(), { scale: 4 }),
+      net: () => net,
+      message: (m) => messages.push(m),
+      locked: (t) => (t === 'pave' ? 'You need a paving machine.' : t === 'lanes' ? 'You need a line painting truck.' : null),
+    });
+    editor = locked;
+    expect(drag('pave', [800, -3], [900, 3])).toBe(false);
+    expect(store.phase.control.paving).toHaveLength(0);
+    expect(click('lanes', [1000, 9])).toBe(false);
+    expect(store.phase.control.lanes).toHaveLength(0);
+    expect(messages).toEqual(['You need a paving machine.', 'You need a line painting truck.']);
+    // Tools that need nothing still work.
+    expect(drag('cones', [500, 14.4], [700, 10.8])).toBe(true);
+    expect(store.phase.control.cones).toHaveLength(1);
+  });
 });

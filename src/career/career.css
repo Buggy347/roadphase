@@ -1,0 +1,466 @@
+/* The career's start page: job board, contract screen and yard. On top of ../ui/app.css and ../game/game.css. */
+
+#app.board {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+}
+
+/* The game page stops the page scrolling in phone view; this page has to scroll. */
+body.board-page,
+body.board-page.phone {
+  overflow: auto;
+  -webkit-user-select: auto;
+  user-select: auto;
+}
+
+.board-top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.board-top .title {
+  font-size: 15px;
+}
+
+.board-top .nav {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.board-top a.btn,
+.board-main a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.board-top .spacer {
+  flex: 1;
+}
+
+.board-top .bank {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+
+.board-top .rep {
+  color: #ffd166;
+  font-weight: 600;
+  cursor: help;
+}
+
+.board-main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px 20px 40px;
+}
+
+.board-main h1 {
+  margin: 14px 0 6px;
+  font-size: 24px;
+}
+
+.board-main .lead {
+  max-width: 720px;
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.board-main .small {
+  font-size: 12px;
+}
+
+.btn.big {
+  padding: 8px 16px;
+  font-size: 14px;
+}
+
+/* ---------- start screen ---------- */
+
+/* No career bar until a mode is picked. */
+#app.board.menu .board-top .nav,
+#app.board.menu .board-top .bank,
+#app.board.menu .board-top .rep {
+  display: none;
+}
+
+.menu-title {
+  margin-top: 40px !important;
+  font-size: 34px !important;
+  text-align: center;
+}
+
+.board-main .menu-lead {
+  margin: 0 auto 28px;
+  text-align: center;
+}
+
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px 24px;
+  border: 1px solid #39414b;
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.mode-card:hover,
+.mode-card:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.mode-card h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.mode-card p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.mode-card .mode-status {
+  font-weight: 600;
+}
+
+.mode-card .mode-status.muted {
+  font-weight: normal;
+}
+
+.mode-card .rep {
+  color: #ffd166;
+}
+
+.mode-card .row {
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+.menu-foot {
+  margin-top: 28px;
+  text-align: center;
+}
+
+.menu-foot a {
+  color: var(--accent);
+}
+
+/* ---------- job board ---------- */
+
+.job-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.job-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid #39414b;
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.job-card[role='button'] {
+  cursor: pointer;
+}
+
+.job-card[role='button']:hover {
+  border-color: var(--accent);
+}
+
+.job-card h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.job-card p {
+  margin: 0;
+}
+
+.job-card .row {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.job-card.locked {
+  opacity: 0.55;
+}
+
+.job-card.free {
+  border-style: dashed;
+}
+
+.job-facts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-weight: 600;
+}
+
+.footer {
+  margin-top: 28px;
+}
+
+/* ---------- contract ---------- */
+
+.contract-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+}
+
+.card {
+  padding: 12px 16px;
+  border: 1px solid #39414b;
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.card h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.card .pay {
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.card .pay > span:first-child {
+  cursor: help;
+  border-bottom: 1px dotted #4a525c;
+}
+
+.card .pay .muted {
+  font-size: 14px;
+  font-weight: normal;
+}
+
+table.stars-table {
+  margin: 8px 0;
+}
+
+table.stars-table th {
+  width: auto;
+}
+
+table.kit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+table.kit-table th,
+table.kit-table td {
+  padding: 5px 6px;
+  text-align: left;
+  font-weight: normal;
+}
+
+table.kit-table thead th {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+table.kit-table tbody th {
+  cursor: help;
+}
+
+table.kit-table tbody tr {
+  border-top: 1px solid var(--line);
+}
+
+table.kit-table tr.rec-ok td:last-child {
+  color: #7cf2b0;
+}
+
+table.kit-table tr.rec-bad {
+  background: rgba(255, 80, 80, 0.1);
+}
+
+table.kit-table tr.rec-bad td:last-child,
+table.kit-table tr.rec-bad td:nth-child(3) {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+table.kit-table tr.rec-ok td:nth-child(3) {
+  color: #7cf2b0;
+  font-weight: 600;
+}
+
+.warn-box {
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: 1px solid #ffd166;
+  border-radius: 6px;
+  background: rgba(255, 209, 102, 0.1);
+  color: #ffe3a3;
+}
+
+.warn-box p {
+  margin: 3px 0;
+}
+
+.actions {
+  margin-top: 16px;
+}
+
+/* ---------- yard ---------- */
+
+.yard-bank {
+  font-size: 15px;
+}
+
+.yard-bank .note {
+  color: var(--accent);
+}
+
+.yard-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.yard-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid #39414b;
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.yard-row.rec-bad {
+  border-color: var(--bad);
+}
+
+.yard-row.rec-ok {
+  border-color: #3f8f66;
+}
+
+.yard-row.rec-bad .rec {
+  color: var(--bad);
+}
+
+.yard-row.rec-ok .rec {
+  color: #7cf2b0;
+}
+
+.yard-row .own {
+  min-width: 80px;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.yard-row .trade {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 260px;
+}
+
+.btn.buy {
+  border-color: #6b4a22;
+}
+
+.tip-wrap {
+  display: inline-flex;
+}
+
+/* ---------- phone view and narrow screens ---------- */
+
+@media (max-width: 720px) {
+  .contract-grid,
+  .mode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+body.phone .contract-grid,
+body.phone .mode-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.phone .menu-title {
+  margin-top: 16px !important;
+}
+
+body.phone .board-top {
+  padding: 6px 10px;
+  padding-top: max(6px, env(safe-area-inset-top));
+}
+
+body.phone .board-main {
+  padding: 10px 12px 40px;
+}
+
+body.phone .yard-row {
+  flex-wrap: wrap;
+}
+
+body.phone .yard-row .grow {
+  flex-basis: 100%;
+}
+
+body.phone .yard-row .own {
+  text-align: left;
+}
+
+body.phone .yard-row .own {
+  min-width: 0;
+}
+
+body.phone .yard-row .trade {
+  flex: 1;
+  width: auto;
+  flex-wrap: nowrap;
+}
+
+body.phone .yard-row .trade .btn {
+  padding: 0 10px;
+}
+
+body.phone .job-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.phone .btn.big {
+  min-height: 46px;
+}

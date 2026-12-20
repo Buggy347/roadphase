@@ -7,7 +7,7 @@ You plan the work and the traffic control; simulated traffic shows you how it we
 
 ```
 npm install
-npm run dev        # game: http://localhost:5173/   sandbox: http://localhost:5173/sandbox.html
+npm run dev        # start screen: http://localhost:5173/   job board: /?career=1   free play: /?free=1   sandbox: /sandbox.html
 npm test           # geometry, plan model and editing, editor tools, lane network, traffic calibration
 npm run sim        # headless runs of every sandbox scenario
 npm run sim -- closure-cones --eb 2600 --seed 3
@@ -18,6 +18,35 @@ npm run build      # type-checks (including a DOM-free check of src/core) and bu
 ```
 
 Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
+
+## Contractor career
+
+The game opens on a **start screen** (`/`) where you pick **Career** (start or continue) or **Free play**, with a link
+to the traffic sandbox. The career design is in `docs/career-plan.md`; steps 1–4 are built, with "Add a lane"
+(level 1) as the only job so far.
+
+- **Job board** (`/?career=1`): your bank balance and reputation (best stars of every job added up), a card per job
+  (pay, best stars, or the stars needed to unlock it), the yard, "← Menu" back to the start screen, and "Start a new
+  career".
+- **Contract screen** (`/?contract=add-lane`): the brief, the pay, the three star targets with their bonuses, and the
+  recommended equipment, each line green if you own enough and red if you don't, with the price of what is missing.
+  You can take the job either way.
+- **Yard** (`/?yard=1`): buy equipment (never into debt; one of each machine) and sell it back for half price.
+- **In a career job** (`/?job=add-lane`) you can only use what you own. A plan needs, of each item, the most any one
+  phase with work uses (cones and drums: one per 10 m of line; barrier: one 6 m section per 6 m; signs and arrow boards
+  by count). The Cones and Signs options bars show "This phase: Cones 324 / 150", red when over; the Phases tab lists
+  what the whole plan needs. You can sketch with more than you own, but Play is refused until you own it. Night and
+  round-the-clock work need light towers, the Lanes tool needs the line painting truck, and the Pave tool and
+  "Pave under" need the paving machine; without them they are greyed out and say what to buy.
+- **Getting paid**: pay (the 1-star cost limit plus 15%) minus the plan's total cost, plus a star bonus the first
+  time each star level is reached (+10% of pay at 2 stars, +25% at 3). Later plays of the same job pay 25% of the
+  profit. A failed play, a plan too costly for a star, or the exact plan already paid for earns nothing and costs
+  nothing. The results card shows the sums.
+- **Free play** (`/?free=1`) is the puzzle as before: everything unlocked, no money. It keeps its own plan, and its
+  "← Menu" button goes back to the start screen (a career job's "← Jobs" goes to the job board). Any of the editor's
+  URL options below (for example `/?tool=pave&example=1&play=1`) also open free play.
+- Prices, pay and bonuses are in `src/core/career/kit.ts` and `src/core/career/money.ts`; jobs in `src/levels/jobs.ts`.
+  A job's recommended equipment is what its 3-star reference plan uses, checked by `tests/kit.test.ts`.
 
 ## The editor (game page)
 

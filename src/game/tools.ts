@@ -168,6 +168,8 @@ export interface EditorHost {
   cam: Camera;
   net(): LaneNetwork;
   message(text: string): void;
+  /** Why a tool can't be used (a career job without the machine for it), or null if it can. */
+  locked?(tool: ToolId): string | null;
 }
 
 export class Editor {
@@ -596,6 +598,11 @@ export class Editor {
     },
     down: (w, e) => {
       this.setGrab(e);
+      const lock = this.host.locked?.(this.tool);
+      if (lock) {
+        this.host.message(lock);
+        return false;
+      }
       return this.press(this.sd(w), e);
     },
     drag: (w, e) => this.onMove?.(this.sd(w), e),

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { KIT, KIT_ITEMS, kitNeeded } from '../src/core/career/kit';
 import { parsePlan } from '../src/core/model/planEdit';
 import { makeConfig } from '../src/core/sim/config';
 import { evaluatePlan } from '../src/core/scoring/score';
@@ -40,5 +41,8 @@ for (const { name, plan } of plans) {
     );
   }
   console.log(`   setup ${money(score.costs.setup)} + paving ${money(score.costs.paving)} + devices ${money(score.costs.devices)} + signs ${money(score.costs.signs)} + lines ${money(score.costs.lines)} + delay ${money(score.costs.delay)} + safety ${money(score.costs.safety)} + breakdowns ${money(score.costs.incidents)}`);
+  const kit = kitNeeded(level, plan);
+  const kitWords = KIT_ITEMS.filter((id) => kit[id] > 0).map((id) => (KIT[id].kind === 'machine' ? KIT[id].label.toLowerCase() : `${kit[id]} ${KIT[id].many}`));
+  console.log(`   equipment (career): ${kitWords.length ? kitWords.join(', ') : 'none'}`);
   for (const p of score.problems) console.log(`   ! ${p}`);
 }

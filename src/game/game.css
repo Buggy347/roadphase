@@ -1,6 +1,9 @@
 /* Game page additions on top of ../ui/app.css. */
 
 #topbar a.btn {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
   text-decoration: none;
 }
 
@@ -918,4 +921,76 @@ body.phone .results-host {
   padding: 10px;
   align-items: flex-start;
   overflow-y: auto;
+}
+
+/* ---------- career jobs: equipment limits, bank, payout ---------- */
+
+.tool-btn .lock {
+  display: none;
+  position: absolute;
+  bottom: 2px;
+  right: 3px;
+  font-size: 10px;
+}
+
+.tool-btn.locked {
+  opacity: 0.45;
+}
+
+.tool-btn.locked .lock {
+  display: block;
+}
+
+.btn.locked {
+  opacity: 0.5;
+}
+
+.tip .tip-lock {
+  color: #ffd166;
+}
+
+#topbar .bank {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+
+#toolbar .count {
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+
+#toolbar .count.bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+table.readout td.good {
+  color: #7cf2b0;
+}
+
+table.readout.kit tbody th {
+  cursor: help;
+}
+
+.payout {
+  margin: 8px 0 10px;
+  padding: 8px 12px;
+  border: 1px solid #3f8f66;
+  border-radius: 8px;
+  background: rgba(124, 242, 176, 0.07);
+}
+
+.payout.none {
+  border-color: #5d6066;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.payout h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.payout p {
+  margin: 4px 0 0;
 }

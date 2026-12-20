@@ -1,0 +1,86 @@
+# Contractor career: plan
+
+Status 2026-12-20: steps 1–4 built (kit model, career save and money rules, job board / contract / yard screens, editor limits), with "Add a lane" (level 1) as the only job. Steps 5–6 wait for the user's playtest.
+
+Decisions made while building steps 1–4:
+- A plan that works but earns 0 stars is not paid (like a failed play), since it costs more than the 1-star limit.
+- Playing the exact plan already paid for pays nothing, so "Watch again" can't collect the replay pay over and over.
+- A job's recommended kit is stored in `src/levels/jobs.ts` and a test checks it equals `kitNeeded` of the 3-star reference plan (the reference plans stay with the tests, so the game does not ship its answers).
+- Career plans autosave apart from free play plans (`career-plan:<job>`).
+- At the user's request, the game opens on a start screen that picks Career or Free play; the job board is `?career=1` and no longer has a Free play card.
+- Starting money is $70,000 for now: enough for "Add a lane"'s recommended kit ($66,250 missing from the starting kit). Step 6 sets the real figure once "Pipe repair" is the first job.
+
+## What the user asked for
+- A contractor career on top of the puzzle levels: take jobs, earn money, buy machinery and signs.
+- **Equipment is required**: you can only use what you own. Owning the right kit is part of getting 3 stars.
+- The **contract screen** lists a recommended amount of each item. Each line is **green** if you own enough and **red** if you don't.
+
+## The loop
+1. Pick a job on the **job board**. Open its **contract screen**: brief, pay, star targets, recommended kit (green/red).
+2. Take the job (allowed even with red lines; the screen warns that 3 stars will be hard or impossible).
+3. Plan it in the editor with the kit you own. Play.
+4. Get paid: **pay − plan cost + star bonus** goes into your bank. A failed play earns and costs nothing; just try again.
+5. Buy kit in the **yard/shop**, then take the next job.
+
+Framing for the cost: the contract charges you for delay to drivers (real highway agencies do this; it is called "lane rental"), for safety events, and for set-up and take-down labour. So the job score that exists today stays exactly as it is. Equipment purchases are a separate, career-level expense from the bank. That means **no star recalibration of level 1** is needed.
+
+## Equipment (counted, not unlimited)
+
+| Item | Unit | How a plan uses it | Starting kit | Rough price |
+|---|---|---|---|---|
+| Cones | each | one per 10 m of cone line | 150 | $25 |
+| Drums | each | one per 10 m of drum line | 0 | $60 |
+| Concrete barrier | 6 m section | one per 6 m of barrier line | 0 | $600 |
+| Road work ahead sign | each | one per sign | 2 | $400 |
+| Reduced speed sign | each | one per sign | 0 | $300 |
+| Arrow board | each | one per board | 0 | $8,000 |
+| Light towers | set | needed for night shift and round the clock | no | $15,000 |
+| Paving machine | machine | needed for the Pave tool and "Pave under" | no | $60,000 |
+| Line painting truck | truck | needed to shift lanes (temporary lines) | no | $40,000 |
+
+Prices are first guesses, to be balanced in step 6.
+
+**How much a plan needs** = the most it uses in any one phase (phases happen one after another, so gear moves on from phase to phase). A function `kitNeeded(level, plan)` returns this per item. Machines are yes/no: needed if any phase uses what they unlock.
+
+**Selling back** at 50% of the price, so a wrong purchase is never a dead end.
+
+## Editor rules in career mode
+- Placing beyond what you own is still allowed (so you can sketch), but the item's count turns red: "Drums 46 / 40". This works like an unbuildable lane shift does today: it shows red and **Play is refused** while any count is over.
+- A count bar in the options bar of the Cones and Signs tools, and a kit summary in the Phases tab.
+- Without light towers, the night and round-the-clock work hours are greyed out, with a tooltip saying what to buy. The same goes for the Pave tool without the paving machine, and for lane dragging without the line truck.
+- **Free play** (today's game, opened from the job board) keeps everything unlocked and unlimited.
+
+## Money rules
+- **Pay** per job is set at the 1-star cost plus a margin, so any passing plan makes a profit. The bank never goes below zero.
+- **Star bonus**: for example +10% of pay for 2 stars and +25% for 3 stars, paid the first time each star level is reached.
+- **Replays** pay 25% of the profit, so a player who is short of money can always earn more on old jobs without making grinding the best strategy.
+- **Reputation** = total stars. Jobs unlock at star totals (for example, job 3 needs 3 stars).
+
+## Recommended kit is computed, never typed in
+Each job has a 3-star reference plan (as level 1 already does). The contract screen's recommended kit is `kitNeeded` of that plan. So the recommendation is always honest: a known 3-star plan uses exactly that.
+
+**No-dead-end test**: for each job in order, the starting money plus the pay from 2-star plays of all earlier jobs must cover its recommended kit. This runs with the other tests, so balance changes can't quietly break the career.
+
+## First jobs (all on today's straight highway, so no new road geometry)
+Each teaches one idea and needs one new purchase:
+1. **Pipe repair**: only the drainage pipes, light traffic. Starting kit only: cones and warning signs.
+2. **Resurface at night**: tie-ins only, on a busy road where day closures fail or cost a fortune. Teaches night work, so you buy **light towers**.
+3. **Add a lane**: today's level 1. The 3-star plan shifts lanes, so you buy the **line truck**.
+4. **Tight squeeze**: no room for a closure. Shift traffic onto temporary paving, so you buy the **paving machine**.
+5. **Workers at risk**: high speed and work right beside traffic. You buy **barrier** and an **arrow board**.
+
+Each job is a `Level` variant (different work items, traffic and brief) plus reference plans and star targets.
+
+## Build order
+1. **Kit model**: equipment list and prices, `kitNeeded(level, plan)`, unit counting (cone line length to cones, etc.). Tests.
+2. **Career save**: bank, owned kit, per-job progress (stars, best cost, paid star bonuses), stored in browser storage like the plan autosave. Payout and sell-back rules as pure functions. Tests.
+3. **Screens**: job board (the new start page), contract screen with green/red recommended kit, yard/shop (buy and sell). Phone view too.
+4. **Editor limits**: count bars, red counts, Play refused when over, locked shifts, Pave tool and lane dragging. Free play unchanged. Editor tests.
+5. **Jobs 1, 2, 4, 5**: level variants, reference plans, star targets (`npm run score`), recommended kit derived from them.
+6. **Balance**: prices, pay and bonuses; the no-dead-end test; a playthrough.
+
+Each step is usable on its own. After steps 1 to 4 the career works with level 1 as its only job.
+
+## Open choices (defaults above, easy to change)
+- Replay pay (25% of profit), sell-back (50%), star bonus sizes.
+- Whether to add crews later (owning a second crew lets two stretches of the same work go at once). Left out of the first version.

@@ -26,8 +26,13 @@ import { lineMoveLength } from '../core/model/striping';
 import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
+import { jobById } from '../levels/jobs';
+import { KIT, KIT_ITEMS, kitProblems, kitUse, machineMessage, phaseKit, type KitItemId, type MachineId } from '../core/career/kit';
+import { progressOf, settlePlay, type CareerSave, type Settlement } from '../core/career/money';
+import { loadCareer, saveCareer } from '../career/careerStore';
 import { openTextFile, saveTextFile } from '../platform/files';
 import { defaultStore } from '../platform/storage';
+import { initialLayout, rememberLayout, type Layout } from '../ui/layout';
 import { drawLabels, drawStationing, formatStation } from '../render/annotations';
 import { phaseColor, workItemColor } from '../render/colors';
 import { Overview } from '../render/overview';
@@ -63,10 +68,30 @@ const fmtMoney = (n: number): string => `$${n.toLocaleString()}`;
 const fmtClock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-const level: Level = level01;
+/** The career job being planned (?job=), or undefined in free play, where everything is unlocked and unlimited. */
+const job = jobById(new URLSearchParams(location.search).get('job'));
+const level: Level = job?.level ?? level01;
 const cfg = makeConfig();
 const storage = defaultStore();
-const store = new PlanStore(level, storage);
+/** The career (money and equipment owned), in a career job only. */
+let career: CareerSave | null = job ? loadCareer(storage) : null;
+const store = new PlanStore(level, storage, job ? `career-plan:${job.id}` : undefined);
+
+/** Where the start screen, the job board and the yard are. */
+const menuUrl = location.pathname;
+const boardUrl = `${location.pathname}?career=1`;
+const yardUrl = `${location.pathname}?yard=1${job ? `&from=${encodeURIComponent(job.id)}` : ''}`;
+
+/** Which machine each tool needs in a career job. */
+const TOOL_MACHINE: Partial<Record<ToolId, MachineId>> = { lanes: 'lineTruck', pave: 'paver' };
+const owns = (item: KitItemId): boolean => !career || career.owned[item] > 0;
+/** Why a tool can't be used, or null if it can (always null in free play). */
+function toolLock(t: ToolId): string | null {
+  const m = TOOL_MACHINE[t];
+  return m && !owns(m) ? machineMessage(m) : null;
+}
+/** Kit problems that stop Play in a career job. */
+const kitProblemsNow = (): string[] => (career ? kitProblems(level, store.plan, career.owned) : []);
 const state = {
   speed: 4,
   paused: false,
@@ -78,14 +103,19 @@ let play: PlayRun | null = null;
 /** Today's traffic, measured once per session (and again if the sim settings change). */
 let baselineCache: { revision: number; value: Baseline } | null = null;
 /** The last finished play, and the plan it was for (so we can tell when it is out of date). */
-let lastResult: { plan: string; score: PlanScore } | null = null;
+let lastResult: { plan: string; score: PlanScore; settlement?: Settlement } | null = null;
 
 interface Best {
   stars: number;
   total: number;
 }
 const bestKey = `best:${level.id}`;
+/** The best result so far: in a career job the job's best paid play, in free play the best on this level. */
 function loadBest(): Best | null {
+  if (job && career) {
+    const p = progressOf(career, job.id);
+    return p.bestCost !== null ? { stars: p.bestStars, total: p.bestCost } : null;
+  }
   try {
     const b = JSON.parse(storage.get(bestKey) ?? 'null') as Best | null;
     return b && Number.isFinite(b.stars) && Number.isFinite(b.total) ? b : null;
@@ -159,11 +189,28 @@ tooltip(startOverBtn, () => tip('Start over', ['Clear everything and start a new
 tooltip(clock, () => tip('Traffic clock', ['Minutes of simulated traffic so far.']));
 tooltip(sandboxLink, () => tip('Traffic sandbox', ['A separate page for trying lane closures and traffic settings without a plan.']));
 tooltip(layoutBtn, () => tip(layout === 'phone' ? 'Desktop view' : 'Phone view', [layout === 'phone' ? 'Switch to the layout for a computer with a mouse and keyboard.' : 'Switch to a layout for a phone or tablet: bigger buttons, tools along the bottom, and on-screen buttons for Delete and the like.']));
+/** Back out: a career job goes back to the job board, free play to the start screen. */
+const jobsLink = el('a', { class: 'btn edit-only', href: job ? boardUrl : menuUrl }, job ? '← Jobs' : '← Menu');
+tooltip(jobsLink, () =>
+  tip(job ? 'Back to the job board' : 'Back to the menu', [
+    'Your plan saves itself, so you can come back to it.',
+    job ? '' : 'The menu is where you pick career or free play.',
+  ].filter(Boolean)),
+);
+/** The bank balance, in a career job. */
+const bankEl = el('span', { class: 'bank' });
+tooltip(bankEl, () => tip('Bank', ['Your money. A finished play that earns at least one star pays into it. Buy equipment with it in the yard.']));
+function refreshBank(): void {
+  bankEl.textContent = career ? `$${career.bank.toLocaleString()}` : '';
+  bankEl.hidden = !career;
+}
 const topbar = el(
   'header',
   { id: 'topbar' },
   panelBtn,
-  el('strong', { class: 'level-name' }, level.name),
+  jobsLink,
+  el('strong', { class: 'level-name' }, job ? job.title : `Free play: ${level.name}`),
+  bankEl,
   el('span', { class: 'group edit-only' }, undoBtn, redoBtn),
   el('span', { class: 'group edit-only' }, saveBtn, openBtn, startOverBtn),
   el('span', { class: 'spacer' }),
@@ -187,7 +234,14 @@ TOOL_GROUPS.forEach((group, gi) => {
   if (gi > 0) toolStrip.append(el('div', { class: 'tool-sep' }));
   for (const t of group) {
     const info = TOOL_INFO[t];
-    const b = el('button', { class: 'tool-btn', 'aria-label': `${info.label} (${info.key})` }, icon(info.icon), el('span', { class: 'tool-label' }, info.label), el('kbd', {}, info.key));
+    const b = el(
+      'button',
+      { class: 'tool-btn', 'aria-label': `${info.label} (${info.key})` },
+      icon(info.icon),
+      el('span', { class: 'tool-label' }, info.label),
+      el('kbd', {}, info.key),
+      el('span', { class: 'lock', 'aria-hidden': 'true' }, '🔒'),
+    );
     tooltip(b, () => toolTip(t), 'right');
     b.addEventListener('click', () => setTool(t));
     toolBtns.set(t, b);
@@ -205,26 +259,14 @@ const cam = viewport.cam;
 
 // ---------- phone / desktop layout ----------
 
-type Layout = 'phone' | 'desktop';
-const LAYOUT_KEY = 'ui:layout';
-
-/** ?layout= wins, then the last choice made with the switch, then a guess from the screen. */
-function initialLayout(): Layout {
-  const q = new URLSearchParams(location.search).get('layout');
-  if (q === 'phone' || q === 'desktop') return q;
-  const saved = storage.get(LAYOUT_KEY);
-  if (saved === 'phone' || saved === 'desktop') return saved;
-  return window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-width: 1100px)').matches ? 'phone' : 'desktop';
-}
-
-let layout: Layout = initialLayout();
+let layout: Layout = initialLayout(storage);
 const isPhone = (): boolean => layout === 'phone';
 /** Pick the wording for the layout in use. */
 const say = (desktop: string, phone: string): string => (isPhone() ? phone : desktop);
 
 function setLayout(l: Layout, remember: boolean): void {
   layout = l;
-  if (remember) storage.set(LAYOUT_KEY, l);
+  if (remember) rememberLayout(storage, l);
   document.body.classList.toggle('phone', l === 'phone');
   layoutBtn.textContent = l === 'phone' ? 'Desktop view' : 'Phone view';
   setPanelOpen(false);
@@ -253,7 +295,7 @@ function message(text: string): void {
   toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 3500);
 }
 
-const editor = new Editor({ level, cfg, store, cam, net: () => net, message });
+const editor = new Editor({ level, cfg, store, cam, net: () => net, message, locked: toolLock });
 viewport.tool = editor.pointer;
 viewport.onGestureStart = () => editor.cancelPress();
 
@@ -315,6 +357,8 @@ const lastCostBox = el('div');
 const liveTitle = el('h3', {}, 'Live traffic');
 const playBox = el('div', { class: 'play-progress' });
 const resultBox = el('div');
+/** Career jobs: what the plan needs against what you own. */
+const kitBox = el('div');
 const TAB_KEY = 'ui:tab';
 let panelTabs: Tabs | null = null;
 
@@ -347,25 +391,58 @@ function button(label: string, onClick: () => void, attrs: Record<string, string
   return b;
 }
 
-/** A row of buttons where one is picked (like a radio group). */
-function seg<T extends string>(options: { value: T; label: string; tip: () => Node | string }[], current: T, pick: (v: T) => void): HTMLElement {
+/** Grey out a button that needs a machine you don't own (it still says why when pressed). */
+function lockable(b: HTMLButtonElement, locked: boolean): HTMLButtonElement {
+  if (locked) {
+    b.classList.add('locked');
+    b.setAttribute('aria-disabled', 'true');
+    b.prepend('🔒 ');
+  }
+  return b;
+}
+
+/**
+ * A row of buttons where one is picked (like a radio group). An option with `locked` set
+ * (a career job without the machine for it) looks greyed out and says why when pressed.
+ */
+function seg<T extends string>(options: { value: T; label: string; tip: () => Node | string; locked?: string | null }[], current: T, pick: (v: T) => void): HTMLElement {
   return el(
     'span',
     { class: 'seg', role: 'radiogroup' },
     ...options.map((o) => {
-      const b = el('button', { class: `btn${o.value === current ? ' active' : ''}`, role: 'radio', 'aria-checked': String(o.value === current) }, o.label);
+      const b = el('button', { class: `btn${o.value === current ? ' active' : ''}${o.locked ? ' locked' : ''}`, role: 'radio', 'aria-checked': String(o.value === current) }, o.locked ? `🔒 ${o.label}` : o.label);
+      if (o.locked) b.setAttribute('aria-disabled', 'true');
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        pick(o.value);
+        if (o.locked) message(o.locked);
+        else pick(o.value);
       });
-      return tooltip(b, o.tip);
+      return tooltip(b, o.locked ? () => withLock(o.tip(), o.locked as string) : o.tip);
     }),
   );
 }
 
+/** A tooltip with a line saying what to buy added at the end. */
+function withLock(content: Node | string, lock: string): HTMLElement {
+  return el('div', {}, typeof content === 'string' ? el('p', {}, content) : content, el('p', { class: 'tip-lock' }, `🔒 ${lock}`));
+}
+
 function toolTip(t: ToolId): HTMLElement {
   const info = TOOL_INFO[t];
-  return tip(info.label, [info.what, info.steps], info.key);
+  const body = tip(info.label, [info.what, info.steps], info.key);
+  const lock = toolLock(t);
+  return lock ? withLock(body, lock) : body;
+}
+
+/** Grey out the tools the career job has no machine for (nothing changes in free play). */
+function refreshLocks(): void {
+  toolBtns.forEach((b, t) => {
+    const locked = toolLock(t) !== null;
+    b.classList.toggle('locked', locked);
+    if (locked) b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+  });
+  if (toolLock(editor.tool)) setTool('work');
 }
 
 function buildPanel(): void {
@@ -402,7 +479,7 @@ function buildPanel(): void {
       {
         id: 'phases',
         label: 'Phases',
-        body: el('div', {}, brief, section('Result', resultBox), section('Phases', phasesBox, el('div', { class: 'row' }, addBtn, dupBtn))),
+        body: el('div', {}, brief, section('Result', resultBox), section('Phases', phasesBox, el('div', { class: 'row' }, addBtn, dupBtn)), ...(job ? [section('Equipment', kitBox)] : [])),
         tip: () => tip('Phases', ['The job, your phases in the order they are built, and the last score.']),
       },
       {
@@ -465,7 +542,7 @@ function refreshResultBox(): void {
   if (lastResult) {
     const s = lastResult.score;
     const current = lastResult.plan === JSON.stringify(store.plan);
-    const show = button('Show results', () => showResults(s, JSON.parse(lastResult!.plan)));
+    const show = button('Show results', () => showResults(s, JSON.parse(lastResult!.plan), lastResult!.settlement));
     parts.push(
       el('div', { class: 'result-line' }, el('span', { class: `stars small${s.passed ? '' : ' none'}` }, starsText(s.stars)), ` ${fmtMoney(s.costs.total)}${s.passed ? '' : ' · failed'}`),
       el('p', { class: 'muted' }, current ? 'From the last play of this plan.' : 'The plan has changed since it was played.'),
@@ -474,14 +551,14 @@ function refreshResultBox(): void {
   } else {
     parts.push(el('p', { class: 'muted' }, 'Press Play plan to run every phase and see how it scores.'));
   }
-  if (best) parts.push(el('p', { class: 'muted' }, `Best on this level: ${starsText(best.stars)} ${fmtMoney(best.total)}`));
+  if (best) parts.push(el('p', { class: 'muted' }, `Best on this ${job ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`));
   resultBox.replaceChildren(...parts);
 }
 
 // ---------- play ----------
 
 function startPlay(): void {
-  const problems = ruleProblems(level, store.plan, playablePhaseIndexes());
+  const problems = buildProblems();
   if (problems.length) {
     message(`This plan can't be built yet. ${problems[0]}`);
     panelTabs?.select('phases');
@@ -509,20 +586,32 @@ function stopPlay(): void {
 
 function finishPlay(p: PlayRun): void {
   const score = p.score as PlanScore;
-  lastResult = { plan: JSON.stringify(p.plan), score };
-  const best = loadBest();
-  if (score.passed && (!best || score.stars > best.stars || (score.stars === best.stars && score.costs.total < best.total))) {
-    storage.set(bestKey, JSON.stringify({ stars: score.stars, total: score.costs.total }));
+  const planJson = JSON.stringify(p.plan);
+  let settlement: Settlement | undefined;
+  if (job) {
+    // Get paid. Read the career again first, in case the yard changed it in another tab.
+    const r = settlePlay(loadCareer(storage), job, score, planJson);
+    career = r.save;
+    saveCareer(storage, career);
+    settlement = r.result;
+    refreshBank();
+  } else {
+    const best = loadBest();
+    if (score.passed && (!best || score.stars > best.stars || (score.stars === best.stars && score.costs.total < best.total))) {
+      storage.set(bestKey, JSON.stringify({ stars: score.stars, total: score.costs.total }));
+    }
   }
-  showResults(score, p.plan);
+  lastResult = { plan: planJson, score, ...(settlement ? { settlement } : {}) };
+  showResults(score, p.plan, settlement);
 }
 
-function showResults(score: PlanScore, plan: Plan): void {
+function showResults(score: PlanScore, plan: Plan, settlement?: Settlement): void {
   resultsHost.replaceChildren(
     renderResults(level, plan, score, loadBest(), {
       back: stopPlay,
       again: startPlay,
-    }),
+      ...(job ? { jobs: () => location.assign(boardUrl) } : {}),
+    }, settlement),
   );
 }
 
@@ -562,6 +651,7 @@ function refreshPanel(): void {
   if (editor.selectedSign !== null && editor.selectedSign >= (store.phase.control.signs?.length ?? 0)) editor.selectedSign = null;
   if (editor.selectedPave !== null && editor.selectedPave >= store.phase.control.paving.length) editor.selectedPave = null;
   refreshResultBox();
+  refreshKitBox();
   refreshPhasesTab();
   refreshPhaseTab();
   refreshWorkTab();
@@ -573,6 +663,63 @@ function refreshPanel(): void {
   panelTabs?.badge('work', cov.unassigned.length ? `${cov.unassigned.length} left` : '');
   undoBtn.disabled = !store.canUndo;
   redoBtn.disabled = !store.canRedo;
+}
+
+// ---------- equipment (career jobs) ----------
+
+/** What the plan needs (the most any phase with work uses) against what you own. */
+function refreshKitBox(): void {
+  if (!career) return;
+  const owned = career.owned;
+  const use = kitUse(level, store.plan);
+  const items = KIT_ITEMS.filter((id) => use[id].n > 0);
+  const rows = items.map((id) => {
+    const k = KIT[id];
+    const u = use[id];
+    const ok = u.n <= owned[id];
+    const fmt = (n: number): string => (k.kind === 'machine' ? (n > 0 ? 'yes' : 'no') : n.toLocaleString());
+    const phaseName = store.plan.phases[u.phase]?.name ?? '';
+    const why = k.kind === 'machine' ? `${phaseName} needs it, for ${k.unlocks}.` : `${phaseName} uses the most: ${u.n.toLocaleString()}.`;
+    return el(
+      'tr',
+      {},
+      tooltip(el('th', {}, k.label), () => tip(k.label, [k.help, why, `You own ${fmt(owned[id])}.`, ok ? '' : 'Buy more in the yard, or change the plan.'].filter(Boolean)), 'left'),
+      el('td', { class: ok ? 'good' : 'bad' }, fmt(u.n)),
+      el('td', { class: ok ? 'good' : 'bad' }, fmt(owned[id])),
+    );
+  });
+  kitBox.replaceChildren(
+    items.length
+      ? el('table', { class: 'readout kit' }, el('thead', {}, el('tr', {}, el('th'), el('th', {}, 'Needs'), el('th', {}, 'You own'))), el('tbody', {}, ...rows))
+      : el('p', { class: 'muted' }, 'Nothing yet. Equipment is counted in the phases that have work.'),
+    el('p', { class: 'muted' }, 'Each item counts the most that any one phase uses: equipment moves on from phase to phase. You can sketch with more than you own, but Play waits until you own it.'),
+    el('div', { class: 'row' }, tooltip(el('a', { class: 'btn', href: yardUrl }, 'Go to the yard'), () => tip('Yard', ['Buy and sell equipment. Your plan saves itself, so you can come straight back.']))),
+  );
+}
+
+/** Short names for the count bars above the road. */
+const COUNT_SHORT: Partial<Record<KitItemId, string>> = { cone: 'Cones', drum: 'Drums', barrier: 'Barrier', warningSign: 'Warning', arrowBoard: 'Arrow boards', speedSign: 'Speed' };
+
+/** "This phase: Cones 324 / 150 · ...": what the selected phase uses against what you own (career jobs only). */
+function countBar(items: KitItemId[]): Node[] {
+  if (!career) return [];
+  const owned = career.owned;
+  const use = phaseKit(level, store.phase);
+  const out: Node[] = [el('span', { class: 'tb-sep' }), el('span', { class: 'muted' }, 'This phase:')];
+  for (const id of items) {
+    const over = use[id] > owned[id];
+    const k = KIT[id];
+    out.push(
+      tooltip(el('span', { class: `count${over ? ' bad' : ''}` }, `${COUNT_SHORT[id] ?? k.label} ${use[id].toLocaleString()} / ${owned[id].toLocaleString()}`), () =>
+        tip(k.label, [
+          `${store.phase.name} uses ${use[id].toLocaleString()}; you own ${owned[id].toLocaleString()}.`,
+          k.spacing ? `A line uses one every ${Math.round(mToFt(k.spacing))} ft.` : '',
+          over ? 'You can sketch with more than you own, but Play waits until no phase uses more than you have. Buy more in the yard, or use fewer.' : 'Equipment moves on from phase to phase, so every phase can use all of it.',
+        ].filter(Boolean)),
+      ),
+    );
+  }
+  return out;
 }
 
 // ---------- Phases tab ----------
@@ -628,9 +775,12 @@ function refreshPhasesTab(): void {
   );
 }
 
+/** Everything that stops the plan being played: shifts too sharp to build, work out of order, and in a career job, equipment you don't own. */
+const buildProblems = (): string[] => [...ruleProblems(level, store.plan, playablePhaseIndexes()), ...kitProblemsNow()];
+
 /** Things that stop the plan being built at all, listed under the phases. Play is refused while there are any. */
 function buildProblemsBox(): HTMLElement[] {
-  const problems = ruleProblems(level, store.plan, playablePhaseIndexes());
+  const problems = buildProblems();
   if (!problems.length) return [];
   return [el('div', { class: 'build-problems' }, el('b', {}, 'Can\'t be built yet'), el('ul', {}, ...problems.map((p) => el('li', {}, p))))];
 }
@@ -664,7 +814,7 @@ function shiftRow(): HTMLElement {
     { class: 'setting' },
     label,
     seg(
-      SHIFT_KINDS.map((k) => ({ value: k, label: SHIFT_SHORT[k], tip: () => shiftTip(k) })),
+      SHIFT_KINDS.map((k) => ({ value: k, label: SHIFT_SHORT[k], tip: () => shiftTip(k), locked: k !== 'day' && !owns('lightTowers') ? machineMessage('lightTowers') : null })),
       shiftOf(store.phase),
       (v) =>
         store.edit(() => {
@@ -700,7 +850,7 @@ function speedLimitRow(): HTMLElement {
 }
 
 /** One line of the phase summary, with a button that picks the tool that edits it. */
-function summaryRow(label: string, value: string, tool: ToolId): HTMLElement {
+function summaryRow(label: string, value: string, tool: ToolId, extra: HTMLElement | null = null): HTMLElement {
   const info = TOOL_INFO[tool];
   const go = el('button', { class: 'btn small', 'aria-label': `${info.label} tool` }, icon(info.icon));
   go.addEventListener('click', (e) => {
@@ -708,7 +858,7 @@ function summaryRow(label: string, value: string, tool: ToolId): HTMLElement {
     setTool(tool);
   });
   tooltip(go, () => tip(`Edit with the ${info.label} tool`, [info.what], info.key), 'left');
-  return el('div', { class: 'summary-row' }, el('span', { class: 'muted' }, label), el('span', { class: 'grow' }, value), go);
+  return el('div', { class: 'summary-row' }, el('span', { class: 'muted' }, label), el('span', { class: 'grow' }, value), ...(extra ? [extra] : []), go);
 }
 
 function refreshPhaseTab(): void {
@@ -745,13 +895,28 @@ function refreshPhaseTab(): void {
     section('Settings', shiftRow(), speedLimitRow()),
     section(
       'Traffic control',
-      summaryRow('Lanes', ctrl.lanes.length ? ctrl.lanes.map((l) => laneName(l.laneId)).join(', ') : 'none shifted', 'lanes'),
+      summaryRow(
+        'Lanes',
+        ctrl.lanes.length ? ctrl.lanes.map((l) => laneName(l.laneId)).join(', ') : 'none shifted',
+        'lanes',
+        // Without the line truck the Lanes tool is locked, so offer another way to undo shifts (from a plan file, say).
+        toolLock('lanes') && ctrl.lanes.length
+          ? button('Put back', () => store.edit(() => (store.phase.control.lanes = [])), { title: 'Put every lane back where it normally is, in this phase. Shifting lanes needs a line painting truck.' })
+          : null,
+      ),
       summaryRow(
         'Lines',
         ctrl.cones.length ? `${plural(ctrl.cones.length, 'line')}, ${Math.round(lineFeet).toLocaleString()} ft (${byDevice.map(([k, n]) => plural(n, k)).join(', ')})` : 'none',
         'cones',
       ),
-      summaryRow('Paving', ctrl.paving.length ? plural(ctrl.paving.length, 'patch', 'patches') : 'none', 'pave'),
+      summaryRow(
+        'Paving',
+        ctrl.paving.length ? plural(ctrl.paving.length, 'patch', 'patches') : 'none',
+        'pave',
+        toolLock('pave') && ctrl.paving.length
+          ? button('Remove', () => store.edit(() => (store.phase.control.paving = [])), { title: 'Remove all temporary paving from this phase. Paving needs a paving machine.' })
+          : null,
+      ),
       summaryRow('Signs', signs.length ? bySign.map(([k, n]) => plural(n, SIGN_WORD[k])).join(', ') : 'none', 'signs'),
     ),
   );
@@ -897,7 +1062,12 @@ function renderToolOptions(): void {
             'span',
             { class: 'tb-item' },
             `${name[0].toUpperCase()}${name.slice(1)}`,
-            button('Pave under', () => paveUnderLane(lc.laneId), { title: 'Add temporary paving wherever this lane leaves the existing pavement, so it has something to drive on. Replaces any paving made for this lane before.' }),
+            lockable(
+              button('Pave under', () => (owns('paver') ? paveUnderLane(lc.laneId) : message(machineMessage('paver'))), {
+                title: owns('paver') ? 'Add temporary paving wherever this lane leaves the existing pavement, so it has something to drive on. Replaces any paving made for this lane before.' : machineMessage('paver'),
+              }),
+              !owns('paver'),
+            ),
             ...(ctrl.paving.some((pp) => pp.lane === lc.laneId)
               ? [button('Remove paving', () => store.edit(() => (store.phase.control.paving = store.phase.control.paving.filter((pp) => pp.lane !== lc.laneId))), { title: 'Take away the paving that "Pave under" made for this lane, in this phase.' })]
               : []),
@@ -940,6 +1110,7 @@ function renderToolOptions(): void {
           ),
         );
       } else parts.push(sep(), text(ctrl.cones.length ? say('Click a line to change what it is made of.', 'Tap a line to change what it is made of.') : info.short));
+      parts.push(...countBar(['cone', 'drum', 'barrier']));
       break;
     }
     case 'pave':
@@ -991,7 +1162,8 @@ function renderToolOptions(): void {
           );
         } else parts.push(text(info.short), sep());
       }
-      parts.push(text(`${plural(ctrl.signs?.length ?? 0, 'sign')} in this phase`, ''));
+      if (career) parts.push(...countBar(['warningSign', 'arrowBoard', 'speedSign']));
+      else parts.push(text(`${plural(ctrl.signs?.length ?? 0, 'sign')} in this phase`, ''));
       break;
   }
   toolbar.replaceChildren(...parts);
@@ -1042,6 +1214,11 @@ function paveUnderLane(laneId: string): void {
 }
 
 function setTool(t: ToolId): void {
+  const lock = toolLock(t);
+  if (lock) {
+    message(lock);
+    return;
+  }
   editor.cancelDrag();
   editor.tool = t;
   editor.hover = null;
@@ -1354,11 +1531,13 @@ function start(): void {
   cam.scale = num('zoom') ?? Math.max(2.5, Math.min(cam.height / 110, cam.width / 260));
   viewport.centerOn(net.centerline.toWorld(num('s') ?? level.projectLimits.sMin, 0));
   const tool = q.get('tool') as ToolId | null;
-  setTool(tool && TOOLS.includes(tool) ? tool : 'work');
+  setTool(tool && TOOLS.includes(tool) && !toolLock(tool) ? tool : 'work');
   const tab = q.get('tab');
   if (tab) panelTabs?.select(tab);
   setSpeed(state.speed);
   trafficBtn.classList.toggle('active', state.traffic);
+  refreshBank();
+  refreshLocks();
   refreshPanel();
   updateLive();
   if (q.get('play') === '1' || q.get('results') === '1') {
@@ -1376,6 +1555,16 @@ function start(): void {
   }
   if (q.get('paused') === '1') togglePause();
   requestAnimationFrame(frame);
+}
+
+// The yard may have been used in another tab: read the career again when coming back to this one.
+if (job) {
+  window.addEventListener('focus', () => {
+    career = loadCareer(storage);
+    refreshBank();
+    refreshLocks();
+    if (!play) refreshPanel();
+  });
 }
 
 buildPanel();

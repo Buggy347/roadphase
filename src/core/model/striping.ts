@@ -1,7 +1,7 @@
 import { LanePath } from '../geometry/lanePath';
 import { mToFt } from '../units';
 import type { Level } from './level';
-import type { Plan } from './plan';
+import type { LaneControl, Plan } from './plan';
 
 /**
  * Lane lines that have to be moved. When a lane shifts, crews paint temporary
@@ -13,10 +13,10 @@ import type { Plan } from './plan';
 /** Spacing of the samples along the road (m). */
 const STEP = 2;
 /** A lane that moves less than this (m) keeps its lines. */
-const MOVED = 0.3;
+export const MOVED = 0.3;
 
 /** Length of the road the level is drawn on (m). */
-function roadLength(level: Level): number {
+export function roadLength(level: Level): number {
   let len = 0;
   for (let i = 1; i < level.centerline.length; i++) {
     const a = level.centerline[i - 1];
@@ -35,6 +35,16 @@ function lanePaths(level: Level, plan: Plan, phase: number | null): Map<string, 
       return [l.id, new LanePath(l.d, lc?.handles ?? [])];
     }),
   );
+}
+
+/** Whether a lane shift moves the lane far enough anywhere on the road to need new lines. */
+export function laneMoves(level: Level, lc: LaneControl): boolean {
+  const def = level.lanes.find((l) => l.id === lc.laneId);
+  if (!def || lc.handles.length === 0) return false;
+  const path = new LanePath(def.d, lc.handles);
+  const length = roadLength(level);
+  for (let s = STEP / 2; s < length; s += STEP) if (Math.abs(path.dAt(s) - def.d) > MOVED) return true;
+  return false;
 }
 
 /** Meters of lane line moved through the whole plan: today's road, each phase with work in order, then the finished road. */

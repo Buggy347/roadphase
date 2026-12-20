@@ -27,15 +27,16 @@ export class PlanStore {
   private pending: Snapshot | null = null;
   private listeners: ((kind: ChangeKind) => void)[] = [];
 
+  /** Where the plan autosaves: free play keeps one plan per level, a career job its own (see `key`). */
+  private readonly key: string;
+
   constructor(
     readonly level: Level,
     private readonly storage: KeyValueStore,
+    key?: string,
   ) {
+    this.key = key ?? `plan:${level.id}`;
     this.plan = this.loadSaved() ?? newPlan(level);
-  }
-
-  private get key(): string {
-    return `plan:${this.level.id}`;
   }
 
   private loadSaved(): Plan | null {
