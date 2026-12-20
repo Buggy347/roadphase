@@ -133,6 +133,14 @@ const stopBtn = el('button', { class: 'btn play-only' }, '■ Stop');
 const speedBtns = SPEEDS.map((s) => el('button', { class: 'btn speed' }, `${s}×`));
 const undoBtn = el('button', { class: 'btn' }, 'Undo');
 const redoBtn = el('button', { class: 'btn' }, 'Redo');
+const saveBtn = el('button', { class: 'btn' }, 'Save');
+const openBtn = el('button', { class: 'btn' }, 'Open');
+const startOverBtn = el('button', { class: 'btn' }, 'Start over');
+saveBtn.addEventListener('click', () => saveTextFile(`${level.id}-plan.json`, serializePlan(store.plan)));
+openBtn.addEventListener('click', () => void openPlan());
+startOverBtn.addEventListener('click', () => {
+  if (window.confirm('Start a new plan? Your current plan is replaced (Undo brings it back).')) store.replace(newPlan(level));
+});
 const sandboxLink = el('a', { class: 'btn', href: './sandbox.html' }, 'Sandbox');
 const layoutBtn = el('button', { class: 'btn layout-btn' }, 'Phone view');
 const panelBtn = el('button', { class: 'btn phone-only panel-btn', 'aria-expanded': 'false' }, 'Panel');
@@ -145,6 +153,9 @@ tooltip(stopBtn, () => tip('Stop', ['Stops playing and goes back to planning.'],
 speedBtns.forEach((b, i) => tooltip(b, () => tip(`${SPEEDS[i]}× speed`, ['How fast traffic runs on screen. It does not change the result.'])));
 tooltip(undoBtn, () => tip('Undo', ['Takes back the last change.'], 'Ctrl+Z'));
 tooltip(redoBtn, () => tip('Redo', ['Puts back a change you undid.'], 'Ctrl+Y'));
+tooltip(saveBtn, () => tip('Save to file', ['Download this plan as a file you can open again later or share.', 'Your plan also saves itself in this browser as you work.']));
+tooltip(openBtn, () => tip('Open file', ['Load a plan file you saved before.', 'Your plan saves itself in this browser as you work, so you only need this for a saved file.']));
+tooltip(startOverBtn, () => tip('Start over', ['Clear everything and start a new plan. Undo brings the old one back.']));
 tooltip(clock, () => tip('Traffic clock', ['Minutes of simulated traffic so far.']));
 tooltip(sandboxLink, () => tip('Traffic sandbox', ['A separate page for trying lane closures and traffic settings without a plan.']));
 tooltip(layoutBtn, () => tip(layout === 'phone' ? 'Desktop view' : 'Phone view', [layout === 'phone' ? 'Switch to the layout for a computer with a mouse and keyboard.' : 'Switch to a layout for a phone or tablet: bigger buttons, tools along the bottom, and on-screen buttons for Delete and the like.']));
@@ -154,6 +165,7 @@ const topbar = el(
   panelBtn,
   el('strong', { class: 'level-name' }, level.name),
   el('span', { class: 'group edit-only' }, undoBtn, redoBtn),
+  el('span', { class: 'group edit-only' }, saveBtn, openBtn, startOverBtn),
   el('span', { class: 'spacer' }),
   playBtn,
   skipPhaseBtn,
@@ -384,31 +396,14 @@ function buildPanel(): void {
     el('table', { class: 'readout' }, el('thead', {}, el('tr', {}, el('th'), ...dirs.map((d, i) => tooltip(el('th', {}, d), level.directionNames[i])))), liveBody),
     el('p', { class: 'muted' }, 'Traffic here runs at the busiest hour of the day, through the selected phase. Hover a row name to see what it means.'),
   );
-  const planFile = section(
-    'Plan file',
-    el(
-      'div',
-      { class: 'row' },
-      button('Save to file', () => saveTextFile(`${level.id}-plan.json`, serializePlan(store.plan)), { title: 'Download this plan as a file you can open again later or share.' }),
-      button('Open file', () => void openPlan(), { title: 'Load a plan file you saved before.' }),
-      button(
-        'Start over',
-        () => {
-          if (window.confirm('Start a new plan? Your current plan is replaced (Undo brings it back).')) store.replace(newPlan(level));
-        },
-        { title: 'Clear everything and start a new plan. Undo brings the old one back.' },
-      ),
-    ),
-    el('p', { class: 'muted' }, 'Your plan saves itself in this browser as you work.'),
-  );
 
   panelTabs = tabs(
     [
       {
         id: 'phases',
         label: 'Phases',
-        body: el('div', {}, brief, section('Result', resultBox), section('Phases', phasesBox, el('div', { class: 'row' }, addBtn, dupBtn)), planFile),
-        tip: () => tip('Phases', ['The job, your phases in the order they are built, the last score, and saving the plan.']),
+        body: el('div', {}, brief, section('Result', resultBox), section('Phases', phasesBox, el('div', { class: 'row' }, addBtn, dupBtn))),
+        tip: () => tip('Phases', ['The job, your phases in the order they are built, and the last score.']),
       },
       {
         id: 'phase',
