@@ -72,6 +72,8 @@ export interface LevelCosts {
   devicePerFt: Record<DeviceKind, number>;
   /** Dollars per vehicle-kilometer driven past unprotected workers at the posted speed (scaled by shielding and speed squared). */
   workerExposurePerVehKm: number;
+  /** Dollars per car that breaks down and stops in a live lane: tow, police, and the risk of someone hitting it. Its delay is charged on top. */
+  stuckCar: number;
   safetyPerEvent: { hardBraking: number; closeFollowing: number; mergeConflict: number };
   /** Share of daily traffic that travels in the design hour the simulation runs. */
   designHourShare: number;

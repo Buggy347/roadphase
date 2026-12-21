@@ -8,6 +8,7 @@ import { workZones, type ConeLine, type LaneControl, type PavePatch, type Phase,
 import { addSplit, assignZone, moveSplit, phaseOfZone, removeSplit } from '../core/model/planEdit';
 import type { SimConfig } from '../core/sim/config';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
+import { PULL_OFF, pullOffAt, type PullOffSpot } from '../core/sim/pullOff';
 import { ftToM, mToFt, msToMph } from '../core/units';
 import type { Camera } from '../render/camera';
 import type { PointerTool } from '../render/viewport';
@@ -135,8 +136,9 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     icon: '<rect x="3" y="4" width="14" height="6" rx="1.5"/><path d="M17 7h3v5h-8v3"/><rect x="10" y="15" width="4" height="6" rx="1"/>',
     short: 'Drag for a rectangle, or click corners to outline any shape.',
     touch: 'Drag for a rectangle, or tap corners one by one to outline any shape.',
-    what: 'Lay temporary pavement so traffic can drive where there is only grass today.',
+    what: 'Lay temporary pavement so traffic can drive where there is only grass today, or build emergency pull-offs for broken-down cars.',
     steps: [
+      'Pick Pull-off in the bar above the road, then click beside a lane: a car that breaks down can get out of the way there. Drag a pull-off to move it.',
       'Drag to pave a rectangle.',
       'Or click corners one by one to outline any shape: click the first corner, press Enter or double-click to finish. Esc cancels.',
       'Click a patch to select it, then Delete (or the button above the road) removes it. Right-click inside a patch also deletes it.',
@@ -161,6 +163,28 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
   },
 };
 
+/** What the Pave tool lays: any shape, or an emergency pull-off beside a lane. */
+export type PaveMode = 'shape' | 'bay';
+
+/** Why a pull-off can't go somewhere, for the message and the status line. */
+export function pullOffProblem(spot: PullOffSpot | null): string | null {
+  if (!spot) return 'Point beside a lane that traffic is using to put a pull-off there.';
+  switch (spot.problem) {
+    case null:
+      return null;
+    case 'work':
+      return 'The work is right beside this lane here, so there is no room for a pull-off. Try the other side of the lanes.';
+    case 'cones':
+      return 'A line of cones, drums or barrier is in the way here. Leave a gap in it, or try the other side of the lanes.';
+    case 'lane':
+      return 'Another lane is in the way here.';
+    case 'closed':
+      return 'This lane is closed along part of this spot, so no car could reach a pull-off here.';
+    case 'room':
+      return 'Broken-down cars can already pull over here, so a pull-off would add nothing.';
+  }
+}
+
 export interface EditorHost {
   level: Level;
   cfg: SimConfig;
@@ -178,6 +202,10 @@ export class Editor {
   signKind: SignKind = 'warning';
   /** What new lines in the Cones tool are made of. */
   coneDevice: DeviceKind = 'cone';
+  /** What the Pave tool lays. */
+  paveMode: PaveMode = 'shape';
+  /** Where a new pull-off would go (Pave tool, pull-offs), and whether it would work there. */
+  bayGhost: PullOffSpot | null = null;
   /** The cone line last clicked or drawn in the selected phase, so its device can be changed. */
   selectedCone: number | null = null;
   /** The sign last clicked or placed in the selected phase, so it can be flipped. */
@@ -322,9 +350,10 @@ export class Editor {
   private paveAt(p: StationOffset): Target | null {
     const tol = this.px(this.grabPx);
     const ps = this.phase.control.paving;
-    for (let i = ps.length - 1; i >= 0; i--) {
-      // Paving made for a lane has many corners close together: they are only grabbed once it is selected.
-      if (ps[i].lane && this.selectedPave !== i) continue;
+    const bays = this.paveMode === 'bay';
+    for (let i = ps.length - 1; i >= 0 && !bays; i--) {
+      // Paving made for a lane has many corners close together: they are only grabbed once it is selected. Pull-offs too.
+      if ((ps[i].lane || ps[i].bay) && this.selectedPave !== i) continue;
       let best = -1;
       let bestDist = tol;
       ps[i].points.forEach((c, k) => {
@@ -337,6 +366,7 @@ export class Editor {
       if (best >= 0) return { kind: 'pave', index: i, corner: best };
     }
     for (let i = ps.length - 1; i >= 0; i--) {
+      if (bays && !ps[i].bay) continue;
       const b = polygonBounds(ps[i].points);
       if (p.s >= b.sMin && p.s <= b.sMax && p.d >= b.dMin && p.d <= b.dMax && pointInPolygon(ps[i].points, p.s, p.d)) return { kind: 'pave', index: i, corner: null };
     }
@@ -512,6 +542,55 @@ export class Editor {
     return { at: { s: sign.s, d: signD(sign) }, lines };
   }
 
+  // ---------- emergency pull-offs ----------
+
+  private baySpot(p: StationOffset): PullOffSpot | null {
+    return pullOffAt(this.host.net(), { s: snapStation(p.s, 25), d: p.d });
+  }
+
+  /** Put down a new pull-off, or pick up the one under the pointer to move it. */
+  private pressBay(p: StationOffset, target: Target | null): boolean {
+    const store = this.host.store;
+    const paving = this.phase.control.paving;
+    let patch: PavePatch;
+    let grab = 0;
+    if (target?.kind === 'pave') {
+      store.begin();
+      patch = paving[target.index];
+      const b = polygonBounds(patch.points);
+      grab = (b.sMin + b.sMax) / 2 - p.s;
+    } else {
+      this.selectedPave = null;
+      if (!this.onRoad(p)) return false;
+      const spot = this.baySpot(p);
+      const problem = pullOffProblem(spot);
+      if (!spot || problem) {
+        if (problem) this.host.message(problem);
+        // Nowhere near a lane: let the press pan the view.
+        return spot !== null;
+      }
+      store.begin();
+      patch = spot.patch;
+      paving.push(patch);
+      store.live();
+    }
+    this.bayGhost = null;
+    this.selectedPave = paving.indexOf(patch);
+    this.readout = this.bayReadout(patch);
+    return this.startDrag((q) => {
+      const spot = this.baySpot({ s: q.s + grab, d: q.d });
+      // Room there already may just be this pull-off's own paving.
+      if (spot && (spot.problem === null || spot.problem === 'room')) patch.points = spot.patch.points;
+      this.readout = this.bayReadout(patch);
+      store.live();
+    });
+  }
+
+  private bayReadout(patch: PavePatch): Readout {
+    const paved = this.paveReadout(patch, patch.points[0]);
+    return { at: paved.at, lines: [`Emergency pull-off, ${fmtFt(PULL_OFF.flat + 2 * PULL_OFF.taper)} long`, paved.lines[1]] };
+  }
+
   // ---------- paving outline in progress ----------
 
   /** Corners placed so far while outlining a shape; null when not outlining. */
@@ -595,6 +674,7 @@ export class Editor {
         const at = this.signSpot(this.sd(w));
         this.signGhost = { at, ok: this.signSpotOk(at) };
       } else this.signGhost = null;
+      this.bayGhost = this.tool === 'pave' && this.paveMode === 'bay' && w && !this.hover && !touch && this.onRoad(this.sd(w)) ? this.baySpot(this.sd(w)) : null;
     },
     down: (w, e) => {
       this.setGrab(e);
@@ -831,6 +911,7 @@ export class Editor {
       }
 
       case 'pave': {
+        if (this.paveMode === 'bay') return this.pressBay(p, target);
         const paving = this.phase.control.paving;
         if (target?.kind === 'pave') this.selectedPave = target.index;
         if (target?.kind === 'pave' && target.corner !== null) {
@@ -931,8 +1012,8 @@ export class Editor {
         store.edit(() => {
           const patch = ctrl.paving[target.index];
           this.selectedPave = null;
-          // Paving made for a lane goes as a whole: removing one of its many corners is never what is meant.
-          if (patch && !patch.lane && target.corner !== null && patch.points.length > 3) {
+          // Paving made for a lane goes as a whole: removing one of its many corners is never what is meant. So does a pull-off.
+          if (patch && !patch.lane && !patch.bay && target.corner !== null && patch.points.length > 3) {
             const rest = patch.points.filter((_, i) => i !== target.corner);
             if (isSimple(rest)) patch.points = rest;
             else this.host.message('Removing that corner would make the outline cross itself.');

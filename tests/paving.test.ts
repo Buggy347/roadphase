@@ -102,6 +102,12 @@ describe('plan files', () => {
     expect(parsePlan(text, level01)).toEqual(p);
   });
 
+  it('keeps emergency pull-offs marked as pull-offs in a saved file', () => {
+    const plan = newPlan(level01);
+    plan.phases[0].control.paving = [{ points: rectPolygon(900, 960, 3.6, 7.2), bay: true }];
+    expect(parsePlan(serializePlan(plan), level01).phases[0].control.paving).toEqual(plan.phases[0].control.paving);
+  });
+
   it('migrates version 1 crossovers to rectangles across the median', () => {
     const p = newPlan(level01);
     const v1 = JSON.parse(JSON.stringify({ format: 'road-work-zone-plan', version: 1, plan: p }));

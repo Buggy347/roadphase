@@ -4,8 +4,9 @@ import { addPhase, assignZone, fixedCosts, newPlan } from '../src/core/model/pla
 import { makeConfig } from '../src/core/sim/config';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
 import type { PhaseSummary } from '../src/core/sim/metrics';
+import { pullOffAt } from '../src/core/sim/pullOff';
 import { PhaseRun, runPhase } from '../src/core/sim/runPhase';
-import { evaluatePlan, runBaseline, phaseOutcome, playablePhases, scorePlan, type Baseline } from '../src/core/scoring/score';
+import { evaluatePlan, phaseNet, runBaseline, phaseOutcome, playablePhases, scorePlan, type Baseline } from '../src/core/scoring/score';
 import { level01 } from '../src/levels/level01';
 import { level01Crossover, level01Example, level01OpposingOverlap, level01PavedShift, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
 
@@ -130,6 +131,22 @@ describe('level 1 star calibration', () => {
     const s = evaluatePlan(level01, level01TwoPhase(), cfg, base);
     expect(s.stars).toBe(3);
     for (const o of s.outcomes) for (const added of o.addedDelay) expect(added).toBeLessThan(25);
+  });
+});
+
+describe('emergency pull-offs', () => {
+  it('one in each direction pays for itself where the work takes the shoulder for weeks', () => {
+    const base = runBaseline(level01, cfg);
+    const plan = level01Example();
+    plan.phases = plan.phases.slice(0, 1);
+    const without = evaluatePlan(level01, plan, cfg, base).costs;
+    for (const d of [4, -4]) plan.phases[0].control.paving.push(pullOffAt(phaseNet(level01, plan, 0, cfg), { s: 1300, d })!.patch);
+    const withThem = evaluatePlan(level01, plan, cfg, base).costs;
+    expect(withThem.paving).toBeGreaterThan(1000);
+    expect(withThem.incidents).toBeLessThan(without.incidents * 0.6);
+    // Traffic is otherwise unchanged, so the difference is the paving against the breakdowns.
+    expect(withThem.delay).toBe(without.delay);
+    expect(withThem.total).toBeLessThan(without.total);
   });
 });
 

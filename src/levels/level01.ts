@@ -153,6 +153,7 @@ export const level01: Level = {
     valueOfTimePerVehHour: 20,
     // Rough: a near-miss is a small share of a crash's cost. Hard braking and forced merges are rare and matter most.
     safetyPerEvent: { hardBraking: 8, closeFollowing: 0.4, mergeConflict: 4 },
+    stuckCar: 150,
     designHourShare: 0.1,
     signEach: { warning: 400, arrow: 1_500, speed: 300 },
     devicePerFt: { cone: 0, drum: 2, barrier: 20 },
@@ -162,8 +163,8 @@ export const level01: Level = {
   scoring: {
     // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts). Each digs
     // the inside pipe halves in a night phase and does the rest on the day shift: closing the outside lanes for
-    // the tie-ins ~$248k, tie-ins staged in segments ~$238k, outside lanes shifted onto the new pavement ~$190k.
-    starCosts: [275_000, 243_000, 200_000],
+    // the tie-ins ~$249k, tie-ins staged in segments ~$242k, outside lanes shifted onto the new pavement ~$195k.
+    starCosts: [275_000, 246_000, 200_000],
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,

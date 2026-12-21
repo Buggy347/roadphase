@@ -25,6 +25,8 @@ export interface PavePatch {
   points: StationOffset[];
   /** Made by "Pave under" for this lane, so it can be removed with the lane's paving. */
   lane?: string;
+  /** Placed as an emergency pull-off, so it moves and goes as a whole. */
+  bay?: true;
 }
 
 /** A sign or board at station s, facing the traffic that travels in direction `dir` (1 = toward +s). */

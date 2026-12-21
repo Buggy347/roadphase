@@ -99,6 +99,16 @@ export interface SimConfig {
   // --- incidents ---
   /** m: room beside a lane that a broken-down car needs to get out of the way. */
   pullOffWidth: number;
+  /** m: length of that room a limping car needs to roll into and stop. */
+  pullOffLength: number;
+  /** m/s: a failing car limps along at this speed, looking for somewhere to pull off... */
+  limpSpeed: number;
+  /** m/s^2: ...and slows down to it this gently. */
+  limpEase: number;
+  /** m: every failing car can still roll this far. */
+  coastMin: number;
+  /** m: how much farther it gets on average before it dies (exponentially distributed). */
+  coastMean: number;
   /** m/s^2: how hard a failing vehicle brakes to a stop in its lane. */
   stallDecel: number;
 
@@ -188,6 +198,13 @@ export const DEFAULT_CONFIG: Readonly<SimConfig> = {
   mergeConflictDecel: 3.0,
 
   pullOffWidth: 2.4,
+  pullOffLength: 30,
+  limpSpeed: 12,
+  limpEase: 2.0,
+  // With pull-offs every half mile, about 3 in 4 cars make it: close to the share of real
+  // freeway incidents that only take the shoulder.
+  coastMin: 150,
+  coastMean: 1000,
   stallDecel: 3.0,
 
   zoneClaimMargin: 30,

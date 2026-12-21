@@ -8,9 +8,9 @@ Step 5 as built (`src/levels/careerLevels.ts`, reference plans in `tests/fixture
 |---|---|---|---|---|---|
 | Pipe repair | 0 | level 1, 1000 veh/h, setup $10k a phase | 50 / 32 / 28 | two phases behind cone tapers ~$27k (no cones ~$30k, 2 stars) | 34 cones |
 | Resurface at night | 1 | 2100 veh/h, outside lanes over the whole project | 130 / 110 / 62 | one night phase ~$55k (by day ~$155k, no stars) | 368 cones, light towers |
-| Add a lane | 3 | level 1 | 275 / 243 / 200 | two-phase lane shift ~$190k | 600 cones, light towers, line truck |
+| Add a lane | 3 | level 1 | 275 / 246 / 200 | two-phase lane shift ~$195k | 600 cones, light towers, line truck |
 | Tight squeeze | 5 | 1900 veh/h, nights at 65% of rush hour, 0.6 m outside shoulder; inside lanes rebuilt over 800 m | 280 / 195 / 150 | lanes shifted 4.4 m out onto temporary paving ~$138k (night closure ~$180k, 2 stars) | 172 cones, paving machine, line truck |
-| Workers at risk | 7 | 70 mph, 1800 veh/h, nights at 40%; guardrail work 1 m off the outside lane for 20 days; exposure $5 per vehicle-km, barrier $10/ft | 135 / 95 / 78 | barrier on the shoulder ~$72k (night closure ~$84k, 2 stars) | 94 barrier sections |
+| Workers at risk | 7 | 70 mph, 1800 veh/h, nights at 40%; guardrail work 1 m off the outside lane for 20 days; exposure $5 per vehicle-km, barrier $8/ft | 135 / 95 / 71.5 | barrier on the shoulder ~$66k (night closure ~$73k, 2 stars) | 94 barrier sections |
 
 Decided after step 5 (user, 2026-12-20): the sign rule stays as it is. Signs and arrow boards only help closures with no cone taper in front, so no job needs an arrow board; it stays in the yard as an optional purchase, and job 5 teaches barrier alone.
 

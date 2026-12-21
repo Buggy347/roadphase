@@ -329,3 +329,38 @@ describe('editor tools', () => {
     expect(store.phase.control.cones).toHaveLength(1);
   });
 });
+
+describe('emergency pull-offs (Pave tool)', () => {
+  beforeEach(() => {
+    // Work on the outside takes the shoulder, leaving the median side for pull-offs.
+    click('work', [800, 17]);
+    editor.paveMode = 'bay';
+  });
+
+  it('one click builds one beside the lane; dragging moves it; Delete removes it', () => {
+    expect(click('pave', [1000, 4])).toBe(true);
+    const paving = store.phase.control.paving;
+    expect(paving).toHaveLength(1);
+    expect(paving[0].bay).toBe(true);
+    const b = polygonBounds(paving[0].points);
+    expect(b.dMax).toBeCloseTo(7.2, 2);
+    expect(b.dMin).toBeCloseTo(3.6, 2);
+    expect(Math.abs((b.sMin + b.sMax) / 2 - 1000)).toBeLessThan(ftToM(13));
+
+    drag('pave', [1000, 5], [1300, 5]);
+    expect(store.phase.control.paving).toHaveLength(1);
+    const moved = polygonBounds(store.phase.control.paving[0].points);
+    expect(Math.abs((moved.sMin + moved.sMax) / 2 - 1300)).toBeLessThan(ftToM(26));
+
+    expect(editor.deleteSelected()).toBe(true);
+    expect(store.phase.control.paving).toHaveLength(0);
+    store.undo();
+    expect(store.phase.control.paving).toHaveLength(1);
+  });
+
+  it('will not go against the work, and says why', () => {
+    click('pave', [1000, 16]);
+    expect(store.phase.control.paving).toHaveLength(0);
+    expect(messages[0]).toMatch(/work is right beside/);
+  });
+});

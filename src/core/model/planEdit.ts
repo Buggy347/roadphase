@@ -281,8 +281,9 @@ function parsePaving(c: Record<string, unknown>, level: Level, where: string): P
     const points = x.points.map((p) => parsePoint(p, `${where} paving`));
     if (points.some((p) => Math.abs(p.d) > MAX_ABS_D)) throw new Error(`${where}: paving is too far from the road`);
     if (!isSimple(points)) throw new Error(`${where}: paving outline crosses itself`);
-    // Version 6: paving made for one lane ("Pave under") remembers it.
-    return typeof x.lane === 'string' && level.lanes.some((l) => l.id === x.lane) ? { points, lane: x.lane } : { points };
+    // Version 6: paving made for one lane ("Pave under") remembers it, and so does an emergency pull-off.
+    if (typeof x.lane === 'string' && level.lanes.some((l) => l.id === x.lane)) return { points, lane: x.lane };
+    return x.bay === true ? { points, bay: true } : { points };
   });
 }
 

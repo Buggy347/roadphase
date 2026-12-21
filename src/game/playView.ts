@@ -14,6 +14,8 @@ const fmtLen = (m: number): string => (m <= 0 ? '–' : mToFt(m) >= 2640 ? `${(m
 const fmtMoney = (n: number): string => `$${Math.round(n).toLocaleString()}`;
 const fmtK = (n: number): string => `$${Math.round(n / 1000)}k`;
 const fmtClock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+/** A share as a percentage, never rounded up to a certainty it isn't. */
+export const fmtShare = (x: number): string => `${x < 0.995 ? Math.min(99, Math.round(x * 100)) : 100}%`;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 export function starsText(stars: number): string {
@@ -30,6 +32,13 @@ function outcomeLine(o: PhaseOutcome): string {
 
 const basePercent = (play: PlayRun): number => play.groupProgress * 100;
 
+/** How each direction's breakdown is getting on, for the banner. */
+function breakdownNews(play: PlayRun): string {
+  const words = { limping: 'is limping along, looking for somewhere to pull off', pulledOff: 'got off the road', blocking: 'is stuck in a lane' };
+  const log = play.run.sim.incidentLog.map((r) => `${play.level.directionNames[r.dir > 0 ? 0 : 1].toLowerCase()} car ${words[r.outcome]}`);
+  return log.length ? `. Breakdowns: ${log.join('; ')}` : '';
+}
+
 /** Where the play is up to, in words, for the banner over the road. */
 export function bannerText(play: PlayRun): string {
   if (play.stage === 'baseline') return `Measuring today's traffic for comparison (${play.periodLabel.toLowerCase()})… ${Math.round(basePercent(play))}%`;
@@ -37,12 +46,13 @@ export function bannerText(play: PlayRun): string {
   const name = play.plan.phases[play.order[play.index]].name;
   const of = `${name} (${play.index + 1} of ${play.order.length})`;
   const run = play.run;
+  if (play.test === 'stuck') return `${of}: working out what a car stuck in a lane would cost… ${Math.round(run.progress * 100)}%`;
   if (run.warmingUp) return `${of}: filling the road with traffic… ${Math.round((run.sim.steps / run.warmSteps) * 100)}%`;
   const measured = (run.sim.steps - run.warmSteps) * run.cfg.dt;
   const total = (run.totalSteps - run.warmSteps) * run.cfg.dt;
   const where = play.stepCount > 1 ? `${play.periodLabel.toLowerCase()} (${play.step + 1} of ${play.stepCount})` : play.periodLabel.toLowerCase();
-  const when = play.incident ? `${where}, with a breakdown in each direction` : where;
-  return `${of}: ${when}, ${fmtClock(measured)} of ${fmtClock(total)}${play.skipping ? ' (skipping)' : ''}`;
+  const when = play.test === 'typical' ? `${where}, with a breakdown in each direction` : where;
+  return `${of}: ${when}, ${fmtClock(measured)} of ${fmtClock(total)}${play.skipping ? ' (skipping)' : ''}${play.test === 'typical' ? breakdownNews(play) : ''}`;
 }
 
 /** Progress for the side panel: the comparison run, then each phase. */
@@ -66,7 +76,7 @@ export function renderPlayProgress(container: HTMLElement, play: PlayRun): void 
     const status = done
       ? `${done.problems.length ? '✗ ' : '✓ '}${outcomeLine(done)}`
       : running
-        ? `${play.stepCount > 1 ? `${play.periodLabel.toLowerCase()}: ` : ''}${play.incident ? 'breakdown test, ' : ''}${play.run.warmingUp ? 'filling the road' : 'measuring'} ${Math.round(play.groupProgress * 100)}%`
+        ? `${play.stepCount > 1 ? `${play.periodLabel.toLowerCase()}: ` : ''}${play.test === 'normal' ? '' : 'breakdown test, '}${play.run.warmingUp ? 'filling the road' : 'measuring'} ${Math.round(play.groupProgress * 100)}%`
         : 'waiting';
     rows.push(row(`background:${phaseColor(p)}`, phase.name, status, done ? (done.problems.length ? 'failed' : 'done') : running ? 'running' : 'waiting'));
   });
@@ -145,7 +155,9 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
       tip: () =>
         tip('Breakdowns', [
           `The expected cost of vehicles breaking down. About ${level.incidents.perHourAtDesign} breakdowns an hour at busy times, ${level.incidents.workZoneFactor}× as often where work is going on.`,
-          'A car that can pull onto a shoulder causes little trouble. Where there is no room, it blocks the lane until it is towed.',
+          'A failing car limps along looking for room to get off the road: a shoulder or an emergency pull-off. One that makes it causes little trouble and costs nothing here.',
+          `One that doesn't blocks its lane until it is towed. That costs ${fmtMoney(c.stuckCar)} for the tow, police and crash risk, plus the delay behind it.`,
+          'Add pull-offs with the Pave tool where work takes away the shoulder.',
         ]),
     },
     total: {
@@ -230,6 +242,7 @@ export function renderResults(
         ...dirs.map((d) => el('th', {}, `Queue ${d}`)),
         ...dirs.map((d) => el('th', {}, `Through ${d}`)),
         el('th', {}, 'Delay cost'),
+        tooltip(el('th', {}, 'Off road'), () => tip('Breakdowns that get off the road', [`Of cars that break down, the share that reach a shoulder or a pull-off instead of getting stuck in a lane: ${level.directionNames.map((n) => n.toLowerCase()).join(' / ')}.`])),
       ),
     ),
     el(
@@ -249,6 +262,7 @@ export function renderResults(
             (i) => d[i].gridlock || d[i].throughput < level.scoring.minThroughput,
           ),
           el('td', {}, fmtMoney(o.delayCost)),
+          el('td', {}, o.refuge.map(fmtShare).join(' / ')),
         );
       }),
     ),

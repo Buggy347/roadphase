@@ -20,24 +20,42 @@ import type { IncidentSpec } from '../sim/sim';
  *
  *   delay cost = added seconds per vehicle x daily vehicles x working days x value of time
  *
- * with daily vehicles = design-hour demand / design-hour share. The total cost
+ * with daily vehicles = design-hour demand / design-hour share. Breakdowns are
+ * charged at their expected cost: how often they happen x the chance that the
+ * car can't get off the road (worked out from where there is room to pull over)
+ * x what one car stuck in a lane costs (from a run with one in each direction).
+ * The total cost
  * adds phase setup, temporary paving and safety events (hard braking, close following, forced merges) above today's road, priced per event in the level data. A phase fails if a direction gridlocks or
  * too little of its traffic gets through; a failed or incomplete plan earns no stars.
  */
 
+/**
+ * Runs with a breakdown in each direction. 'stuck': the car dies in its lane, somewhere it might
+ * really not have made it off the road; the score uses this one. 'typical': the car limps on as far
+ * as its luck lasts, looking for somewhere to pull off; only for watching.
+ */
+export type IncidentTest = 'stuck' | 'typical';
+
 /** How every phase is run when scoring. Same seed for all, so phases compare fairly. */
-export function scoringRunOptions(level: Level, period?: number, incidentSeed?: number): PhaseRunOptions {
+export function scoringRunOptions(level: Level, period?: number, incidentSeed?: number, test: IncidentTest = 'stuck'): PhaseRunOptions {
   const f = period === undefined ? 1 : level.periods[period].demandFactor;
   const opts: PhaseRunOptions = { seed: 1, warmup: 300, duration: 900, demand: [level.demand[0] * f, level.demand[1] * f], truckShare: level.truckShare };
-  if (incidentSeed !== undefined) opts.incidents = incidentSpecs(incidentSeed, opts.warmup ?? 300);
+  if (incidentSeed !== undefined) opts.incidents = incidentSpecs(incidentSeed, opts.warmup ?? 300, test);
   return opts;
 }
 
 /** One breakdown in each direction, a minute or two into the measured part of the run, each lasting five to nine minutes. */
-export function incidentSpecs(seed: number, warmup: number): IncidentSpec[] {
+export function incidentSpecs(seed: number, warmup: number, test: IncidentTest = 'stuck'): IncidentSpec[] {
   const rng = new Rng(seed);
-  return ([1, -1] as const).map((dir) => ({ dir, time: warmup + rng.uniform(60, 180), duration: rng.uniform(300, 540), pick: rng.next() }));
+  const specs = ([1, -1] as const).map((dir) => ({ dir, time: warmup + rng.uniform(60, 180), duration: rng.uniform(300, 540), pick: rng.next() }));
+  return specs.map((s) => (test === 'stuck' ? { ...s, stuck: true } : { ...s, coast: rng.next() }));
 }
+
+/** The share of breakdowns that get off the road, by direction. */
+export const refugeChance = (net: LaneNetwork): [number, number] => [net.refuges.chance(1), net.refuges.chance(-1)];
+
+/** Whether cars can get stuck often enough for it to be worth running the 'stuck' test. */
+export const canGetStuck = (chance: [number, number]): boolean => Math.min(...chance) < 0.995;
 
 /** The seed that decides where an incident test lands: fixed per phase and period, so a plan scores the same each time. */
 export const incidentSeedFor = (phase: number | null, period: number): number => 1000 + (phase === null ? 99 : phase) * 10 + period;
@@ -47,14 +65,17 @@ export const existingConditions = (): PhaseInput => ({ activeZones: [], builtPat
 /** Today's road at the traffic level of a period of the day (the design hour if none is given). */
 export function baselineRun(level: Level, cfg: SimConfig, period?: number, incident = false): PhaseRun {
   const seed = incident ? incidentSeedFor(null, period ?? 0) : undefined;
-  return new PhaseRun(new LaneNetwork(level, existingConditions(), cfg), cfg, scoringRunOptions(level, period, seed));
+  return new PhaseRun(todaysNet(level, cfg), cfg, scoringRunOptions(level, period, seed));
 }
 
 /** A phase at the traffic level of a period of the day (the design hour if none is given). */
-export function phaseRun(level: Level, plan: Plan, phase: number, cfg: SimConfig, period?: number, incident = false): PhaseRun {
-  const seed = incident ? incidentSeedFor(phase, period ?? 0) : undefined;
-  return new PhaseRun(new LaneNetwork(level, buildPhaseInput(level, plan, phase), cfg), cfg, scoringRunOptions(level, period, seed));
+export function phaseRun(level: Level, plan: Plan, phase: number, cfg: SimConfig, period?: number, test?: IncidentTest): PhaseRun {
+  const seed = test ? incidentSeedFor(phase, period ?? 0) : undefined;
+  return new PhaseRun(phaseNet(level, plan, phase, cfg), cfg, scoringRunOptions(level, period, seed, test));
 }
+
+export const phaseNet = (level: Level, plan: Plan, phase: number, cfg: SimConfig): LaneNetwork => new LaneNetwork(level, buildPhaseInput(level, plan, phase), cfg);
+export const todaysNet = (level: Level, cfg: SimConfig): LaneNetwork => new LaneNetwork(level, existingConditions(), cfg);
 
 /** The periods of the day a phase's crew is working in, and for how many hours of each. */
 export function phasePeriods(level: Level, plan: Plan, phase: number): { period: number; hours: number }[] {
@@ -72,7 +93,7 @@ export function playablePhases(plan: Plan): number[] {
 export interface PeriodBaseline {
   delay: [number, number];
   safety: [number, number];
-  /** What one breakdown per direction costs the existing road: extra vehicle-hours of delay, and extra safety dollars. */
+  /** What a car stuck in a lane costs the existing road: extra vehicle-hours of delay, and extra safety dollars. */
   incident?: IncidentBurden;
 }
 
@@ -81,7 +102,7 @@ export interface IncidentBurden {
   safety: [number, number];
 }
 
-/** What a breakdown adds: the incident run against the same run without one, by direction. */
+/** What a car stuck in a lane adds: the incident run against the same run without one, by direction. */
 export function incidentBurden(level: Level, normal: PhaseSummary, incident: PhaseSummary): IncidentBurden {
   const dir = (i: 0 | 1): [number, number] => [
     Math.max(0, incident.dirs[i].vehHoursDelay - normal.dirs[i].vehHoursDelay),
@@ -94,21 +115,26 @@ export function incidentBurden(level: Level, normal: PhaseSummary, incident: Pha
 /** The design hour's figures, plus the same for each period of the day when they have been measured. */
 export interface Baseline extends PeriodBaseline {
   periods?: PeriodBaseline[];
+  /** Share of breakdowns that get off today's road, by direction (absent: all of them). */
+  refuge?: [number, number];
 }
 
 const baselineFor = (b: Baseline, period: number | null): PeriodBaseline => (period === null ? b : (b.periods?.[period] ?? b));
 
 /** Combine the existing road's runs for every period of the day; the rush hour is the design hour. */
-export function baselineAll(level: Level, summaries: { normal: PhaseSummary; incident?: PhaseSummary }[]): Baseline {
+export function baselineAll(level: Level, summaries: { normal: PhaseSummary; incident?: PhaseSummary }[], refuge: [number, number] = [1, 1]): Baseline {
   const periods = summaries.map((s) => ({ ...baselineOf(s.normal, level), ...(s.incident ? { incident: incidentBurden(level, s.normal, s.incident) } : {}) }));
   const design = Math.max(0, level.periods.findIndex((p) => p.demandFactor === 1));
-  return { ...periods[design], periods };
+  return { ...periods[design], periods, refuge };
 }
 
 export function runBaseline(level: Level, cfg: SimConfig): Baseline {
+  const refuge = refugeChance(todaysNet(level, cfg));
+  const stuck = canGetStuck(refuge);
   return baselineAll(
     level,
-    level.periods.map((_, p) => ({ normal: baselineRun(level, cfg, p).finish(), incident: baselineRun(level, cfg, p, true).finish() })),
+    level.periods.map((_, p) => ({ normal: baselineRun(level, cfg, p).finish(), ...(stuck ? { incident: baselineRun(level, cfg, p, true).finish() } : {}) })),
+    refuge,
   );
 }
 
@@ -129,7 +155,7 @@ export const noBaseline = (): Baseline => ({ delay: [0, 0], safety: [0, 0] });
 export interface PeriodResult {
   period: number | null;
   summary: PhaseSummary;
-  /** The same run with a breakdown in each direction. */
+  /** The same run with a car stuck in a lane in each direction; absent where every car can get off the road. */
   incident?: PhaseSummary;
 }
 
@@ -146,8 +172,8 @@ export interface PhaseOutcome {
   delayCost: number;
   /** What breakdowns are expected to cost over the phase, above what they cost on today's road. */
   incidentCost: number;
-  /** Breakdowns in the test runs that could pull off the road, out of all of them. */
-  pulledOff: { yes: number; total: number };
+  /** Share of breakdowns that get off the road, by direction. */
+  refuge: [number, number];
   /** Safety events above today's road, priced and scaled to the whole phase. */
   safetyCost: number;
   /** Weighted vehicle-km beside workers in the measured hour, both directions. */
@@ -158,7 +184,7 @@ export interface PhaseOutcome {
   problems: string[];
 }
 
-export function phaseOutcome(level: Level, plan: Plan, phase: number, input: PhaseSummary | PeriodResult[], baseline: Baseline): PhaseOutcome {
+export function phaseOutcome(level: Level, plan: Plan, phase: number, input: PhaseSummary | PeriodResult[], baseline: Baseline, refuge: [number, number] = [1, 1]): PhaseOutcome {
   const days = phaseDays(level, plan, phase);
   const results: PeriodResult[] = Array.isArray(input) ? input : [{ period: null, summary: input }];
   const hoursOf = new Map(phasePeriods(level, plan, phase).map((p) => [p.period, p.hours]));
@@ -172,25 +198,23 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, input: Pha
 
   let delayCost = 0;
   let incidentCost = 0;
-  const pulledOff = { yes: 0, total: 0 };
   let safetyCost = 0;
   let exposure = 0;
   const weight: [number, number] = [0, 0];
   const weighted: [number, number] = [0, 0];
   const events: SafetyEvents = { hardBraking: 0, closeFollowing: 0, mergeConflicts: 0 };
   for (const s of sims) {
-    if (s.incident?.incidents) for (const r of s.incident.incidents) { pulledOff.total++; if (r.pulledOff) pulledOff.yes++; }
     if (s.incident) {
       const burden = incidentBurden(level, s.summary, s.incident);
       const baseBurden = s.base.incident ?? { vehHours: [0, 0], safety: [0, 0] };
       const rate = level.incidents.perHourAtDesign * s.factor;
       for (const i of [0, 1] as const) {
         // Per hour, each direction sees half the incidents. Work makes them more likely; today's road has them too.
-        const withWork = (rate / 2) * level.incidents.workZoneFactor;
-        const without = rate / 2;
-        const hourly =
-          withWork * (burden.vehHours[i] * level.costs.valueOfTimePerVehHour + burden.safety[i]) -
-          without * (baseBurden.vehHours[i] * level.costs.valueOfTimePerVehHour + baseBurden.safety[i]);
+        // Only the cars that can't get off the road are charged: one on a shoulder or in a pull-off is little trouble.
+        const withWork = (rate / 2) * level.incidents.workZoneFactor * (1 - refuge[i]);
+        const without = (rate / 2) * (1 - (baseline.refuge?.[i] ?? 1));
+        const each = (b: IncidentBurden): number => level.costs.stuckCar + b.vehHours[i] * level.costs.valueOfTimePerVehHour + b.safety[i];
+        const hourly = withWork * each(burden) - without * each(baseBurden);
         incidentCost += Math.max(0, hourly) * s.hours * days;
       }
     }
@@ -229,7 +253,7 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, input: Pha
     addedDelay,
     delayCost: Math.round(delayCost),
     incidentCost: Math.round(incidentCost),
-    pulledOff,
+    refuge,
     safetyCost: Math.round(safetyCost),
     exposure,
     events,
@@ -281,12 +305,13 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
 export function evaluatePlan(level: Level, plan: Plan, cfg: SimConfig, baseline?: Baseline): PlanScore {
   const base = baseline ?? runBaseline(level, cfg);
   const outcomes = playablePhases(plan).map((i) => {
+    const refuge = refugeChance(phaseNet(level, plan, i, cfg));
     const results = phasePeriods(level, plan, i).map(({ period }) => ({
       period,
       summary: phaseRun(level, plan, i, cfg, period).finish(),
-      incident: phaseRun(level, plan, i, cfg, period, true).finish(),
+      ...(canGetStuck(refuge) ? { incident: phaseRun(level, plan, i, cfg, period, 'stuck').finish() } : {}),
     }));
-    return phaseOutcome(level, plan, i, results, base);
+    return phaseOutcome(level, plan, i, results, base, refuge);
   });
   return scorePlan(level, plan, outcomes, base);
 }

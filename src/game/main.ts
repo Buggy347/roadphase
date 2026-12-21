@@ -42,12 +42,13 @@ import { drawConstruction } from '../render/construction';
 import { drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRenderer';
 import { Viewport } from '../render/viewport';
 import { el, icon, section, tabs, tip, tooltip, type Tabs } from '../ui/dom';
-import type { Baseline, PlanScore } from '../core/scoring/score';
-import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
+import { PULL_OFF } from '../core/sim/pullOff';
+import { refugeChance, type Baseline, type PlanScore } from '../core/scoring/score';
+import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawPullOffs, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
 import { PlayRun } from './play';
-import { bannerText, costTable, costTips, renderPlayProgress, renderResults, starsText } from './playView';
+import { bannerText, costTable, costTips, fmtShare, renderPlayProgress, renderResults, starsText } from './playView';
 import { PlanStore } from './store';
-import { Editor, TOOL_INFO, type Target, type ToolId } from './tools';
+import { Editor, TOOL_INFO, pullOffProblem, type PaveMode, type Target, type ToolId } from './tools';
 import '../ui/app.css';
 import './game.css';
 
@@ -341,6 +342,7 @@ function describe(t: Target | null): string {
     case 'sign':
       return say('Sign: click to select it (then Flip turns it around), drag to move it, right-click to remove it.', 'Sign: drag to move it. Flip (in the bar above) turns it around.');
     case 'pave':
+      if (editor.paveMode === 'bay') return say('Emergency pull-off: drag to move it, right-click or Delete removes it.', 'Emergency pull-off: drag to move it.');
       if (isPhone()) return t.corner !== null ? 'Corner of the paving: drag to move it.' : 'Temporary paving.';
       return t.corner !== null
         ? 'Drag to move this corner of the paving. Right-click removes the corner (or the patch, if it has only three).'
@@ -912,11 +914,27 @@ function refreshPhaseTab(): void {
       ),
       summaryRow(
         'Paving',
-        ctrl.paving.length ? plural(ctrl.paving.length, 'patch', 'patches') : 'none',
+        ctrl.paving.some((pp) => !pp.bay) ? plural(ctrl.paving.filter((pp) => !pp.bay).length, 'patch', 'patches') : 'none',
         'pave',
         toolLock('pave') && ctrl.paving.length
-          ? button('Remove', () => store.edit(() => (store.phase.control.paving = [])), { title: 'Remove all temporary paving from this phase. Paving needs a paving machine.' })
+          ? button('Remove', () => store.edit(() => (store.phase.control.paving = [])), { title: 'Remove all temporary paving and pull-offs from this phase. Paving needs a paving machine.' })
           : null,
+      ),
+      summaryRow(
+        'Pull-offs',
+        `${ctrl.paving.filter((pp) => pp.bay).length || 'none'} built. Breakdowns off the road: ${refugeWords()}`,
+        'pave',
+        lockable(
+          button(
+            'Add pull-off',
+            () => {
+              setTool('pave');
+              if (editor.tool === 'pave') setPaveMode('bay');
+            },
+            { title: toolLock('pave') ?? 'Build a paved bay beside the road where a broken-down car can get out of the way.' },
+          ),
+          toolLock('pave') !== null,
+        ),
       ),
       summaryRow('Signs', signs.length ? bySign.map(([k, n]) => plural(n, SIGN_WORD[k])).join(', ') : 'none', 'signs'),
     ),
@@ -1021,8 +1039,29 @@ function signTip(k: SignKind): HTMLElement {
   ]);
 }
 
+/** The share of breakdowns that get off the road in the phase being edited, by direction. */
+const refugeWords = (): string => refugeChance(net).map((x, i) => `${level.directionNames[i].slice(0, 1)}B ${fmtShare(x)}`).join(', ');
+
+function pullOffTip(): HTMLElement {
+  return tip('Emergency pull-offs', [
+    'A paved bay beside the road where a broken-down car can get out of the way, for places where the work has taken the shoulder.',
+    'A failing car limps along until it finds room to stop. The farther it has to go, the more likely it dies in its lane and blocks it.',
+    `Every car stuck in a lane costs ${fmtMoney(level.costs.stuckCar)} plus the delay behind it. A pull-off costs about ${fmtMoney(Math.round(((PULL_OFF.flat + PULL_OFF.taper) * PULL_OFF.width * level.costs.tempPavingPerSqm) / 100) * 100)} on bare ground, once, however many phases use it.`,
+    'Spread them out: real work zones have one about every half mile.',
+  ]);
+}
+
+function setPaveMode(m: PaveMode): void {
+  editor.cancelDrag();
+  editor.paveMode = m;
+  editor.hover = null;
+  editor.bayGhost = null;
+  editor.selectedPave = null;
+  renderToolOptions();
+}
+
 /** Changes that should redraw the options bar even when the plan itself did not change. */
-const toolbarState = (): string => `${editor.tool}|${editor.draft?.length ?? -1}|${editor.selectedCone}|${editor.coneDevice}|${editor.signKind}|${editor.selectedSign}|${editor.selectedPave}`;
+const toolbarState = (): string => `${editor.tool}|${editor.paveMode}|${editor.draft?.length ?? -1}|${editor.selectedCone}|${editor.coneDevice}|${editor.signKind}|${editor.selectedSign}|${editor.selectedPave}`;
 let toolbarKey = '';
 
 function renderToolOptions(): void {
@@ -1116,7 +1155,26 @@ function renderToolOptions(): void {
       break;
     }
     case 'pave':
-      if (editor.draft) {
+      parts.push(
+        seg<PaveMode>(
+          [
+            { value: 'shape', label: 'Any shape', tip: () => tip('Any shape', ['Pave whatever outline you draw, for traffic to drive on.']) },
+            { value: 'bay', label: 'Pull-off', tip: pullOffTip },
+          ],
+          editor.paveMode,
+          setPaveMode,
+        ),
+        sep(),
+      );
+      if (editor.paveMode === 'bay') {
+        const i = editor.selectedPave;
+        if (i !== null && ctrl.paving[i]?.bay) parts.push(button('Delete pull-off', () => editor.remove({ kind: 'pave', index: i, corner: null }), { title: 'Remove this pull-off from the phase (Delete key). Undo brings it back.' }), sep());
+        parts.push(
+          tooltip(text(`Breakdowns that get off the road: ${refugeWords()}`, ''), pullOffTip),
+          sep(),
+          text(say('Click beside a lane to build one, drag to move it. Green: room already.', 'Tap beside a lane to build one, drag to move it. Green: room already.')),
+        );
+      } else if (editor.draft) {
         parts.push(text(`Outlining: ${plural(editor.draft.length, 'corner')}.`, ''), text(say('Click the first corner, press Enter or double-click to finish. Esc cancels.', 'Tap the first corner or Finish shape to close it.')));
       } else {
         const sqft = Math.round(pavingArea(level, store.plan) * 10.7639);
@@ -1328,7 +1386,7 @@ function cursorFor(t: Target | null): string {
     case 'split':
       return 'ew-resize';
     case 'pave':
-      return t.corner !== null ? 'move' : '';
+      return t.corner !== null || editor.paveMode === 'bay' ? 'move' : '';
     default:
       return 'move';
   }
@@ -1441,6 +1499,7 @@ function draw(): void {
     selectedCone: p ? null : editor.selectedCone,
     selectedSign: p ? null : editor.selectedSign,
     selectedPave: p ? null : editor.selectedPave,
+    bays: p || editor.tool !== 'pave' || editor.paveMode !== 'bay' ? null : { ghost: editor.bayGhost },
     signGhost: p || editor.tool !== 'signs' ? null : editor.signGhost,
     headOn: p ? [] : headOn.risks,
   };
@@ -1466,6 +1525,7 @@ function draw(): void {
     drawHeadOnRisks(ctx, cl, st, view);
     if (editor.tool === 'lanes') drawLaneGuides(ctx, net, control, st, view);
     if (editor.tool === 'cones') drawConeHandles(ctx, cl, control, st, view);
+    drawPullOffs(ctx, net, st, view);
     if (editor.tool === 'pave') drawPaveHandles(ctx, cl, control, st, view);
     if (editor.tool === 'signs') drawSignHandles(ctx, cl, control, st, view);
   }
@@ -1475,7 +1535,7 @@ function draw(): void {
   overview.draw(viewSim, view, fmtLen, { plannedWork: true, splits: st.plan.splits });
 
   viewport.canvas.style.cursor = p ? '' : editor.dragging ? 'grabbing' : cursorFor(editor.hover);
-  const status = p ? say('Drag to pan, scroll to zoom. Space pauses, Esc stops.', 'Drag to move around, pinch to zoom.') : editor.tool === 'signs' && editor.signGhost && !editor.signGhost.ok ? "A sign can't stand here: traffic uses this lane." : describe(editor.hover);
+  const status = p ? say('Drag to pan, scroll to zoom. Space pauses, Esc stops.', 'Drag to move around, pinch to zoom.') : editor.tool === 'signs' && editor.signGhost && !editor.signGhost.ok ? "A sign can't stand here: traffic uses this lane." : editor.tool === 'pave' && editor.bayGhost?.problem ? (pullOffProblem(editor.bayGhost) ?? '') : describe(editor.hover);
   if (status !== lastStatus) {
     statusEl.textContent = status;
     lastStatus = status;
@@ -1518,6 +1578,7 @@ function frame(now: number): void {
 /**
  * URL options, mainly for screenshots:
  *   ?tool=lanes&phase=2&s=700&zoom=4&warm=300&paused=1
+ *   ?tool=pave&bay=1   the Pave tool, set to place emergency pull-offs
  *   &tab=costs         open a side panel tab (phases, phase, work, costs, traffic)
  *   &play=1            start playing the plan
  *   &watch=120         ...and play through 120 s of watched (measured) time
@@ -1539,6 +1600,7 @@ function start(): void {
   viewport.centerOn(net.centerline.toWorld(num('s') ?? level.projectLimits.sMin, 0));
   const tool = q.get('tool') as ToolId | null;
   setTool(tool && TOOLS.includes(tool) && !toolLock(tool) ? tool : 'work');
+  if (q.get('bay') === '1' && editor.tool === 'pave') editor.paveMode = 'bay';
   const tab = q.get('tab');
   if (tab) panelTabs?.select(tab);
   setSpeed(state.speed);

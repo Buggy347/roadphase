@@ -44,27 +44,61 @@ export interface Vehicle extends DriverParams {
   claims: number[];
   delay: number;
   removed: boolean;
-  /** Broken down: braking to a stop and staying there until it is towed. */
+  /** Set once it starts to break down: hazards on, limping along to find somewhere to pull off. */
+  failing: Failure | null;
+  /** Died in its lane: braking to a stop and staying there until it is towed. */
   stalled: boolean;
   stalledUntil: number;
 }
 
-/** A vehicle that is due to break down: which way, when (seconds from the start), for how long, and a 0-1 roll that picks the vehicle. */
+export interface Failure {
+  record: IncidentRecord;
+  /** Meters it can still roll. */
+  coastLeft: number;
+  /** The most it can do now (m/s), easing down to limping speed. */
+  cap: number;
+  /** Seconds until it is towed, once it has stopped. */
+  duration: number;
+}
+
+/** A vehicle that is due to break down. */
 export interface IncidentSpec {
   dir: Dir;
+  /** Seconds from the start. */
   time: number;
+  /** Seconds from when it stops until it is towed. */
   duration: number;
+  /** 0-1: how far along the project (by s) it happens; the nearest vehicle to that spot breaks down. */
   pick: number;
+  /** 0-1 roll for how far it can still limp: 0 (or absent) is the least any car manages. */
+  coast?: number;
+  /** Stops dead in its lane, somewhere it might really not have reached a place to pull off. */
+  stuck?: boolean;
 }
 
 /** What happened to an incident once it started. */
 export interface IncidentRecord {
   dir: Dir;
   time: number;
-  /** Where the vehicle stopped, in travel coordinates. */
+  /** Where the vehicle is or stopped, in travel coordinates. */
   x: number;
-  /** True if it could get out of the way onto a shoulder and blocked nothing. */
-  pulledOff: boolean;
+  /** Still limping along, safely off the road, or stopped in a lane. */
+  outcome: 'limping' | 'pulledOff' | 'blocking';
+}
+
+/** A broken-down vehicle that got off the road: out of the traffic stream, only drawn. */
+export interface ParkedVehicle {
+  readonly dir: Dir;
+  readonly lane: number;
+  /** Where and how fast it left its lane, and on which side (+1 or -1 in d). */
+  readonly x: number;
+  readonly v: number;
+  readonly side: number;
+  readonly since: number;
+  readonly until: number;
+  readonly length: number;
+  readonly width: number;
+  readonly truck: boolean;
 }
 
 export interface SimOptions {
@@ -104,7 +138,9 @@ export class Simulation {
   /** Per conflict zone: how many vehicles of each direction hold it. */
   readonly zoneHolders: [number, number][];
   readonly incidentLog: IncidentRecord[] = [];
-  private readonly incidentQueue: IncidentSpec[];
+  parked: ParkedVehicle[] = [];
+  private incidentQueue: IncidentSpec[];
+  private failing: Vehicle[] = [];
 
   private readonly nextArrival: [number, number] = [Infinity, Infinity];
   private readonly rng: Rng;
@@ -119,7 +155,7 @@ export class Simulation {
     this.rng = new Rng(opts.seed);
     this.demand = [opts.demand[0], opts.demand[1]];
     this.truckShare = opts.truckShare;
-    this.incidentQueue = [...(opts.incidents ?? [])].sort((a, b) => a.time - b.time);
+    this.incidentQueue = [...(opts.incidents ?? [])];
     this.laneVeh = net.lanes.map(() => []);
     this.zoneHolders = net.zones.map(() => [0, 0]);
     this.metrics = new Metrics(cfg);
@@ -145,36 +181,69 @@ export class Simulation {
 
   // ---------- incidents ----------
 
-  /** Start due incidents on a vehicle inside the project stretch, and tow the ones whose time is up. */
+  /** Start due incidents, move the failing vehicles along, and tow the ones whose time is up. */
   private runIncidents(): void {
-    for (const veh of this.vehicles) if (veh.stalled && this.t >= veh.stalledUntil) veh.x = this.net.length + 1;
-    while (this.incidentQueue.length && this.incidentQueue[0].time <= this.t) {
-      const spec = this.incidentQueue[0];
-      const { sMin, sMax } = this.net.level.projectLimits;
-      const inStretch = this.vehicles.filter((v) => {
-        if (v.dir !== spec.dir || v.stalled) return false;
-        const s = this.net.sOf(v.dir, v.x);
-        return s >= sMin && s <= sMax;
-      });
-      if (inStretch.length === 0) return; // nobody to break down yet: wait for traffic
-      this.incidentQueue.shift();
-      const veh = inStretch[Math.min(inStretch.length - 1, Math.floor(spec.pick * inStretch.length))];
-      const pulledOff = this.net.canPullOff(this.net.lanes[veh.lane], veh.x);
-      this.incidentLog.push({ dir: spec.dir, time: this.t, x: veh.x, pulledOff });
-      if (pulledOff) {
-        // Out of the way: it leaves the traffic stream.
-        veh.removed = true;
-        for (const z of veh.claims) this.release(veh, z);
-        veh.claims = [];
-        this.metrics.onExit(veh, this.t);
-        this.vehicles = this.vehicles.filter((v) => !v.removed);
-        this.laneVeh[veh.lane] = this.laneVeh[veh.lane].filter((v) => !v.removed);
-        this.reindex(veh.lane);
-      } else {
-        veh.stalled = true;
-        veh.stalledUntil = this.t + spec.duration;
-      }
+    for (const veh of this.failing) if (veh.stalled && this.t >= veh.stalledUntil) veh.x = this.net.length + 1;
+    if (this.parked.length) this.parked = this.parked.filter((p) => this.t < p.until);
+    // One that finds nobody to break down yet waits for traffic.
+    if (this.incidentQueue.some((spec) => spec.time <= this.t)) this.incidentQueue = this.incidentQueue.filter((spec) => spec.time > this.t || !this.startIncident(spec));
+    if (this.failing.length) {
+      for (const veh of this.failing) if (!veh.stalled && !veh.removed) this.limp(veh);
+      this.failing = this.failing.filter((v) => !v.removed);
     }
+  }
+
+  /** Break down the vehicle nearest the chosen spot in the project stretch. Returns false if there is none. */
+  private startIncident(spec: IncidentSpec): boolean {
+    const { net, cfg } = this;
+    const { sMin, sMax } = net.level.projectLimits;
+    const target = sMin + spec.pick * (sMax - sMin);
+    let veh: Vehicle | null = null;
+    let nearest = Infinity;
+    for (const v of this.vehicles) {
+      if (v.dir !== spec.dir || v.failing) continue;
+      const s = net.sOf(v.dir, v.x);
+      if (s < sMin || s > sMax || Math.abs(s - target) >= nearest) continue;
+      // Where every car makes it off the road, none gets stuck.
+      if (spec.stuck && net.refuges.distance(net.lanes[v.lane], v.x) <= cfg.coastMin) continue;
+      nearest = Math.abs(s - target);
+      veh = v;
+    }
+    if (!veh) return false;
+    const record: IncidentRecord = { dir: spec.dir, time: this.t, x: veh.x, outcome: 'limping' };
+    this.incidentLog.push(record);
+    const coastLeft = spec.stuck ? 0 : cfg.coastMin - cfg.coastMean * Math.log(1 - Math.min(0.999, spec.coast ?? 0));
+    veh.failing = { record, coastLeft, cap: Math.max(veh.v, cfg.limpSpeed), duration: spec.duration };
+    this.failing.push(veh);
+    return true;
+  }
+
+  /** A failing vehicle pulls off as soon as there is room to stop beside its lane, or dies in the lane when it can roll no farther. */
+  private limp(veh: Vehicle): void {
+    const { net, cfg } = this;
+    const f = veh.failing as Failure;
+    f.cap = Math.max(cfg.limpSpeed, f.cap - cfg.limpEase * cfg.dt);
+    f.record.x = veh.x;
+    const { side, room } = net.refuges.at(net.lanes[veh.lane], veh.x);
+    if (room >= Math.max(cfg.pullOffLength / 2, (veh.v * veh.v) / (2 * cfg.stallDecel) + 2)) {
+      f.record.outcome = 'pulledOff';
+      this.parked.push({ dir: veh.dir, lane: veh.lane, x: veh.x, v: veh.v, side, since: this.t, until: this.t + f.duration, length: veh.length, width: veh.width, truck: veh.truck });
+      // Out of the way: it leaves the traffic stream.
+      veh.removed = true;
+      for (const z of veh.claims) this.release(veh, z);
+      veh.claims = [];
+      this.metrics.onExit(veh, this.t);
+      this.vehicles = this.vehicles.filter((v) => !v.removed);
+      this.laneVeh[veh.lane] = this.laneVeh[veh.lane].filter((v) => !v.removed);
+      this.reindex(veh.lane);
+      return;
+    }
+    if (f.coastLeft <= 0) {
+      f.record.outcome = 'blocking';
+      veh.stalled = true;
+      veh.stalledUntil = this.t + f.duration;
+    }
+    f.coastLeft -= veh.v * cfg.dt;
   }
 
   // ---------- demand ----------
@@ -265,6 +334,7 @@ export class Simulation {
       claims: [],
       delay: 0,
       removed: false,
+      failing: null,
       stalled: false,
       stalledUntil: 0,
     };
@@ -286,9 +356,29 @@ export class Simulation {
       const perceive = blk ? Math.max(cfg.minPerceive, perceiveDistance(cfg, blk.kind) * veh.eagerness * net.signBoost(lane, veh.x, blk)) : 0;
       veh.mandatory = blk !== null && veh.dEnd < perceive;
       veh.mergeTarget = -1;
+      if (veh.failing && this.seekRefuge(veh, lane)) continue;
       if (blk && veh.mandatory) this.tryMandatory(veh, lane, blk.x0, perceive);
-      else if (veh.cooldown <= 0) this.tryDiscretionary(veh, lane);
+      else if (veh.cooldown <= 0 && !veh.failing) this.tryDiscretionary(veh, lane);
     }
+  }
+
+  /** A failing driver works across to the lane with the nearest place to pull off. Returns true if that settles its lane for now. */
+  private seekRefuge(veh: Vehicle, lane: NetLane): boolean {
+    const side = this.net.refuges.toward(lane, veh.x);
+    if (side === null) return false;
+    if (side === 0) {
+      veh.mandatory = false;
+      return true;
+    }
+    const t = side < 0 ? lane.left : lane.right;
+    if (t < 0 || !this.canChangeHere(veh, lane, side)) return false;
+    if (this.evaluate(veh, t, true, 0.5, false) !== null) {
+      this.changeLane(veh, t);
+      veh.mandatory = false;
+      return true;
+    }
+    this.requestYield(veh, t);
+    return false;
   }
 
   /** The lane ends ahead and the driver knows it: take any safe-enough gap. */
@@ -431,7 +521,7 @@ export class Simulation {
   /** IDM toward a leader at `gap`, also respecting the lane's next closure and speed caps. */
   private accelWith(veh: Vehicle, laneIdx: number, gap: number, vLead: number): number {
     const lane = this.net.lanes[laneIdx];
-    const v0 = Math.min(veh.v0, this.net.capAt(lane, veh.x));
+    const v0 = Math.min(veh.v0, this.net.capAt(lane, veh.x), veh.failing ? veh.failing.cap : Infinity);
     const T = veh.T * this.net.headwayAt(lane, veh.x);
     let a = idmAccel(veh.v, v0, T, veh.s0, veh.a, veh.b, gap, veh.v - vLead);
     const blk = this.net.nextBlock(lane, veh.x);
@@ -572,6 +662,8 @@ export class Simulation {
         anyRemoved = true;
         for (const z of veh.claims) this.release(veh, z);
         veh.claims = [];
+        // Limped clear of the whole stretch.
+        if (veh.failing?.record.outcome === 'limping') veh.failing.record.outcome = 'pulledOff';
         this.metrics.onExit(veh, this.t + dt);
         continue;
       }

@@ -51,6 +51,7 @@ for (const { name, plan } of plans) {
     console.log(
       `   ${plan.phases[o.phase].name.padEnd(8)} ${String(o.days).padStart(3)} d | added delay ${o.addedDelay.map((x) => x.toFixed(1).padStart(5)).join(' / ')} s` +
         ` | queue ${d.map((x) => ft(x.maxQueue).padStart(8)).join(' / ')} | through ${d.map((x) => `${Math.round(x.throughput * 100)}%`).join(' / ')}` +
+        ` | off the road ${o.refuge.map((r) => `${Math.round(r * 100)}%`).join(' / ')} | breakdowns ${money(o.incidentCost)}` +
         ` | delay cost ${money(o.delayCost)}${o.problems.length ? ` | ${o.problems.join('; ')}` : ''}`,
     );
   }

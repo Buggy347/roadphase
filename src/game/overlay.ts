@@ -8,6 +8,7 @@ import { LanePath } from '../core/geometry/lanePath';
 import { mToFt } from '../core/units';
 import type { HeadOnRisk } from '../core/sim/headOn';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
+import type { PullOffSpot } from '../core/sim/pullOff';
 import { formatStation } from '../render/annotations';
 import type { Camera } from '../render/camera';
 import { phaseColor, workItemColor } from '../render/colors';
@@ -37,6 +38,8 @@ export interface EditorDrawState {
   selectedPave?: number | null;
   /** Where a new sign would go, and whether it may (Signs tool). */
   signGhost?: { at: StationOffset; ok: boolean } | null;
+  /** Pull-offs are being placed (Pave tool): show where cars can already pull off, and where a new one would go. */
+  bays?: { ghost: PullOffSpot | null } | null;
   /** Where the phase needs concrete barrier between opposing lanes and has none. */
   headOn?: HeadOnRisk[];
 }
@@ -323,8 +326,8 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     trace(patch.points, true);
     ctx.stroke();
     ctx.setLineDash([]);
-    // Paving made for a lane shows its many corners only once selected.
-    if (patch.lane && !selected) return;
+    // Paving made for a lane shows its many corners only once selected. A pull-off moves as a whole.
+    if ((patch.lane || patch.bay) && (!selected || st.bays)) return;
     patch.points.forEach((c, k) => corner(c, hot && st.hover?.kind === 'pave' && st.hover.corner === k));
   });
   if (st.draft) {
@@ -335,6 +338,59 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     trace(cursor ? [...points, cursor] : points, false);
     ctx.stroke();
     points.forEach((c, k) => corner(c, k === 0 && points.length >= 3));
+  }
+  ctx.restore();
+}
+
+/** Green strips where a broken-down car can get off the road, and the pull-off that a click would build. */
+export function drawPullOffs(ctx: CanvasRenderingContext2D, net: LaneNetwork, st: EditorDrawState, view: RoadView): void {
+  if (!st.bays) return;
+  const cl = net.centerline;
+  const px = 1 / view.scale;
+  const { side, room } = net.refuges;
+  ctx.save();
+  ctx.fillStyle = 'rgba(124, 242, 176, 0.4)';
+  for (const lane of net.lanes) {
+    const [sides, rooms] = [side[lane.idx], room[lane.idx]];
+    const at = (j: number, out: number): { x: number; y: number } => {
+      const s = net.sOf(lane.dir, j * net.ds);
+      return cl.toWorld(s, lane.path.dAt(s) + sides[j] * (lane.width / 2 + out));
+    };
+    for (let j = 0; j < net.n; ) {
+      const j1 = j + Math.max(0, Math.round(rooms[j] / net.ds) - 1);
+      const [a, b] = [net.sOf(lane.dir, j * net.ds), net.sOf(lane.dir, j1 * net.ds)];
+      if (rooms[j] >= net.cfg.pullOffLength && Math.max(a, b) > view.s0 && Math.min(a, b) < view.s1) {
+        ctx.beginPath();
+        for (let i = j; i <= j1; i++) {
+          const w = at(i, 0);
+          if (i === j) ctx.moveTo(w.x, w.y);
+          else ctx.lineTo(w.x, w.y);
+        }
+        for (let i = j1; i >= j; i--) {
+          const w = at(i, net.cfg.pullOffWidth);
+          ctx.lineTo(w.x, w.y);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      j = j1 + 1;
+    }
+  }
+  const g = st.bays.ghost;
+  if (g) {
+    ctx.beginPath();
+    g.patch.points.forEach((c, i) => {
+      const w = cl.toWorld(c.s, c.d);
+      if (i === 0) ctx.moveTo(w.x, w.y);
+      else ctx.lineTo(w.x, w.y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = g.problem ? 'rgba(255, 77, 77, 0.25)' : 'rgba(255, 255, 255, 0.25)';
+    ctx.fill();
+    ctx.strokeStyle = g.problem ? '#ff4d4d' : '#ffffff';
+    ctx.lineWidth = 2 * px;
+    ctx.setLineDash([5 * px, 4 * px]);
+    ctx.stroke();
   }
   ctx.restore();
 }

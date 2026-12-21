@@ -3,13 +3,18 @@ import type { Plan } from '../core/model/plan';
 import {
   baselineAll,
   baselineRun,
+  canGetStuck,
   noBaseline,
+  phaseNet,
   phaseOutcome,
   phasePeriods,
   phaseRun,
   playablePhases,
+  refugeChance,
   scorePlan,
+  todaysNet,
   type Baseline,
+  type IncidentTest,
   type PeriodResult,
   type PhaseOutcome,
   type PlanScore,
@@ -21,11 +26,13 @@ import type { PhaseRun } from '../core/sim/runPhase';
 /**
  * Playing a plan: measure the existing road at each traffic level of the day
  * (for comparison), then run each phase that has work, in order, once for every
- * period of the day its crew works in. Each of those is run twice: normally, and
- * again with a vehicle breaking down in each direction, to see what breakdowns
- * would cost. Warm-ups and the comparison runs go by fast; the measured part of
- * each run plays at the chosen speed unless skipped. The result is the same
- * however it is watched, and matches evaluatePlan().
+ * period of the day its crew works in. Each of those is run normally, then again
+ * with a vehicle breaking down in each direction and limping for somewhere to
+ * pull off (to watch; dropped when skipping), then, where cars can get stuck,
+ * once more with one stuck in a lane each way, to price breakdowns. Warm-ups,
+ * the comparison and stuck runs go by fast; the measured part of the others
+ * plays at the chosen speed unless skipped. The result is the same however it
+ * is watched, and matches evaluatePlan().
  */
 export type PlayStage = 'baseline' | 'phase' | 'done';
 
@@ -39,8 +46,14 @@ interface Job {
   /** Position among the periods of this stage's group. */
   step: number;
   period: number;
-  incident: boolean;
+  test: RunKind;
+  /** Position among the runs of this period, and how many there are. */
+  sub: number;
+  subs: number;
 }
+
+/** A normal run, one with a breakdown to watch, or one with a car stuck in a lane. */
+export type RunKind = 'normal' | IncidentTest;
 
 export class PlayRun {
   readonly plan: Plan;
@@ -50,8 +63,8 @@ export class PlayRun {
   index = 0;
   /** Which period of the day (within the phase, or the comparison runs) is running. */
   step = 0;
-  /** The current run is the one with breakdowns in it. */
-  incident = false;
+  /** Which run of the period this is. */
+  test: RunKind = 'normal';
   run: PhaseRun;
   baseline: Baseline | null;
   readonly outcomes: PhaseOutcome[] = [];
@@ -63,7 +76,9 @@ export class PlayRun {
   private jobIndex = 0;
   private baseSummaries: { normal: PhaseSummary; incident?: PhaseSummary }[] = [];
   private results: PeriodResult[] = [];
-  private pendingNormal: PhaseSummary | null = null;
+  /** Share of breakdowns that get off the road: today, and in each phase of `order`. */
+  private baseRefuge: [number, number] = [1, 1];
+  private refuges: [number, number][] = [];
   private periods: { period: number; hours: number }[] = [];
 
   constructor(
@@ -80,7 +95,9 @@ export class PlayRun {
     this.stage = 'baseline';
     this.run = baselineRun(level, cfg, 0);
     if (!baseline) {
-      this.jobs = level.periods.flatMap((_, step) => [false, true].map((incident) => ({ stage: 'baseline' as const, index: 0, step, period: step, incident })));
+      this.baseRefuge = refugeChance(todaysNet(level, cfg));
+      const tests: RunKind[] = canGetStuck(this.baseRefuge) ? ['normal', 'stuck'] : ['normal'];
+      this.jobs = level.periods.flatMap((_, step) => tests.map((test, sub) => ({ stage: 'baseline' as const, index: 0, step, period: step, test, sub, subs: tests.length })));
     } else {
       this.stage = 'phase';
     }
@@ -93,9 +110,11 @@ export class PlayRun {
   }
 
   private phaseJobs(): Job[] {
-    return this.order.flatMap((phase, index) =>
-      phasePeriods(this.level, this.plan, phase).flatMap(({ period }, step) => [false, true].map((incident) => ({ stage: 'phase' as const, index, step, period, incident }))),
-    );
+    this.refuges = this.order.map((phase) => refugeChance(phaseNet(this.level, this.plan, phase, this.cfg)));
+    return this.order.flatMap((phase, index) => {
+      const tests: RunKind[] = canGetStuck(this.refuges[index]) ? ['normal', 'typical', 'stuck'] : ['normal', 'typical'];
+      return phasePeriods(this.level, this.plan, phase).flatMap(({ period }, step) => tests.map((test, sub) => ({ stage: 'phase' as const, index, step, period, test, sub, subs: tests.length })));
+    });
   }
 
   /** Start the run a job describes. */
@@ -103,12 +122,12 @@ export class PlayRun {
     this.stage = job.stage;
     this.index = job.index;
     this.step = job.step;
-    this.incident = job.incident;
+    this.test = job.test;
     if (job.stage === 'baseline') {
-      this.run = baselineRun(this.level, this.cfg, job.period, job.incident);
+      this.run = baselineRun(this.level, this.cfg, job.period, job.test === 'stuck');
     } else {
       this.periods = phasePeriods(this.level, this.plan, this.order[job.index]);
-      this.run = phaseRun(this.level, this.plan, this.order[job.index], this.cfg, job.period, job.incident);
+      this.run = phaseRun(this.level, this.plan, this.order[job.index], this.cfg, job.period, job.test === 'normal' ? undefined : job.test);
     }
   }
 
@@ -129,9 +148,10 @@ export class PlayRun {
     return this.stage === 'baseline' ? this.level.periods.length : this.periods.length;
   }
 
-  /** How far through the current group of runs (0-1), counting both runs of each period. */
+  /** How far through the current group of runs (0-1), counting every run of each period. */
   get groupProgress(): number {
-    return (this.step + ((this.incident ? 1 : 0) + this.run.progress) / 2) / Math.max(1, this.stepCount);
+    const job = this.jobs[this.jobIndex];
+    return job ? (this.step + (job.sub + this.run.progress) / job.subs) / Math.max(1, this.stepCount) : 1;
   }
 
   /** How far the clock is toward the next simulation step (0-1), for drawing cars between steps. */
@@ -141,7 +161,7 @@ export class PlayRun {
 
   /** True while the run is going by fast rather than at watching speed. */
   get fast(): boolean {
-    return this.stage === 'baseline' || this.skipping !== null || this.run.warmingUp;
+    return this.stage === 'baseline' || this.test === 'stuck' || this.skipping !== null || this.run.warmingUp;
   }
 
   private finishAll(): PhaseRun {
@@ -154,23 +174,21 @@ export class PlayRun {
   private next(): void {
     const job = this.jobs[this.jobIndex];
     const summary = this.run.result();
+    // The run with typical breakdowns is only for watching: nothing in it is scored.
     if (job.stage === 'baseline') {
-      if (!job.incident) this.baseSummaries.push({ normal: summary });
+      if (job.test === 'normal') this.baseSummaries.push({ normal: summary });
       else this.baseSummaries[this.baseSummaries.length - 1].incident = summary;
-    } else if (!job.incident) {
-      this.pendingNormal = summary;
-    } else if (this.pendingNormal && this.baseline) {
-      this.results.push({ period: job.period, summary: this.pendingNormal, incident: summary });
-    }
+    } else if (job.test === 'normal') this.results.push({ period: job.period, summary });
+    else if (job.test === 'stuck') this.results[this.results.length - 1].incident = summary;
     const upcoming = this.jobs[this.jobIndex + 1];
     // The comparison is complete once the last baseline job is done.
     if (job.stage === 'baseline' && upcoming?.stage !== 'baseline') {
-      this.baseline = baselineAll(this.level, this.baseSummaries);
+      this.baseline = baselineAll(this.level, this.baseSummaries, this.baseRefuge);
       this.onBaseline(this.baseline);
     }
-    // A phase is complete once its last period's incident run is done.
+    // A phase is complete once its last period's last run is done.
     if (job.stage === 'phase' && (!upcoming || upcoming.stage !== 'phase' || upcoming.index !== job.index)) {
-      this.outcomes.push(phaseOutcome(this.level, this.plan, this.order[job.index], this.results, this.baseline as Baseline));
+      this.outcomes.push(phaseOutcome(this.level, this.plan, this.order[job.index], this.results, this.baseline as Baseline, this.refuges[job.index]));
       this.results = [];
       if (this.skipping === 'phase') this.skipping = null;
     }
@@ -191,7 +209,7 @@ export class PlayRun {
     const deadline = now() + budgetMs;
     this.acc += simSeconds;
     while (this.stage !== 'done') {
-      if (this.run.done) {
+      if (this.run.done || (this.skipping && this.test === 'typical')) {
         this.next();
         continue;
       }

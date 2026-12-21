@@ -75,8 +75,7 @@ export class PhaseRun {
   }
 
   result(): PhaseRunResult {
-    const incidents = this.sim.incidentLog.map((r) => ({ dir: r.dir, pulledOff: r.pulledOff }));
-    return { ...this.sim.metrics.summary(this.sim.t), ...(incidents.length ? { incidents } : {}), stats: { ...this.sim.stats } };
+    return { ...this.sim.metrics.summary(this.sim.t), stats: { ...this.sim.stats } };
   }
 }
 

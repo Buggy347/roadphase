@@ -40,8 +40,6 @@ export interface DirSummary {
 }
 
 export interface PhaseSummary {
-  /** What happened to each breakdown, if the run had any. */
-  incidents?: { dir: Dir; pulledOff: boolean }[];
   duration: number;
   dirs: [DirSummary, DirSummary];
 }

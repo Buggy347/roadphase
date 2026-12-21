@@ -125,9 +125,9 @@ function guardrail(dir: Dir): WorkItem {
 /**
  * Job 5: slow work right beside 70 mph traffic, on a contract that charges heavily for every car that
  * passes unprotected workers. Teaches concrete barrier.
- * Reference plans: barrier between the lane and the work, day shift ~$72k (3 stars); outside lanes
- * closed at night ~$84k, no protection at night ~$86k or drums by day ~$88k (2 stars); no protection
- * by day ~$109k (1 star); outside lanes closed by day ~$313k (no stars).
+ * Reference plans: barrier between the lane and the work, day shift ~$66k (3 stars); outside lanes
+ * closed at night ~$73k, no protection at night ~$86k or drums by day ~$86k (2 stars); no protection
+ * by day ~$107k (1 star); outside lanes closed by day ~$300k (no stars).
  */
 export const jobRisk: Level = {
   ...level01,
@@ -149,7 +149,7 @@ export const jobRisk: Level = {
   costs: {
     ...level01.costs,
     workerExposurePerVehKm: 5,
-    devicePerFt: { ...level01.costs.devicePerFt, barrier: 10 },
+    devicePerFt: { ...level01.costs.devicePerFt, barrier: 8 },
   },
-  scoring: { ...level01.scoring, starCosts: [135_000, 95_000, 78_000] },
+  scoring: { ...level01.scoring, starCosts: [135_000, 95_000, 71_500] },
 };

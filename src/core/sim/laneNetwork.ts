@@ -7,6 +7,7 @@ import { dirIndex, type Dir, type Level } from '../model/level';
 import type { ConeLine, PhaseInput } from '../model/plan';
 import { clamp, lerp } from '../units';
 import type { SimConfig } from './config';
+import { Refuges } from './refuge';
 
 /**
  * Compiles one phase (road, work zones, cones, lane shifts, temporary paving) into
@@ -273,39 +274,19 @@ export class LaneNetwork {
     return boost;
   }
 
-  /**
-   * Whether a car that stops in this lane at x can pull onto bare-pavement room beside it:
-   * a strip as wide as a car, on pavement or shoulder, clear of work, cones and other lanes.
-   */
-  canPullOff(lane: NetLane, x: number): boolean {
-    const s = this.sOf(lane.dir, x);
-    const d = lane.path.dAt(s);
-    const half = lane.width / 2;
-    const room = this.cfg.pullOffWidth;
-    for (const side of [1, -1]) {
-      const a = d + side * half;
-      const b = d + side * (half + room);
-      const lo = Math.min(a, b);
-      const hi = Math.max(a, b);
-      let ok = true;
-      for (const off of [0.3, room / 2, room - 0.3]) {
-        const probe = d + side * (half + off);
-        const surface = this.surface.surfaceAt(s, probe);
-        if (surface === 'grass') ok = false;
-      }
-      for (const z of this.input.activeZones) if (s >= z.sMin - 2 && s <= z.sMax + 2 && z.dMax > lo && z.dMin < hi) ok = false;
-      for (const c of this.input.control.cones) {
-        const r = clipCone(c, s - 3, s + 3);
-        if (r && r[1] + this.cfg.conePad > lo && r[0] - this.cfg.conePad < hi) ok = false;
-      }
-      for (const other of this.lanes) {
-        if (other === lane || !other.open[this.kOfS(s)]) continue;
-        const od = other.path.dAt(s);
-        if (od + other.width / 2 > lo && od - other.width / 2 < hi) ok = false;
-      }
-      if (ok) return true;
-    }
-    return false;
+  private refugeCache: Refuges | null = null;
+
+  /** Where broken-down cars can get off the road. Worked out the first time it is asked for. */
+  get refuges(): Refuges {
+    return (this.refugeCache ??= new Refuges(this));
+  }
+
+  /** Whether any line of cones, drums or barrier comes into the box s0..s1 x lo..hi. */
+  conesWithin(s0: number, s1: number, lo: number, hi: number): boolean {
+    return this.input.control.cones.some((c) => {
+      const r = clipCone(c, s0, s1);
+      return r !== null && r[1] + this.cfg.conePad > lo && r[0] - this.cfg.conePad < hi;
+    });
   }
 
   /** How exposed workers beside the lane are to a vehicle at x (0 = none). */

@@ -79,6 +79,7 @@ export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: 
   for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view, opts.equipment ?? true);
   opts.afterZones?.();
   drawMarkings(ctx, net, view);
+  drawPullOffPaint(ctx, net, view);
   drawCones(ctx, net, view);
   drawSigns(ctx, net, view);
 }
@@ -186,6 +187,40 @@ function drawMarkings(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: Roa
     }
   }
   ctx.restore();
+}
+
+/** Emergency pull-offs: a white edge line around the bay and lettering on it. */
+function drawPullOffPaint(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
+  const cl = net.centerline;
+  for (const patch of net.input.control.paving) {
+    if (!patch.bay) continue;
+    const ss = patch.points.map((p) => p.s);
+    const [sMin, sMax] = [Math.min(...ss), Math.max(...ss)];
+    if (sMax < view.s0 || sMin > view.s1) continue;
+    ctx.save();
+    ctx.strokeStyle = COLORS.white;
+    ctx.lineWidth = Math.max(0.15, 1.2 / view.scale);
+    ctx.beginPath();
+    patch.points.forEach((p, i) => {
+      const w = cl.toWorld(p.s, p.d);
+      if (i === 0) ctx.moveTo(w.x, w.y);
+      else ctx.lineTo(w.x, w.y);
+    });
+    ctx.closePath();
+    ctx.stroke();
+    if (view.scale > 2) {
+      const ds = patch.points.map((p) => p.d);
+      const mid = cl.toWorld((sMin + sMax) / 2, (Math.min(...ds) + Math.max(...ds)) / 2);
+      ctx.translate(mid.x, mid.y);
+      ctx.rotate(cl.headingAt((sMin + sMax) / 2));
+      ctx.fillStyle = 'rgba(236, 236, 236, 0.75)';
+      ctx.font = '700 2.2px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('EMERGENCY PULL-OFF', 0, 0.1);
+    }
+    ctx.restore();
+  }
 }
 
 /** Stroke a line at offset d(k), broken wherever d(k) is null. */
