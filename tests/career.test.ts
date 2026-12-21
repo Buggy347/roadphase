@@ -140,8 +140,33 @@ describe('the yard', () => {
     expect(sell(save, 'cone', 151).ok).toBe(false);
   });
 
-  it('starts with enough money to buy what "Add a lane" recommends (it is the only job for now)', () => {
-    expect(kitPrice(kitShortfall(job.recommendedKit, startingKit()))).toBeLessThanOrEqual(STARTING_MONEY);
+});
+
+describe('no dead ends', () => {
+  it('the first job needs only the starting kit', () => {
+    expect(JOBS[0].unlockStars).toBe(0);
+    expect(kitPrice(kitShortfall(JOBS[0].recommendedKit, startingKit()))).toBe(0);
+  });
+
+  it('2-star plays of the earlier jobs unlock each job and pay for its recommended kit', () => {
+    // The least a 2-star play can pay: its plan costs right at the 2-star limit. A first paid play keeps all
+    // the profit and gets the 2-star bonus. Buying each job's recommended kit (kit carries over between jobs).
+    let bank = STARTING_MONEY;
+    let stars = 0;
+    let owned = startingKit();
+    for (const j of JOBS) {
+      expect(stars, `${j.id} needs ${j.unlockStars} stars`).toBeGreaterThanOrEqual(j.unlockStars);
+      const missing = kitShortfall(j.recommendedKit, owned);
+      bank -= kitPrice(missing);
+      expect(bank, `can't afford ${j.id}'s kit`).toBeGreaterThanOrEqual(0);
+      owned = Object.fromEntries(Object.entries(owned).map(([id, n]) => [id, n + missing[id as keyof typeof missing]])) as typeof owned;
+      const twoStarCost = j.level.scoring.starCosts[1];
+      const { result } = settlePlay(newCareer(), j, score(2, twoStarCost), 'plan');
+      expect(result.paid).toBe(true);
+      expect(result.earned).toBe(jobPay(j) - twoStarCost + starBonus(j, 2));
+      bank += result.earned;
+      stars += 2;
+    }
   });
 });
 

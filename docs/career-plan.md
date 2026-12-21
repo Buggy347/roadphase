@@ -1,6 +1,18 @@
 # Contractor career: plan
 
-Status 2026-12-20: steps 1–4 built (kit model, career save and money rules, job board / contract / yard screens, editor limits), with "Add a lane" (level 1) as the only job. Steps 5–6 wait for the user's playtest.
+Status 2026-12-20: steps 1–5 built: kit model, career save and money rules, job board / contract / yard screens, editor limits, and the five jobs. Step 6 (balance and a playthrough) is next; the no-dead-end test is already in `tests/career.test.ts`.
+
+Step 5 as built (`src/levels/careerLevels.ts`, reference plans in `tests/fixtures/jobPlans.ts`, star checks in `tests/jobs.test.ts`):
+
+| Job | Unlock | Road and traffic | Stars ($k: 1 / 2 / 3) | 3-star plan | Recommended kit |
+|---|---|---|---|---|---|
+| Pipe repair | 0 | level 1, 1000 veh/h, setup $10k a phase | 50 / 32 / 28 | two phases behind cone tapers ~$27k (no cones ~$30k, 2 stars) | 34 cones |
+| Resurface at night | 1 | 2100 veh/h, outside lanes over the whole project | 130 / 110 / 62 | one night phase ~$55k (by day ~$155k, no stars) | 368 cones, light towers |
+| Add a lane | 3 | level 1 | 275 / 243 / 200 | two-phase lane shift ~$190k | 600 cones, light towers, line truck |
+| Tight squeeze | 5 | 1900 veh/h, nights at 65% of rush hour, 0.6 m outside shoulder; inside lanes rebuilt over 800 m | 280 / 195 / 150 | lanes shifted 4.4 m out onto temporary paving ~$138k (night closure ~$180k, 2 stars) | 172 cones, paving machine, line truck |
+| Workers at risk | 7 | 70 mph, 1800 veh/h, nights at 40%; guardrail work 1 m off the outside lane for 20 days; exposure $5 per vehicle-km, barrier $10/ft | 135 / 95 / 78 | barrier on the shoulder ~$72k (night closure ~$84k, 2 stars) | 94 barrier sections |
+
+Decided after step 5 (user, 2026-12-20): the sign rule stays as it is. Signs and arrow boards only help closures with no cone taper in front, so no job needs an arrow board; it stays in the yard as an optional purchase, and job 5 teaches barrier alone.
 
 Decisions made while building steps 1–4:
 - A plan that works but earns 0 stars is not paid (like a failed play), since it costs more than the 1-star limit.
@@ -8,7 +20,7 @@ Decisions made while building steps 1–4:
 - A job's recommended kit is stored in `src/levels/jobs.ts` and a test checks it equals `kitNeeded` of the 3-star reference plan (the reference plans stay with the tests, so the game does not ship its answers).
 - Career plans autosave apart from free play plans (`career-plan:<job>`).
 - At the user's request, the game opens on a start screen that picks Career or Free play; the job board is `?career=1` and no longer has a Free play card.
-- Starting money is $70,000 for now: enough for "Add a lane"'s recommended kit ($66,250 missing from the starting kit). Step 6 sets the real figure once "Pipe repair" is the first job.
+- Starting money is $70,000 for now (it was set to cover "Add a lane"'s kit when that was the only job). Pipe repair needs only the starting kit, and the no-dead-end test passes even from $0, so step 6 can lower it.
 
 ## What the user asked for
 - A contractor career on top of the puzzle levels: take jobs, earn money, buy machinery and signs.
@@ -67,7 +79,7 @@ Each teaches one idea and needs one new purchase:
 2. **Resurface at night**: tie-ins only, on a busy road where day closures fail or cost a fortune. Teaches night work, so you buy **light towers**.
 3. **Add a lane**: today's level 1. The 3-star plan shifts lanes, so you buy the **line truck**.
 4. **Tight squeeze**: no room for a closure. Shift traffic onto temporary paving, so you buy the **paving machine**.
-5. **Workers at risk**: high speed and work right beside traffic. You buy **barrier** and an **arrow board**.
+5. **Workers at risk**: high speed and work right beside traffic. You buy **barrier**. (The arrow board was planned here too; the sign rule was kept, so no job needs one.)
 
 Each job is a `Level` variant (different work items, traffic and brief) plus reference plans and star targets.
 

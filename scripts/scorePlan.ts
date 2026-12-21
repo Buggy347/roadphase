@@ -4,25 +4,39 @@ import { parsePlan } from '../src/core/model/planEdit';
 import { makeConfig } from '../src/core/sim/config';
 import { evaluatePlan } from '../src/core/scoring/score';
 import { mToFt } from '../src/core/units';
+import { JOBS, jobById } from '../src/levels/jobs';
 import { level01 } from '../src/levels/level01';
+import { JOB_PLANS } from '../tests/fixtures/jobPlans';
 import { level01Example, level01Staged, level01TwoPhase } from '../tests/fixtures/level01Plans';
 
 /**
  * Score plans headlessly, exactly as the Play button does.
- *   npm run score                    the built-in reference plans
- *   npm run score -- my-plan.json    a plan saved from the game
+ *   npm run score                               level 1's reference plans
+ *   npm run score -- my-plan.json               a level 1 plan saved from the game
+ *   npm run score -- --job pipe-repair          a career job's reference plans
+ *   npm run score -- --job pipe-repair my.json  a plan saved from that job
+ *   npm run score -- --job pipe-repair --only 2 just the second reference plan
  */
 
-const level = level01;
 const cfg = makeConfig();
 const args = process.argv.slice(2);
-const plans = args.length
-  ? args.map((file) => ({ name: file, plan: parsePlan(readFileSync(file, 'utf8'), level) }))
-  : [
-      { name: 'example: lanes closed for tie-ins', plan: level01Example() },
-      { name: 'staged: tie-ins in segments', plan: level01Staged() },
-      { name: 'two-phase: lanes shifted for tie-ins', plan: level01TwoPhase() },
-    ];
+const flag = (name: string): string | null => (args.includes(name) ? (args[args.indexOf(name) + 1] ?? null) : null);
+const jobId = flag('--job');
+const only = flag('--only');
+const job = jobById(jobId);
+if (jobId && !job) throw new Error(`No job "${jobId}". Jobs: ${JOBS.map((j) => j.id).join(', ')}`);
+const files = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'));
+const level = job?.level ?? level01;
+const level01Plans = [
+  { name: 'example: lanes closed for tie-ins', plan: level01Example },
+  { name: 'staged: tie-ins in segments', plan: level01Staged },
+  { name: 'two-phase: lanes shifted for tie-ins', plan: level01TwoPhase },
+];
+const references = job && level !== level01 ? (JOB_PLANS[job.id] ?? []) : level01Plans;
+const plans = files.length
+  ? files.map((file) => ({ name: file, plan: parsePlan(readFileSync(file, 'utf8'), level) }))
+  : references.filter((_, i) => only === null || only.split(',').includes(String(i + 1))).map((p) => ({ name: p.name, plan: p.plan() }));
+console.log(`${job ? `Job "${job.title}"` : level.name}: stars at ${level.scoring.starCosts.map((c) => `$${Math.round(c / 1000)}k`).join(' / ')}`);
 
 const money = (n: number): string => `$${Math.round(n).toLocaleString()}`;
 const ft = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;

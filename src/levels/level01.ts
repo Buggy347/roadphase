@@ -11,11 +11,11 @@ import { mphToMs } from '../core/units';
  * leaving room on each end for queues to form in view.
  */
 
-const LENGTH = 2600;
+export const LENGTH = 2600;
 export const LEVEL01_PROJECT = { sMin: 550, sMax: 2050 };
 
 /** One side of the cross-section, from the centerline outward (meters). */
-const HALF: { from: number; to: number; surface: Surface; role: StripRole }[] = [
+export const HALF: { from: number; to: number; surface: Surface; role: StripRole }[] = [
   { from: 0, to: 6.0, surface: 'grass', role: 'median' },
   { from: 6.0, to: 7.2, surface: 'shoulder', role: 'shoulder' },
   { from: 7.2, to: 14.4, surface: 'pavement', role: 'lane' },
@@ -24,13 +24,16 @@ const HALF: { from: number; to: number; surface: Surface; role: StripRole }[] = 
   { from: 21.0, to: 45.0, surface: 'grass', role: 'verge' },
 ];
 
-const strips: Strip[] = [
-  ...HALF.map((h) => ({ dMin: h.from, dMax: h.to, surface: h.surface, role: h.role })),
-  ...HALF.map((h) => ({ dMin: -h.to, dMax: -h.from, surface: h.surface, role: h.role })),
+/** Both sides of the road from one side's cross-section, mirrored. */
+export const mirrorStrips = (half: typeof HALF): Strip[] => [
+  ...half.map((h) => ({ dMin: h.from, dMax: h.to, surface: h.surface, role: h.role })),
+  ...half.map((h) => ({ dMin: -h.to, dMax: -h.from, surface: h.surface, role: h.role })),
 ];
 
+const strips: Strip[] = mirrorStrips(HALF);
+
 /** A lateral band measured outward from the centerline on the given direction's side. */
-const band = (from: number, to: number, dir: Dir): { dMin: number; dMax: number } =>
+export const band = (from: number, to: number, dir: Dir): { dMin: number; dMax: number } =>
   dir > 0 ? { dMin: from, dMax: to } : { dMin: -to, dMax: -from };
 
 function widening(dir: Dir): WorkItem {
@@ -50,7 +53,7 @@ function widening(dir: Dir): WorkItem {
   };
 }
 
-function tieIn(dir: Dir): WorkItem {
+export function tieIn(dir: Dir): WorkItem {
   const name = dir > 0 ? 'eastbound' : 'westbound';
   return {
     id: dir > 0 ? 'eb-tiein' : 'wb-tiein',
@@ -73,7 +76,7 @@ export const LEVEL01_PIPE = { sMin: 1292, sMax: 1308 };
  * outside lane. Under the outside shoulder and the new lane, the crew building the
  * new lane lays the pipe as part of that work.
  */
-function pipe(dir: Dir, half: 'in' | 'out'): WorkItem {
+export function pipe(dir: Dir, half: 'in' | 'out'): WorkItem {
   const name = dir > 0 ? 'eastbound' : 'westbound';
   const inside = half === 'in';
   return {

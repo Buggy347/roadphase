@@ -14,6 +14,7 @@ npm run sim -- closure-cones --eb 2600 --seed 3
 npm run inspect -- crossover --t 400
 npm run score      # score the reference plans exactly as the Play button does
 npm run score -- my-plan.json   # ...or a plan saved from the game
+npm run score -- --job pipe-repair   # a career job's reference plans (add a file name for your own plan of that job)
 npm run build      # type-checks (including a DOM-free check of src/core) and builds to dist/
 ```
 
@@ -22,8 +23,21 @@ Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
 ## Contractor career
 
 The game opens on a **start screen** (`/`) where you pick **Career** (start or continue) or **Free play**, with a link
-to the traffic sandbox. The career design is in `docs/career-plan.md`; steps 1–4 are built, with "Add a lane"
-(level 1) as the only job so far.
+to the traffic sandbox. The career design is in `docs/career-plan.md`; steps 1–5 are built.
+
+The jobs, in the order they unlock (each teaches one idea and needs one new purchase):
+
+| Job | Unlocks at | What it teaches | New equipment |
+|---|---|---|---|
+| Pipe repair (`pipe-repair`) | 0 stars | phases and cone tapers on a quiet road | none (starting kit) |
+| Resurface at night (`night-resurface`) | 1 star | a day closure on a busy road queues for miles; nights are empty | light towers |
+| Add a lane (`add-lane`, level 1) | 3 stars | shift lanes instead of closing them | line painting truck |
+| Tight squeeze (`tight-squeeze`) | 5 stars | busy day and night, no shoulder: make room with temporary paving | paving machine |
+| Workers at risk (`workers-at-risk`) | 7 stars | 70 mph traffic beside the workers; the contract charges for exposure | concrete barrier |
+
+Each job is a variant of level 1's straight highway (`src/levels/careerLevels.ts`) with its own work, traffic,
+prices and star targets, calibrated on reference plans in `tests/fixtures/jobPlans.ts` (`tests/jobs.test.ts` checks
+the 3-star plan and the plan that shows the lesson).
 
 - **Job board** (`/?career=1`): your bank balance and reputation (best stars of every job added up), a card per job
   (pay, best stars, or the stars needed to unlock it), the yard, "← Menu" back to the start screen, and "Start a new
@@ -47,6 +61,8 @@ to the traffic sandbox. The career design is in `docs/career-plan.md`; steps 1�
   URL options below (for example `/?tool=pave&example=1&play=1`) also open free play.
 - Prices, pay and bonuses are in `src/core/career/kit.ts` and `src/core/career/money.ts`; jobs in `src/levels/jobs.ts`.
   A job's recommended equipment is what its 3-star reference plan uses, checked by `tests/kit.test.ts`.
+  `tests/career.test.ts` checks there is no dead end: 2-star plays of the earlier jobs always unlock the next job and
+  pay for its recommended equipment.
 
 ## The editor (game page)
 
