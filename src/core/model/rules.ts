@@ -1,6 +1,10 @@
 import { LanePath } from '../geometry/lanePath';
+import { makeConfig } from '../sim/config';
+import { FAST_MPH, HEAD_ON_GAP, SLOW_MPH, headOnRisks, type HeadOnRisk } from '../sim/headOn';
+import { LaneNetwork } from '../sim/laneNetwork';
+import { mToFt } from '../units';
 import type { Level } from './level';
-import { workZones, type LaneControl, type Plan } from './plan';
+import { buildPhaseInput, workZones, type LaneControl, type Plan } from './plan';
 
 /**
  * The few things a plan cannot do at all, checked before it is played.
@@ -96,6 +100,26 @@ const fmtStation = (s: number): string => {
   return `${Math.floor(ft / 100)}+${String(ft % 100).padStart(2, '0')}`;
 };
 
+/** What is wrong with a stretch where fast opposing traffic has no barrier in between, and how to fix it. */
+function headOnSentence(level: Level, plan: Plan, phase: number, r: HeadOnRisk): string {
+  const { name, control } = plan.phases[phase];
+  const where = `from ${fmtStation(r.s0)} to ${fmtStation(r.s1)}`;
+  if (r.overlap) {
+    const [a, b] = level.directionNames.map((n) => n.toLowerCase());
+    return `${name}: ${a} and ${b} traffic would meet head-on in the same lane ${where}. Move the lanes apart and put concrete barrier between them.`;
+  }
+  const feet = Math.round(mToFt(r.gap));
+  const apart = feet >= 1 ? `only ${feet} ft apart` : 'right next to each other';
+  const safe = `${Math.round(mToFt(HEAD_ON_GAP))} ft`;
+  // Posting a lower limit is no use to someone who already has one: it does not reach this stretch.
+  const posted = control.speedLimitMph;
+  const fix =
+    posted !== undefined && posted < FAST_MPH
+      ? `Put concrete barrier between them, or keep them ${safe} apart. (The ${posted} mph limit does not cover both directions there.)`
+      : `Put concrete barrier between them, keep them ${safe} apart, or lower the speed limit to ${SLOW_MPH} mph.`;
+  return `${name}: fast traffic going opposite ways is ${apart} ${where}. ${fix}`;
+}
+
 /** Sentences for everything that makes a plan unbuildable, for the player and the score. */
 export function ruleProblems(level: Level, plan: Plan, phases?: number[]): string[] {
   const out: string[] = [];
@@ -104,6 +128,11 @@ export function ruleProblems(level: Level, plan: Plan, phases?: number[]): strin
       `${plan.phases[s.phase].name}: the ${laneWords(level, s.laneId)}'s shift at ${fmtStation(s.s0)} is too sharp to build. ` +
         `It needs at least ${Math.ceil(s.needed / 0.3048)} ft, not ${Math.round((s.s1 - s.s0) / 0.3048)} ft.`,
     );
+  }
+  const cfg = makeConfig();
+  for (const i of phases ?? plan.phases.keys()) {
+    if (!plan.phases[i]?.control.lanes.length) continue;
+    for (const r of headOnRisks(new LaneNetwork(level, buildPhaseInput(level, plan, i), cfg))) out.push(headOnSentence(level, plan, i, r));
   }
   const items = new Map(level.workItems.map((w) => [w.id, w]));
   const zoneItem = new Map(workZones(level, plan).map((z) => [z.id, z.itemId]));

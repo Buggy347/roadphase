@@ -84,7 +84,8 @@ const crossover = (sMin: number, sMax: number) => ({ points: rectPolygon(sMin, s
 
 /**
  * Eastbound traffic crossed over onto the westbound pavement for the eastbound
- * work. The same crossovers serve phases 1 and 2, so they are built once.
+ * work. The same crossovers serve phases 1 and 2, so they are built once. Concrete
+ * barrier separates the two directions wherever they are close (a plan rule).
  * Phase 3 does the westbound work with the road back to normal.
  */
 export function level01Crossover(): Plan {
@@ -96,7 +97,7 @@ export function level01Crossover(): Plan {
       lane('wb-in', [250, -9.0], [450, -15.4], [2150, -15.4], [2350, -9.0]),
       lane('wb-out', [150, -12.6], [300, -15.4], [2350, -15.4], [2500, -12.6]),
     ],
-    cones: [{ a: { s: 800, d: -13.3 }, b: { s: 1800, d: -13.3 } }],
+    cones: [{ a: { s: 620, d: -13.3 }, b: { s: 1980, d: -13.3 }, device: 'barrier' as const }],
     paving: [crossover(320, 770), crossover(1830, 2280)],
   });
   return {

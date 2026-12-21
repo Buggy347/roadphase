@@ -6,6 +6,7 @@ import { phaseOfZone } from '../core/model/planEdit';
 import { sharpTransitions } from '../core/model/rules';
 import { LanePath } from '../core/geometry/lanePath';
 import { mToFt } from '../core/units';
+import type { HeadOnRisk } from '../core/sim/headOn';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
 import { formatStation } from '../render/annotations';
 import type { Camera } from '../render/camera';
@@ -36,6 +37,8 @@ export interface EditorDrawState {
   selectedPave?: number | null;
   /** Where a new sign would go, and whether it may (Signs tool). */
   signGhost?: { at: StationOffset; ok: boolean } | null;
+  /** Where the phase needs concrete barrier between opposing lanes and has none. */
+  headOn?: HeadOnRisk[];
 }
 
 function strokeBox(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, dMin: number, dMax: number): void {
@@ -222,6 +225,28 @@ export function drawSharpShifts(ctx: CanvasRenderingContext2D, cl: Centerline, s
   ctx.restore();
 }
 
+/** Missing barrier between fast opposing lanes, painted red where the barrier should go (in every editing tool). */
+export function drawHeadOnRisks(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
+  if (!st.headOn?.length) return;
+  // Lanes that touch leave no room between them, so the strip has a width that can always be seen.
+  const minHalf = Math.max(0.5, 2.5 / view.scale);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 50, 50, 0.45)';
+  ctx.strokeStyle = '#ff3b3b';
+  ctx.lineWidth = 2 / view.scale;
+  for (const r of st.headOn) {
+    const pts = r.strip.filter((p) => p.s >= view.s0 - 5 && p.s <= view.s1 + 5);
+    if (pts.length < 2) continue;
+    const edge = (p: (typeof pts)[number], side: 1 | -1): { x: number; y: number } => cl.toWorld(p.s, (p.dMin + p.dMax) / 2 + side * Math.max(minHalf, (p.dMax - p.dMin) / 2));
+    ctx.beginPath();
+    [...pts.map((p) => edge(p, -1)), ...[...pts].reverse().map((p) => edge(p, 1))].forEach((w, i) => (i === 0 ? ctx.moveTo(w.x, w.y) : ctx.lineTo(w.x, w.y)));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** Handles on cone lines (Cones tool). */
 export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
   const px = 1 / view.scale;
@@ -397,6 +422,17 @@ export function drawEditorLabels(ctx: CanvasRenderingContext2D, cam: Camera, cl:
     if (s < view.s0 || s > view.s1) continue;
     const at = cam.toScreen(cl.toWorld(s, t.path.dAt(s)));
     pill(`Unbuildable: too sharp, needs ${Math.ceil(mToFt(t.needed))} ft`, at.x, at.y - 16, '#ffffff', '#c62828');
+  }
+
+  // Tags where fast opposing lanes have no barrier between them, kept on the part of the stretch in view.
+  for (const r of st.headOn ?? []) {
+    const a = Math.max(r.s0, view.s0);
+    const b = Math.min(r.s1, view.s1);
+    if (a > b) continue;
+    const mid = (a + b) / 2;
+    const p = r.strip.reduce((best, q) => (Math.abs(q.s - mid) < Math.abs(best.s - mid) ? q : best));
+    const at = cam.toScreen(cl.toWorld(p.s, (p.dMin + p.dMax) / 2));
+    pill(r.overlap ? 'Unsafe: opposite directions share a lane' : 'Unsafe: needs concrete barrier here', at.x, at.y - 18, '#ffffff', '#c62828');
   }
 
   if (st.readout) {

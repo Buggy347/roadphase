@@ -146,7 +146,7 @@ describe('crossover plans, scored end to end', () => {
     expect(fixedCosts(level01, plan).paving).toBe(10_800 * level01.costs.tempPavingPerSqm);
     const s = evaluatePlan(level01, plan, cfg, base);
     expect(s.costs.paving).toBe(10_800 * level01.costs.tempPavingPerSqm);
-    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.lines + s.costs.delay + s.costs.safety + s.costs.incidents);
+    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.devices + s.costs.lines + s.costs.delay + s.costs.safety + s.costs.incidents);
   });
 
   it('runs without gridlock or collisions', () => {

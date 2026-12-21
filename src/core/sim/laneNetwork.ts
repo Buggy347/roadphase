@@ -232,6 +232,12 @@ export class LaneNetwork {
     return dir > 0 ? s : this.length - s;
   }
 
+  /** Whether the phase's reduced speed limit applies to this direction's traffic at s. */
+  inZoneLimit(dir: Dir, s: number): boolean {
+    const zl = this.zoneLimit;
+    return zl !== null && (dir > 0 ? s >= zl.startEb && s <= zl.sMax : s >= zl.sMin && s <= zl.startWb);
+  }
+
   kOfS(s: number): number {
     const k = Math.round(s / this.ds);
     return k < 0 ? 0 : k >= this.n ? this.n - 1 : k;
@@ -522,7 +528,7 @@ export class LaneNetwork {
       if (center === 'temp') abs = Math.min(abs, cfg.tempSurfaceSpeed);
       if (center === 'shoulder') f *= cfg.shoulderFactor;
       const zl = this.zoneLimit;
-      if (zl && (lane.dir > 0 ? s >= zl.startEb && s <= zl.sMax : s >= zl.sMin && s <= zl.startWb)) abs = Math.min(abs, zl.v);
+      if (zl && this.inZoneLimit(lane.dir, s)) abs = Math.min(abs, zl.v);
 
       lane.cap[k] = f < 0.999 ? Math.min(abs, limit * cfg.capReference * f) : abs;
       lane.workNear[k] = sc.workNear[k];

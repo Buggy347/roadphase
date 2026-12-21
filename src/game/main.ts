@@ -15,6 +15,7 @@ import {
   serializePlan,
 } from '../core/model/planEdit';
 import { makeConfig } from '../core/sim/config';
+import { FAST_MPH, HEAD_ON_GAP, headOnRisks } from '../core/sim/headOn';
 import { LaneNetwork } from '../core/sim/laneNetwork';
 import { Simulation } from '../core/sim/sim';
 import { SHIFTS, SHIFT_KINDS, shiftOf, type ShiftKind } from '../core/model/shifts';
@@ -42,7 +43,7 @@ import { drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRende
 import { Viewport } from '../render/viewport';
 import { el, icon, section, tabs, tip, tooltip, type Tabs } from '../ui/dom';
 import type { Baseline, PlanScore } from '../core/scoring/score';
-import { drawConeHandles, drawPaveHandles, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
+import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
 import { PlayRun } from './play';
 import { bannerText, costTable, costTips, renderPlayProgress, renderResults, starsText } from './playView';
 import { PlanStore } from './store';
@@ -775,7 +776,7 @@ function refreshPhasesTab(): void {
   );
 }
 
-/** Everything that stops the plan being played: shifts too sharp to build, work out of order, and in a career job, equipment you don't own. */
+/** Everything that stops the plan being played: shifts too sharp to build, fast opposing lanes with no barrier between, work out of order, and in a career job, equipment you don't own. */
 const buildProblems = (): string[] => [...ruleProblems(level, store.plan, playablePhaseIndexes()), ...kitProblemsNow()];
 
 /** Things that stop the plan being built at all, listed under the phases. Play is refused while there are any. */
@@ -1005,6 +1006,7 @@ function deviceTip(k: DeviceKind): HTMLElement {
     cost > 0 ? `${fmtMoney(cost)} per foot of line, to set up and take away.` : "No extra cost: cones come with each phase's setup.",
     d.pad === null ? 'Drivers keep the usual distance from the line.' : `Drivers give it about ${mToFt(d.pad).toFixed(1)} ft more room, which squeezes the lane next to it a little.`,
     d.shield >= 1 ? 'Does not protect workers from traffic.' : `Cuts the danger to workers behind it by about ${Math.round((1 - d.shield) * 100)}%.`,
+    k === 'barrier' ? `Required between lanes going opposite ways at ${FAST_MPH} mph or more, wherever they are less than ${Math.round(mToFt(HEAD_ON_GAP))} ft apart. The road turns red where it is missing.` : '',
   ]);
 }
 
@@ -1333,6 +1335,8 @@ function cursorFor(t: Target | null): string {
 }
 
 let lastStatus = '';
+/** Missing barrier in the phase on screen, worked out once per edit. */
+let headOn = { net, risks: headOnRisks(net) };
 
 // ---------- phone action bar ----------
 
@@ -1419,6 +1423,7 @@ function draw(): void {
     net = buildNet();
     netDirty = false;
   }
+  if (headOn.net !== net) headOn = { net, risks: headOnRisks(net) };
   // While playing, show the phase being run (or the last one, once done) instead of the editor's.
   const p = play;
   const shownPhase = !p ? store.active : p.stage === 'baseline' ? -1 : (p.order[Math.min(p.index, p.order.length - 1)] ?? -1);
@@ -1437,6 +1442,7 @@ function draw(): void {
     selectedSign: p ? null : editor.selectedSign,
     selectedPave: p ? null : editor.selectedPave,
     signGhost: p || editor.tool !== 'signs' ? null : editor.signGhost,
+    headOn: p ? [] : headOn.risks,
   };
   if (!p && toolbarState() !== toolbarKey) renderToolOptions();
   if (!p && isPhone() && phoneBarState() !== phoneBarKey) renderPhoneBar();
@@ -1457,6 +1463,7 @@ function draw(): void {
   if (!p) {
     const control = store.phase.control;
     drawSharpShifts(ctx, cl, st, view);
+    drawHeadOnRisks(ctx, cl, st, view);
     if (editor.tool === 'lanes') drawLaneGuides(ctx, net, control, st, view);
     if (editor.tool === 'cones') drawConeHandles(ctx, cl, control, st, view);
     if (editor.tool === 'pave') drawPaveHandles(ctx, cl, control, st, view);

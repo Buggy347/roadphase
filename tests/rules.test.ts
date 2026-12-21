@@ -4,13 +4,17 @@ import { addPhase, assignZone, newPlan, parsePlan, serializePlan } from '../src/
 import { orderProblems, ruleProblems, sharpShifts } from '../src/core/model/rules';
 import { lineCost, lineMoveLength } from '../src/core/model/striping';
 import { makeConfig } from '../src/core/sim/config';
+import { headOnRisks } from '../src/core/sim/headOn';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
 import { Simulation } from '../src/core/sim/sim';
 import { evaluatePlan, noBaseline } from '../src/core/scoring/score';
 import { mToFt } from '../src/core/units';
+import { JOBS } from '../src/levels/jobs';
 import { level01 } from '../src/levels/level01';
 import { level01Example } from '../src/levels/level01Example';
 import { vehiclePose } from '../src/render/trafficRenderer';
+import { JOB_PLANS } from './fixtures/jobPlans';
+import { level01Crossover, level01OpposingOverlap, level01PavedShift, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
 
 const cfg = makeConfig();
 
@@ -46,6 +50,74 @@ describe('sharp lane shifts', () => {
 
   it('the reference example plan has none', () => {
     expect(ruleProblems(level01, level01Example())).toEqual([]);
+  });
+});
+
+describe('barrier between fast opposing lanes', () => {
+  const risks = (plan: ReturnType<typeof level01Crossover>, phase = 0) => headOnRisks(new LaneNetwork(level01, buildPhaseInput(level01, plan, phase), cfg));
+  /** The crossover plan with its line between the two directions changed. */
+  const crossover = (change: (line: ReturnType<typeof level01Crossover>['phases'][0]['control']['cones'][0]) => void) => {
+    const plan = level01Crossover();
+    for (const p of plan.phases.slice(0, 2)) change(p.control.cones[0]);
+    return plan;
+  };
+
+  it('is required: cones, drums or nothing between them will not do', () => {
+    expect(ruleProblems(level01, level01Crossover())).toEqual([]);
+    for (const plan of [
+      crossover((l) => delete l.device),
+      crossover((l) => (l.device = 'drum')),
+      crossover((l) => (l.a.d = l.b.d = -30)), // barrier, but not between the lanes
+    ]) {
+      const problems = ruleProblems(level01, plan);
+      expect(problems).toHaveLength(2);
+      expect(problems[0]).toMatch(/^Phase 1: fast traffic going opposite ways is only 2 ft apart from 20\+\d\d to 64\+\d\d\. Put concrete barrier between them/);
+      expect(problems[1]).toMatch(/^Phase 2/);
+    }
+  });
+
+  it('points at just the part a barrier leaves open', () => {
+    const [r, ...rest] = risks(crossover((l) => (l.b.s = 1500)));
+    expect(rest).toEqual([]);
+    expect(r.s0).toBeGreaterThan(1500);
+    expect(r.s0).toBeLessThan(1510);
+    expect(r.s1).toBeGreaterThan(1950);
+    // The strip to put it in lies between the two directions.
+    for (const p of r.strip.filter((q) => q.s < 1800)) {
+      expect(p.dMin).toBeCloseTo(-13.6, 3);
+      expect(p.dMax).toBeCloseTo(-13.0, 3);
+    }
+  });
+
+  it('is not required where both directions are posted at 40 mph or less, only over the stretch that covers', () => {
+    const slow = crossover((l) => delete l.device);
+    slow.phases[0].control.speedLimitMph = 45;
+    expect(risks(slow)).toHaveLength(1);
+    slow.phases[0].control.speedLimitMph = 40;
+    expect(risks(slow)).toEqual([]);
+    // With only the pipe trench as work, the limit covers 16 m and the rest is still fast.
+    slow.phases[0].workZoneIds = ['eb-pipe-in@0'];
+    expect(risks(slow)).toHaveLength(2);
+    expect(ruleProblems(level01, slow, [0])[0]).toMatch(/40 mph limit does not cover/);
+  });
+
+  it('says so when opposite directions would share a lane', () => {
+    expect(ruleProblems(level01, level01OpposingOverlap())[0]).toMatch(/eastbound and westbound traffic would meet head-on in the same lane/);
+  });
+
+  it('ignores lanes that are closed', () => {
+    // Westbound moves over into the eastbound inside lane's place, which cones have closed.
+    const plan = newPlan(level01);
+    const c = plan.phases[0].control;
+    c.lanes.push({ laneId: 'wb-in', handles: [{ s: 800, d: -9 }, { s: 1200, d: 3 }, { s: 1400, d: 3 }, { s: 1800, d: -9 }] });
+    expect(risks(plan)).toHaveLength(1);
+    c.cones.push({ a: { s: 400, d: 7 }, b: { s: 600, d: 10.8 } }, { a: { s: 600, d: 10.8 }, b: { s: 2000, d: 10.8 } });
+    expect(risks(plan)).toEqual([]);
+  });
+
+  it('none of the other reference plans need it', () => {
+    for (const make of [level01Example, level01Staged, level01TwoPhase, level01PavedShift]) expect(ruleProblems(level01, make())).toEqual([]);
+    for (const job of JOBS) for (const p of JOB_PLANS[job.id] ?? []) expect(ruleProblems(job.level, p.plan()), p.name).toEqual([]);
   });
 });
 
