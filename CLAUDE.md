@@ -2,7 +2,7 @@
 
 ## Always end with how to try it
 At the end of every reply that changes the game, remind the user how to run it themselves:
-- `npm run dev`, then open the URL Vite prints (usually http://localhost:5173). That opens the start screen, where you pick Career or Free play. The job board is `/?career=1`, free play `/?free=1`, the yard `/?yard=1`. Career contracts are random, so they have no fixed links: open one from the job board. The sandbox is `/sandbox.html`.
+- `npm run dev`, then open the URL Vite prints (usually http://localhost:5173). That opens the start screen, where you pick Career or Free play. The job board is `/?career=1`, free play `/?free=1` (pick a job in the top bar, or link to one: `/?free=1&level=pipes-05`; `level=level01` is level 1), the yard `/?yard=1`. Career contracts are random, so they have no fixed links: open one from the job board. The sandbox is `/sandbox.html`.
 - Any of the editor's URL options (such as `?tool=pave&example=1&play=1`) open free play directly.
 - Checks: `npm test` (all tests), `npm run typecheck`, `npm run score` (scores the reference plans; `npm run score -- --job pipes-05` for a career job's), `npm run make-jobs -- --check` (after changing traffic or prices: are the career jobs' star limits still right?).
 - Say which tool, key or URL parameter shows the change (for example `?tool=pave&example=1&play=1` for paving).

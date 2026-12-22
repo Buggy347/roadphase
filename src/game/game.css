@@ -16,6 +16,10 @@
 
 #app.game #topbar {
   grid-column: 1 / 4;
+  /* In a narrow window the bar scrolls sideways instead of cutting off its last buttons. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 #app.game #tools {
@@ -932,6 +936,20 @@ body.phone .results-host {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Free play's job lists: they give way too, and open to show the whole text. */
+#topbar .level-pick {
+  flex: 0 1 180px;
+  min-width: 90px;
+  height: 30px;
+  text-overflow: ellipsis;
+}
+
+body.phone #topbar .level-pick {
+  flex: none;
+  width: 160px;
+  height: 40px;
 }
 
 .results .hand-in {

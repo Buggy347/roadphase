@@ -46,6 +46,7 @@ import { PULL_OFF } from '../core/sim/pullOff';
 import { refugeChance, type Baseline, type PlanScore } from '../core/scoring/score';
 import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawPullOffs, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
 import { PlayRun } from './play';
+import { FREE_KINDS, freeLevel, freeLevelId, freeUrl, kindOf, rememberFreeLevel, versionFor, versionWords, versionsOf, type FreeKind } from './freePlay';
 import { bannerText, costTable, costTips, fmtShare, renderPlayProgress, renderResults, starsText } from './playView';
 import { PlanStore } from './store';
 import { Editor, TOOL_INFO, pullOffProblem, type PaveMode, type Target, type ToolId } from './tools';
@@ -53,7 +54,7 @@ import '../ui/app.css';
 import './game.css';
 
 /**
- * The game page: plan the phasing of level 1. Split the project into
+ * The game page: plan the phasing of a road job. Split the project into
  * segments, put the work into phases, and set up each phase's lane shifts,
  * cones and crossovers, while live traffic shows how the selected phase runs.
  */
@@ -79,7 +80,18 @@ let career: CareerSave | null = jobId !== null ? loadCareer(storage) : null;
 /** The contract's job, or undefined in free play, where everything is allowed and unlimited. */
 const job = career ? jobOnBoard(career.board, jobId) : undefined;
 if (!job) career = null;
-const level: Level = job?.level ?? level01;
+/** Free play: the level picked in the top bar (see freePlay.ts). */
+const freeId = freeLevelId(new URLSearchParams(location.search), storage);
+if (!job) {
+  rememberFreeLevel(freeId, storage);
+  // Put the job in the address, so Back, reload and bookmarks come back to this one.
+  const q = new URLSearchParams(location.search);
+  if (q.get('free') === '1' && q.get('level') !== freeId) {
+    q.set('level', freeId);
+    history.replaceState(history.state, '', `${location.pathname}?${q}${location.hash}`);
+  }
+}
+const level: Level = job?.level ?? freeLevel(freeId);
 const store = new PlanStore(level, storage, job ? planKey(job.id) : undefined);
 
 /** Where the start screen, the job board and the yard are. */
@@ -209,12 +221,37 @@ function refreshBank(): void {
   bankEl.textContent = career ? `$${career.bank.toLocaleString()}` : '';
   bankEl.hidden = !career;
 }
+/** Free play's two lists: the kind of job, and which version of it. Picking one opens that level, with its own plan. */
+function levelPickers(): HTMLElement[] {
+  const kind = kindOf(freeId);
+  const picker = (label: string, options: { id: string; label: string }[], current: string, open: (id: string) => string): HTMLSelectElement => {
+    const s = el('select', { class: 'level-pick edit-only', 'aria-label': label }, ...options.map((o) => el('option', { value: o.id }, o.label)));
+    s.value = current;
+    s.addEventListener('change', () => {
+      const id = open(s.value);
+      // If the browser's Back button brings this page back as it was, the list should still say what is on it.
+      s.value = current;
+      location.assign(freeUrl(id, location.pathname));
+    });
+    return s;
+  };
+  const kinds = picker('Kind of job', FREE_KINDS, kind, (k) => versionFor(k as FreeKind, storage));
+  tooltip(kinds, () => tip('Pick a job', ['The kind of road work to plan. Every job keeps its own plan, so you can switch and come back.']));
+  const versions = versionsOf(kind);
+  if (versions.length === 0) return [kinds];
+  const version = picker('Version of the job', versions.map((v, i) => ({ id: v.id, label: `#${i + 1}: ${versionWords(v.spec)}` })), freeId, (id) => id);
+  tooltip(version, () => tip(`This one: ${versionWords(versions.find((v) => v.id === freeId)!.spec)}`, ['Pick another version: the same kind of job on a different road: how much work, how busy, how fast. These are the jobs career contracts are drawn from.']));
+  return [kinds, version];
+}
+
 const topbar = el(
   'header',
   { id: 'topbar' },
   panelBtn,
   jobsLink,
-  el('strong', { class: 'level-name', title: job ? job.title : level.name }, job ? `${job.offer.route}: ${job.work}` : `Free play: ${level.name}`),
+  // In free play the lists say which job it is; while a plan plays they are hidden and the name stands in.
+  el('strong', { class: `level-name${job ? '' : ' play-only'}`, title: job ? job.title : level.name }, job ? `${job.offer.route}: ${job.work}` : `Free play: ${level.name}`),
+  ...(job ? [] : levelPickers()),
   bankEl,
   el('span', { class: 'group edit-only' }, undoBtn, redoBtn),
   el('span', { class: 'group edit-only' }, saveBtn, openBtn, startOverBtn),
@@ -1609,12 +1646,13 @@ function frame(now: number): void {
  *   &play=1            start playing the plan
  *   &watch=120         ...and play through 120 s of watched (measured) time
  *   &results=1         ...or run it all and show the results
- * and in dev builds ?example=1 loads the example plan.
+ *   ?level=pipes-05    free play on that job (ids are in src/levels/variants.json; level01 is level 1)
+ * and in dev builds ?example=1 loads level 1's example plan.
  */
 function start(): void {
   const q = new URLSearchParams(location.search);
   const num = (k: string): number | null => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : null);
-  if (import.meta.env.DEV && q.get('example') === '1') store.replace(level01Example());
+  if (import.meta.env.DEV && q.get('example') === '1' && level === level01) store.replace(level01Example());
   const phase = num('phase');
   if (phase !== null) store.setActive(phase - 1);
   const warm = num('warm');

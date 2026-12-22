@@ -174,7 +174,7 @@ function menuView(): HTMLElement[] {
     'div',
     { class: 'mode-card', role: 'button', tabindex: '0' },
     el('h2', {}, 'Free play'),
-    el('p', {}, 'Every tool unlocked and no money to worry about. Try any idea on the "Add a lane" level and see how the traffic copes.'),
+    el('p', {}, 'Every tool unlocked and no money to worry about. Pick any job from the list, try any idea on it, and see how the traffic copes.'),
     el('p', { class: 'mode-status muted' }, 'Plans made here earn nothing and are kept apart from your career.'),
     el('div', { class: 'row' }, link('Play free', editorUrl(null), 'btn primary big')),
   );

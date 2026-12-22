@@ -9,7 +9,7 @@ import { defaultStore } from './platform/storage';
  * (the start screen, job board, contract or yard: see career/board.ts).
  * Moving between them is an ordinary page load.
  */
-const EDITOR_KEYS = ['job', 'free', 'example', 'tool', 'tab', 'phase', 'play', 'results', 'watch', 'warm', 'paused', 'panel', 's', 'zoom'];
+const EDITOR_KEYS = ['job', 'free', 'level', 'example', 'tool', 'tab', 'phase', 'play', 'results', 'watch', 'warm', 'paused', 'panel', 's', 'zoom'];
 
 const q = new URLSearchParams(location.search);
 const jobId = q.get('job');
