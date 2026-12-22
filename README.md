@@ -1,4 +1,4 @@
-# Road Work Zone
+# RoadPhaser
 
 A 2D top-down puzzle game about phasing road construction and managing traffic around it.
 You plan the work and the traffic control; simulated traffic shows you how it went.
@@ -71,10 +71,11 @@ move. `tests/stars/` re-simulates two versions of each kind, and `tests/contract
   costs too much for a star, costs nothing.
 - **Free play** (`/?free=1`) is the puzzle as before: everything unlocked, no money. Two lists in the top bar pick the
   job: the kind of work (or level 1), then which version of it, the same versions career contracts are drawn from
-  (`/?free=1&level=pipes-05` opens one directly). It opens on the last one used. Each keeps its own plan and best
-  result, apart from the career's (`src/game/freePlay.ts`). Its "← Menu" button goes back to the start screen (a
-  career job's "← Jobs" goes to the job board). Any of the editor's URL options below (for example
-  `/?tool=pave&example=1&play=1`) also open free play, on level 1 unless they name another.
+  (`/?free=1&level=pipes-05` opens one directly). The 🎲 button beside them picks one at random. Free play opens on the
+  last one used. Each keeps its own plan and best result, apart from the career's (`src/game/freePlay.ts`). Its
+  "← Menu" button goes back to the start screen (a career job's "← Jobs" goes to the job board). Any of the editor's
+  URL options below (for example `/?tool=pave&example=1&play=1`) also open free play, on level 1 unless they name
+  another.
 - Prices are in `src/core/career/kit.ts`, pay and bonuses in `src/core/career/money.ts`, the board rules in
   `src/core/career/contracts.ts`. `tests/career.test.ts` checks there is no dead end: 2-star plays can pay their way to
   every kind of job.

@@ -225,6 +225,7 @@ export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: n
 
 // ---------- files ----------
 
+/** The game's name before RoadPhaser. Keep it: saved plan files carry it. */
 export const PLAN_FORMAT = 'road-work-zone-plan';
 
 export function serializePlan(plan: Plan): string {

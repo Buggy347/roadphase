@@ -115,7 +115,7 @@ const navYard = button('Yard', () => go({ kind: 'yard' }));
 const top = el(
   'header',
   { class: 'board-top' },
-  el('strong', { class: 'title' }, 'Road Work Zone'),
+  el('strong', { class: 'title' }, 'RoadPhaser'),
   el('span', { class: 'nav' }, navMenu, navBoard, navYard),
   el('span', { class: 'spacer' }),
   bankEl,
@@ -147,7 +147,7 @@ function render(): void {
   // The start screen has no career bar: you haven't picked a mode yet.
   app.classList.toggle('menu', view.kind === 'menu');
   main.replaceChildren(...(view.kind === 'menu' ? menuView() : view.kind === 'board' ? boardView() : view.kind === 'contract' ? contractView(view.job) : yardView(view.from)));
-  document.title = view.kind === 'menu' ? 'Road Work Zone' : `${view.kind === 'board' ? 'Job board' : view.kind === 'contract' ? view.job.title : 'Yard'} · Road Work Zone`;
+  document.title = view.kind === 'menu' ? 'RoadPhaser' : `${view.kind === 'board' ? 'Job board' : view.kind === 'contract' ? view.job.title : 'Yard'} · RoadPhaser`;
 }
 
 // ---------- start screen ----------
@@ -188,7 +188,7 @@ function menuView(): HTMLElement[] {
   pick(career, () => openCareer());
   pick(free, () => location.assign(editorUrl(null)));
   return [
-    el('h1', { class: 'menu-title' }, 'Road Work Zone'),
+    el('h1', { class: 'menu-title' }, 'RoadPhaser'),
     el('p', { class: 'lead menu-lead' }, 'Plan road work and the traffic control around it, then watch simulated traffic find out how well you did.'),
     el('div', { class: 'mode-grid' }, career, free),
     el('p', { class: 'muted menu-foot' }, 'Want to experiment with traffic alone? Try the ', el('a', { href: './sandbox.html' }, 'traffic sandbox'), '.'),

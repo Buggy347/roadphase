@@ -52,6 +52,12 @@ export function versionFor(kind: FreeKind, storage: KeyValueStore): string {
   return last !== null && variantById(last)?.spec.kind === kind ? last : versionsOf(kind)[0].id;
 }
 
+/** Any version of any kind, but never the one you are on. `roll` gives a number from 0 up to 1. */
+export function randomLevelId(current: string, roll: () => number = Math.random): string {
+  const others = VARIANTS.filter((v) => v.id !== current);
+  return others[Math.floor(roll() * others.length)].id;
+}
+
 /** A version in a few words: what sets it apart from the others of its kind. */
 export function versionWords(spec: JobSpec): string {
   const parts = [workLength(spec)];

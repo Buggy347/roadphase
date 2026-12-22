@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FREE_KINDS, freeLevel, freeLevelId, freeUrl, kindOf, rememberFreeLevel, versionFor, versionWords, versionsOf } from '../src/game/freePlay';
+import { FREE_KINDS, freeLevel, freeLevelId, freeUrl, kindOf, randomLevelId, rememberFreeLevel, versionFor, versionWords, versionsOf } from '../src/game/freePlay';
 import { JOB_KINDS } from '../src/levels/careerLevels';
 import { VARIANTS } from '../src/levels/jobs';
 import { level01 } from '../src/levels/level01';
@@ -32,6 +32,14 @@ describe('picking a job in free play', () => {
     expect(freeLevel(v.id).id).toBe(v.id);
     expect(freeLevel(v.id).workItems.length).toBeGreaterThan(0);
     expect(freeUrl(v.id, '/')).toBe(`/?free=1&level=${v.id}`);
+  });
+
+  it('picks a random job: any version, never the one you are on', () => {
+    const reach = (current: string): Set<string> => new Set(VARIANTS.map((_, i) => randomLevelId(current, () => i / VARIANTS.length)));
+    expect(reach(VARIANTS[7].id).has(VARIANTS[7].id)).toBe(false);
+    expect(reach(VARIANTS[7].id).size).toBe(VARIANTS.length - 1);
+    expect(reach('level01').size).toBe(VARIANTS.length);
+    expect(randomLevelId('level01', () => 0.999999)).toBe(VARIANTS[VARIANTS.length - 1].id);
   });
 
   it('comes back to the last level, and to the last version of each kind', () => {

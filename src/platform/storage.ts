@@ -20,6 +20,7 @@ export function memoryStore(): KeyValueStore {
   };
 }
 
+/** The prefix is the game's name before RoadPhaser. Keep it: players' careers and plans are saved under it. */
 export function defaultStore(prefix = 'road-work-zone:'): KeyValueStore {
   try {
     const ls = globalThis.localStorage;

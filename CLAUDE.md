@@ -1,4 +1,4 @@
-# Road work zone game
+# RoadPhaser (a road work zone game)
 
 ## Always end with how to try it
 At the end of every reply that changes the game, remind the user how to run it themselves:

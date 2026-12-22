@@ -46,7 +46,7 @@ import { PULL_OFF } from '../core/sim/pullOff';
 import { refugeChance, type Baseline, type PlanScore } from '../core/scoring/score';
 import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawPullOffs, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
 import { PlayRun } from './play';
-import { FREE_KINDS, freeLevel, freeLevelId, freeUrl, kindOf, rememberFreeLevel, versionFor, versionWords, versionsOf, type FreeKind } from './freePlay';
+import { FREE_KINDS, freeLevel, freeLevelId, freeUrl, kindOf, randomLevelId, rememberFreeLevel, versionFor, versionWords, versionsOf, type FreeKind } from './freePlay';
 import { bannerText, costTable, costTips, fmtShare, renderPlayProgress, renderResults, starsText } from './playView';
 import { PlanStore } from './store';
 import { Editor, TOOL_INFO, pullOffProblem, type PaveMode, type Target, type ToolId } from './tools';
@@ -221,7 +221,7 @@ function refreshBank(): void {
   bankEl.textContent = career ? `$${career.bank.toLocaleString()}` : '';
   bankEl.hidden = !career;
 }
-/** Free play's two lists: the kind of job, and which version of it. Picking one opens that level, with its own plan. */
+/** Free play's two lists, the kind of job and which version of it, and a button that picks for you. Each opens that level, with its own plan. */
 function levelPickers(): HTMLElement[] {
   const kind = kindOf(freeId);
   const picker = (label: string, options: { id: string; label: string }[], current: string, open: (id: string) => string): HTMLSelectElement => {
@@ -237,11 +237,14 @@ function levelPickers(): HTMLElement[] {
   };
   const kinds = picker('Kind of job', FREE_KINDS, kind, (k) => versionFor(k as FreeKind, storage));
   tooltip(kinds, () => tip('Pick a job', ['The kind of road work to plan. Every job keeps its own plan, so you can switch and come back.']));
+  const random = el('button', { class: 'btn edit-only', 'aria-label': 'Random job' }, '🎲');
+  random.addEventListener('click', () => location.assign(freeUrl(randomLevelId(freeId), location.pathname)));
+  tooltip(random, () => tip('Random job', ['Picks any kind of job and any version of it. The plan you have here is kept.']));
   const versions = versionsOf(kind);
-  if (versions.length === 0) return [kinds];
+  if (versions.length === 0) return [kinds, random];
   const version = picker('Version of the job', versions.map((v, i) => ({ id: v.id, label: `#${i + 1}: ${versionWords(v.spec)}` })), freeId, (id) => id);
   tooltip(version, () => tip(`This one: ${versionWords(versions.find((v) => v.id === freeId)!.spec)}`, ['Pick another version: the same kind of job on a different road: how much work, how busy, how fast. These are the jobs career contracts are drawn from.']));
-  return [kinds, version];
+  return [kinds, version, random];
 }
 
 const topbar = el(
