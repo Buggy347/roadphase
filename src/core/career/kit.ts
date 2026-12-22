@@ -44,7 +44,7 @@ export const KIT: Record<KitItemId, KitItemInfo> = {
   speedSign: { label: 'Reduced speed signs', one: 'reduced speed sign', many: 'reduced speed signs', help: "Starts a phase's lower speed limit ahead of the work.", price: 300, start: 0, kind: 'count' },
   arrowBoard: { label: 'Arrow boards', one: 'arrow board', many: 'arrow boards', help: 'A flashing board that shows drivers which way to merge, so they move over much earlier.', price: 8_000, start: 0, kind: 'count' },
   lightTowers: { label: 'Light towers', one: 'set of light towers', many: 'sets of light towers', help: 'Lights up the work after dark.', price: 15_000, start: 0, kind: 'machine', unlocks: 'night shifts and round-the-clock work' },
-  paver: { label: 'Paving machine', one: 'paving machine', many: 'paving machines', help: 'Lays temporary pavement where there is only grass today.', price: 60_000, start: 0, kind: 'machine', unlocks: 'the Pave tool and "Pave under"' },
+  paver: { label: 'Paving machine', one: 'paving machine', many: 'paving machines', help: 'Lays temporary pavement.', price: 60_000, start: 0, kind: 'machine', unlocks: 'the Pave tool and "Pave under"' },
   lineTruck: { label: 'Line painting truck', one: 'line painting truck', many: 'line painting trucks', help: 'Paints temporary lane lines and grinds off the old ones.', price: 40_000, start: 0, kind: 'machine', unlocks: 'shifting lanes (the Lanes tool)' },
 };
 

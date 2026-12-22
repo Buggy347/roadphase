@@ -192,7 +192,7 @@ startOverBtn.addEventListener('click', () => {
 const sandboxLink = el('a', { class: 'btn', href: './sandbox.html' }, 'Sandbox');
 const layoutBtn = el('button', { class: 'btn layout-btn' }, 'Phone view');
 const panelBtn = el('button', { class: 'btn phone-only panel-btn', 'aria-expanded': 'false' }, 'Panel');
-tooltip(playBtn, () => tip('Play the plan', ['Runs every phase with traffic, then scores the whole plan: building costs plus the time drivers lose.'], 'P'));
+tooltip(playBtn, () => tip('Play the plan', ['Runs every phase with traffic, then scores the whole plan.'], 'P'));
 tooltip(trafficBtn, () => tip('Live traffic', ['Turns the traffic running through the selected phase on or off while you plan. It does not affect the score.'], 'T'));
 tooltip(pauseBtn, () => tip('Pause', ['Freezes the traffic.'], 'Space'));
 tooltip(skipPhaseBtn, () => tip('Skip phase', ['Jumps to the end of the phase being played.']));
@@ -202,22 +202,22 @@ speedBtns.forEach((b, i) => tooltip(b, () => tip(`${SPEEDS[i]}× speed`, ['How f
 tooltip(undoBtn, () => tip('Undo', ['Takes back the last change.'], 'Ctrl+Z'));
 tooltip(redoBtn, () => tip('Redo', ['Puts back a change you undid.'], 'Ctrl+Y'));
 tooltip(saveBtn, () => tip('Save to file', ['Download this plan as a file you can open again later or share.', 'Your plan also saves itself in this browser as you work.']));
-tooltip(openBtn, () => tip('Open file', ['Load a plan file you saved before.', 'Your plan saves itself in this browser as you work, so you only need this for a saved file.']));
+tooltip(openBtn, () => tip('Open file', ['Load a plan file you saved before.']));
 tooltip(startOverBtn, () => tip('Start over', ['Clear everything and start a new plan. Undo brings the old one back.']));
 tooltip(clock, () => tip('Traffic clock', ['Minutes of simulated traffic so far.']));
 tooltip(sandboxLink, () => tip('Traffic sandbox', ['A separate page for trying lane closures and traffic settings without a plan.']));
-tooltip(layoutBtn, () => tip(layout === 'phone' ? 'Desktop view' : 'Phone view', [layout === 'phone' ? 'Switch to the layout for a computer with a mouse and keyboard.' : 'Switch to a layout for a phone or tablet: bigger buttons, tools along the bottom, and on-screen buttons for Delete and the like.']));
+tooltip(layoutBtn, () => tip(layout === 'phone' ? 'Desktop view' : 'Phone view', [layout === 'phone' ? 'Switch to the layout for a computer with a mouse and keyboard.' : 'Switch to a layout for a phone or tablet, with bigger buttons and the tools along the bottom.']));
 /** Back out: a career job goes back to the job board, free play to the start screen. */
 const jobsLink = el('a', { class: 'btn edit-only', href: job ? boardUrl : menuUrl }, job ? '← Jobs' : '← Menu');
 tooltip(jobsLink, () =>
   tip(job ? 'Back to the job board' : 'Back to the menu', [
-    'Your plan saves itself, so you can come back to it.',
+    'Your plan is saved.',
     job ? '' : 'The menu is where you pick career or free play.',
   ].filter(Boolean)),
 );
 /** The bank balance, in a career job. */
 const bankEl = el('span', { class: 'bank' });
-tooltip(bankEl, () => tip('Bank', ['Your money. Handing in a contract pays into it. Buy equipment with it in the yard.']));
+tooltip(bankEl, () => tip('Bank', ['Your money. Spend it on equipment in the yard.']));
 function refreshBank(): void {
   bankEl.textContent = career ? `$${career.bank.toLocaleString()}` : '';
   bankEl.hidden = !career;
@@ -237,14 +237,14 @@ function levelPickers(): HTMLElement[] {
     return s;
   };
   const kinds = picker('Kind of job', FREE_KINDS, kind, (k) => versionFor(k as FreeKind, storage));
-  tooltip(kinds, () => tip('Pick a job', ['The kind of road work to plan. Every job keeps its own plan, so you can switch and come back.']));
+  tooltip(kinds, () => tip('Pick a job', ['The kind of road work to plan. Each job keeps its own plan.']));
   const random = el('button', { class: 'btn edit-only', 'aria-label': 'Random job' }, '🎲');
   random.addEventListener('click', () => location.assign(freeUrl(randomLevelId(freeId), location.pathname)));
-  tooltip(random, () => tip('Random job', ['Picks any kind of job and any version of it. The plan you have here is kept.']));
+  tooltip(random, () => tip('Random job', ['Opens a random job. Your plan here is kept.']));
   const versions = versionsOf(kind);
   if (versions.length === 0) return [kinds, random];
   const version = picker('Version of the job', versions.map((v, i) => ({ id: v.id, label: `#${i + 1}: ${versionWords(v.spec)}` })), freeId, (id) => id);
-  tooltip(version, () => tip(`This one: ${versionWords(versions.find((v) => v.id === freeId)!.spec)}`, ['Pick another version: the same kind of job on a different road: how much work, how busy, how fast. These are the jobs career contracts are drawn from.']));
+  tooltip(version, () => tip(`This one: ${versionWords(versions.find((v) => v.id === freeId)!.spec)}`, ['Other versions are the same kind of job with a different length, traffic or speed limit. Career contracts use these versions too.']));
   return [kinds, version, random];
 }
 
@@ -518,7 +518,7 @@ function buildPanel(): void {
     {},
     liveTitle,
     el('table', { class: 'readout' }, el('thead', {}, el('tr', {}, el('th'), ...dirs.map((d, i) => tooltip(el('th', {}, d), level.directionNames[i])))), liveBody),
-    el('p', { class: 'muted' }, 'Traffic here runs at the busiest hour of the day, through the selected phase. Hover a row name to see what it means.'),
+    el('p', { class: 'muted' }, 'Traffic at the busiest hour of the day, in the selected phase. Hover a row name to see what it means.'),
   );
 
   panelTabs = tabs(
@@ -565,7 +565,7 @@ function buildPanel(): void {
       section(
         'Playing the plan',
         playBox,
-        el('p', { class: 'muted' }, 'Each phase runs through the busy and quiet parts of its working hours: a few minutes to fill the road, then measured minutes.'),
+        el('p', { class: 'muted' }, 'Each phase is run at the busy and quiet times in its working hours. The first few minutes fill the road and are not measured.'),
       ),
     ),
     editOnly(panelTabs.root),
@@ -602,7 +602,7 @@ function refreshResultBox(): void {
   const pays = handInPays();
   if (pays !== null) {
     const b = button(`Hand in, get ${fmtMoney(pays)}`, handInJob);
-    parts.push(el('div', { class: 'row' }, tooltip(b, () => tip('Hand in the contract', ['Pays for your best play, whatever the plan looks like now.', 'A contract pays once: after this it leaves the job board and new ones come up.']))));
+    parts.push(el('div', { class: 'row' }, tooltip(b, () => tip('Hand in the contract', ['Pays for your best play, even if you have changed the plan since.', 'The contract then leaves the job board and new ones come up.']))));
   }
   resultBox.replaceChildren(...parts);
 }
@@ -762,8 +762,8 @@ function refreshKitBox(): void {
     items.length
       ? el('table', { class: 'readout kit' }, el('thead', {}, el('tr', {}, el('th'), el('th', {}, 'Needs'), el('th', {}, 'You own'))), el('tbody', {}, ...rows))
       : el('p', { class: 'muted' }, 'Nothing yet. Equipment is counted in the phases that have work.'),
-    el('p', { class: 'muted' }, 'Each item counts the most that any one phase uses: equipment moves on from phase to phase. You can sketch with more than you own, but Play waits until you own it.'),
-    el('div', { class: 'row' }, tooltip(el('a', { class: 'btn', href: yardUrl }, 'Go to the yard'), () => tip('Yard', ['Buy and sell equipment. Your plan saves itself, so you can come straight back.']))),
+    el('p', { class: 'muted' }, 'Equipment moves from phase to phase, so each number is the most any one phase uses. You can draw with more than you own, but you need all of it to play.'),
+    el('div', { class: 'row' }, tooltip(el('a', { class: 'btn', href: yardUrl }, 'Go to the yard'), () => tip('Yard', ['Buy and sell equipment. Your plan is saved.']))),
   );
 }
 
@@ -782,9 +782,9 @@ function countBar(items: KitItemId[]): Node[] {
     out.push(
       tooltip(el('span', { class: `count${over ? ' bad' : ''}` }, `${COUNT_SHORT[id] ?? k.label} ${use[id].toLocaleString()} / ${owned[id].toLocaleString()}`), () =>
         tip(k.label, [
-          `${store.phase.name} uses ${use[id].toLocaleString()}; you own ${owned[id].toLocaleString()}.`,
+          `${store.phase.name} uses ${use[id].toLocaleString()}. You own ${owned[id].toLocaleString()}.`,
           k.spacing ? `A line uses one every ${Math.round(mToFt(k.spacing))} ft.` : '',
-          over ? 'You can sketch with more than you own, but Play waits until no phase uses more than you have. Buy more in the yard, or use fewer.' : 'Equipment moves on from phase to phase, so every phase can use all of it.',
+          over ? 'You need to own enough before you can play. Buy more in the yard, or use fewer.' : 'Every phase can use all of your equipment.',
         ].filter(Boolean)),
       ),
     );
@@ -807,7 +807,7 @@ function phaseTip(i: number): HTMLElement {
       `${shift.label}${shift.crew !== 1 ? `: crews get ${Math.round(shift.crew * 100)}% of a normal day's work done` : ''}.`,
       `${plural(c.lanes.length, 'shifted lane')}, ${plural(c.cones.length, 'cone line')}, ${plural(c.paving.length, 'paving patch', 'paving patches')}, ${plural(c.signs?.length ?? 0, 'sign')}.`,
     ],
-    'Days: each kind of work goes on at the same time at its own pace, so the phase lasts as long as its slowest piece.',
+    'Different kinds of work go on at the same time, so a phase lasts as long as its slowest piece.',
   ]);
 }
 
@@ -865,11 +865,11 @@ function shiftTip(k: ShiftKind): HTMLElement {
   const s = SHIFTS[k];
   const setup = level.costs.setupPerPhase * (1 + (s.premium ? level.costs.nightPremium : 0));
   return tip(s.label, [
-    'Lanes are only closed while the crew is working; the rest of the day the road is open as usual.',
+    'Lanes are only closed while the crew is working.',
     [
       s.crew === 1 ? "A normal day's work gets done each day." : `Crews get ${Math.round(s.crew * 100)}% of a normal day's work done each day.`,
       `Setup costs ${fmtMoney(Math.round(setup))}${s.premium ? ` (${Math.round(level.costs.nightPremium * 100)}% more than a day phase)` : ''}.`,
-      k === 'day' ? 'Works through the busy daytime traffic, including rush hour.' : k === 'night' ? 'Night traffic is light, so closures cause far less delay.' : 'Finishes soonest, but the closure is there through every rush hour.',
+      k === 'day' ? 'Works through the busy daytime traffic, including rush hour.' : k === 'night' ? 'Night traffic is lighter, so closures cause less delay.' : 'Finishes soonest, but lanes stay closed through every rush hour.',
     ],
   ]);
 }
@@ -877,7 +877,7 @@ function shiftTip(k: ShiftKind): HTMLElement {
 /** When this phase's crew works: nights avoid the traffic but cost more and go slower. */
 function shiftRow(): HTMLElement {
   const label = tooltip(el('span', { class: 'setting-name' }, 'Work hours'), () =>
-    tip('Work hours', ['When the crew is on the road. Hover each choice to compare.']),
+    tip('Work hours', ['When the crew works. Hover a choice for details.']),
   );
   return el(
     'div',
@@ -912,8 +912,8 @@ function speedLimitRow(): HTMLElement {
   const speedTip = (): HTMLElement =>
     tip('Work-zone speed limit', [
       'The speed limit posted over the work in this phase.',
-      ['Slower traffic brakes hard less often and is less dangerous to workers.', 'But every driver loses a little time, which adds to the delay cost.'],
-      'A reduced speed sign (Signs tool) starts the lower limit ahead of the work, so drivers have slowed down by the time they reach it.',
+      ['Slower traffic brakes hard less often and is less dangerous to workers.', 'It also adds to the delay cost.'],
+      'A reduced speed sign (Signs tool) starts the lower limit ahead of the work.',
     ]);
   tooltip(select, speedTip);
   return el('div', { class: 'setting' }, tooltip(el('span', { class: 'setting-name' }, 'Speed limit'), speedTip), select);
@@ -1037,7 +1037,7 @@ function refreshWorkTab(): void {
         ),
       ),
     ),
-    el('p', { class: 'muted' }, `${plural(segs.length, 'segment')}. Each chip is one segment of that work; click it to put it in or take it out of the selected phase. The Work tool does the same on the road.`),
+    el('p', { class: 'muted' }, `${plural(segs.length, 'segment')}. Click a segment to put it in the selected phase or take it out. The Work tool does the same on the road.`),
   );
 }
 
@@ -1063,11 +1063,11 @@ function refreshCostsTab(): void {
         row('Temporary paving', `${fmtMoney(fixed.paving)} (${sqft.toLocaleString()} sq ft)`, tips.paving.tip),
         row('Line painting', `${fmtMoney(fixed.lines)} (${Math.round(mToFt(lineMoveLength(level, plan))).toLocaleString()} ft of line)`, tips.lines.tip),
         row('Construction time', plural(totalDays, 'working day'), () =>
-          tip('Construction time', ['All the phases\' working days added up. Delay is charged on every one of them, so shorter phases also mean less delay.']),
+          tip('Construction time', ['The working days of all phases added up. Delay is charged for each one.']),
         ),
       ),
     ),
-    el('p', { class: 'muted' }, 'Delay, safety and breakdowns depend on traffic, so they are only worked out when you play the plan.'),
+    el('p', { class: 'muted' }, 'Delay, safety and breakdowns are worked out when you play the plan.'),
   );
   if (lastResult) {
     const current = lastResult.plan === JSON.stringify(plan);
@@ -1088,7 +1088,7 @@ function deviceTip(k: DeviceKind): HTMLElement {
   const d = DEVICES[k];
   const cost = level.costs.devicePerFt[k];
   return tip(d.label, [
-    cost > 0 ? `${fmtMoney(cost)} per foot of line, to set up and take away.` : "No extra cost: cones come with each phase's setup.",
+    cost > 0 ? `${fmtMoney(cost)} per foot of line, to set up and take away.` : "Free. Cones come with each phase's setup.",
     d.pad === null ? 'Drivers keep the usual distance from the line.' : `Drivers give it about ${mToFt(d.pad).toFixed(1)} ft more room, which squeezes the lane next to it a little.`,
     d.shield >= 1 ? 'Does not protect workers from traffic.' : `Cuts the danger to workers behind it by about ${Math.round((1 - d.shield) * 100)}%.`,
     k === 'barrier' ? `Required between lanes going opposite ways at ${FAST_MPH} mph or more, wherever they are less than ${Math.round(mToFt(HEAD_ON_GAP))} ft apart. The road turns red where it is missing.` : '',
@@ -1111,10 +1111,10 @@ const refugeWords = (): string => refugeChance(net).map((x, i) => `${level.direc
 
 function pullOffTip(): HTMLElement {
   return tip('Emergency pull-offs', [
-    'A paved bay beside the road where a broken-down car can get out of the way, for places where the work has taken the shoulder.',
-    'A failing car limps along until it finds room to stop. The farther it has to go, the more likely it dies in its lane and blocks it.',
-    `Every car stuck in a lane costs ${fmtMoney(level.costs.stuckCar)} plus the delay behind it. A pull-off costs about ${fmtMoney(Math.round(((PULL_OFF.flat + PULL_OFF.taper) * PULL_OFF.width * level.costs.tempPavingPerSqm) / 100) * 100)} on bare ground, once, however many phases use it.`,
-    'Spread them out: real work zones have one about every half mile.',
+    'A paved bay where a broken-down car can get off the road. Use it where the work has taken the shoulder.',
+    'A failing car keeps going until it finds room to stop. The farther it has to go, the more likely it is to get stuck in its lane.',
+    `Every car stuck in a lane costs ${fmtMoney(level.costs.stuckCar)} plus the delay behind it. A pull-off costs about ${fmtMoney(Math.round(((PULL_OFF.flat + PULL_OFF.taper) * PULL_OFF.width * level.costs.tempPavingPerSqm) / 100) * 100)} on bare ground, charged once even if several phases use it.`,
+    'Real work zones have one about every half mile.',
   ]);
 }
 
@@ -1172,7 +1172,7 @@ function renderToolOptions(): void {
             `${name[0].toUpperCase()}${name.slice(1)}`,
             lockable(
               button('Pave under', () => (owns('paver') ? paveUnderLane(lc.laneId) : message(machineMessage('paver'))), {
-                title: owns('paver') ? 'Add temporary paving wherever this lane leaves the existing pavement, so it has something to drive on. Replaces any paving made for this lane before.' : machineMessage('paver'),
+                title: owns('paver') ? 'Add temporary paving wherever this lane leaves the existing pavement. Replaces any paving made for this lane before.' : machineMessage('paver'),
               }),
               !owns('paver'),
             ),
@@ -1225,7 +1225,7 @@ function renderToolOptions(): void {
       parts.push(
         seg<PaveMode>(
           [
-            { value: 'shape', label: 'Any shape', tip: () => tip('Any shape', ['Pave whatever outline you draw, for traffic to drive on.']) },
+            { value: 'shape', label: 'Any shape', tip: () => tip('Any shape', ['Pave any outline you draw.']) },
             { value: 'bay', label: 'Pull-off', tip: pullOffTip },
           ],
           editor.paveMode,
@@ -1239,7 +1239,7 @@ function renderToolOptions(): void {
         parts.push(
           tooltip(text(`Breakdowns that get off the road: ${refugeWords()}`, ''), pullOffTip),
           sep(),
-          text(say('Click beside a lane to build one, drag to move it. Green: room already.', 'Tap beside a lane to build one, drag to move it. Green: room already.')),
+          text(say('Click beside a lane to build one. Green areas already have room.', 'Tap beside a lane to build one. Green areas already have room.')),
         );
       } else if (editor.draft) {
         parts.push(text(`Outlining: ${plural(editor.draft.length, 'corner')}.`, ''), text(say('Click the first corner, press Enter or double-click to finish. Esc cancels.', 'Tap the first corner or Finish shape to close it.')));
@@ -1283,7 +1283,7 @@ function renderToolOptions(): void {
             button('Flip', () => store.edit(() => {
               const g = store.phase.control.signs?.[i];
               if (g) g.dir = g.dir > 0 ? -1 : 1;
-            }), { title: 'Turn the sign to face the other direction of traffic (for example when eastbound traffic is crossed over to the westbound side).' }),
+            }), { title: 'Turn the sign to face traffic going the other way.' }),
             button('Delete', () => editor.remove({ kind: 'sign', index: i }), { title: 'Remove this sign (Delete key).' }),
             sep(),
           );

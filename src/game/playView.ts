@@ -35,7 +35,7 @@ const basePercent = (play: PlayRun): number => play.groupProgress * 100;
 
 /** How each direction's breakdown is getting on, for the banner. */
 function breakdownNews(play: PlayRun): string {
-  const words = { limping: 'is limping along, looking for somewhere to pull off', pulledOff: 'got off the road', blocking: 'is stuck in a lane' };
+  const words = { limping: 'is looking for somewhere to pull off', pulledOff: 'got off the road', blocking: 'is stuck in a lane' };
   const log = play.run.sim.incidentLog.map((r) => `${play.level.directionNames[r.dir > 0 ? 0 : 1].toLowerCase()} car ${words[r.outcome]}`);
   return log.length ? `. Breakdowns: ${log.join('; ')}` : '';
 }
@@ -96,7 +96,7 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
       label: 'Phase setup',
       tip: () =>
         tip('Phase setup', [
-          `Each phase with work costs ${fmtMoney(c.setupPerPhase)} to set up: moving crews and equipment, and putting out and picking up traffic control.`,
+          `Each phase with work costs ${fmtMoney(c.setupPerPhase)} to set up. This covers moving crews and equipment, and placing and removing traffic control.`,
           `Night and round-the-clock phases cost ${Math.round(c.nightPremium * 100)}% more.`,
           'Phases with no work are free.',
         ]),
@@ -105,8 +105,8 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
       label: 'Temporary paving',
       tip: () =>
         tip('Temporary paving', [
-          `${fmtMoney(c.tempPavingPerSqm)} per square meter (about $${perSqFt} per sq ft), to build it and take it away again.`,
-          'Only bare ground is charged: paving over road or shoulder that is already there is free.',
+          `${fmtMoney(c.tempPavingPerSqm)} per square meter (about $${perSqFt} per sq ft), including removal.`,
+          'Paving over existing road or shoulder is free.',
         ]),
     },
     devices: {
@@ -129,9 +129,9 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
       label: 'Line painting',
       tip: () =>
         tip('Line painting', [
-          `Moving a lane means painting temporary lines along its new path and grinding off the old ones: $${c.lineMovePerFt.toFixed(2)} per foot of line, about ${fmtMoney(c.lineMovePerFt * 5280)} per mile.`,
-          'Charged each time a lane moves: when a phase shifts it, when a later phase moves it again, and when it goes back at the end.',
-          'A lane kept in the same place from one phase to the next needs no new lines.',
+          `Moving a lane costs $${c.lineMovePerFt.toFixed(2)} per foot of line, about ${fmtMoney(c.lineMovePerFt * 5280)} per mile. This covers painting temporary lines and grinding off the old ones.`,
+          'Charged each time a lane moves, including when it goes back at the end.',
+          'A lane that stays in place from one phase to the next costs nothing.',
         ]),
     },
     delay: {
@@ -139,7 +139,7 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
       tip: () =>
         tip('Driver delay', [
           `Extra time drivers lose compared with today's road, at ${fmtMoney(c.valueOfTimePerVehHour)} per vehicle-hour.`,
-          'Counted for every vehicle on every working day, hour by hour: rush hours count the most, nights the least.',
+          'Counted for every vehicle on every working day.',
         ]),
     },
     safety: {
@@ -148,7 +148,7 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
         tip('Safety', [
           "Near misses the work zone causes, above what today's road already has:",
           [`Hard braking: ${fmtMoney(s.hardBraking)} each`, `Last-moment forced merge: ${fmtMoney(s.mergeConflict)} each`, `Tailgating: $${s.closeFollowing.toFixed(2)} each`],
-          `Also the danger to workers from traffic passing close by: $${c.workerExposurePerVehKm.toFixed(2)} per vehicle-km, less behind drums or barrier and at lower speeds.`,
+          `Traffic passing close to workers costs $${c.workerExposurePerVehKm.toFixed(2)} per vehicle-km, less behind drums or barrier and at lower speeds.`,
         ]),
     },
     incidents: {
@@ -156,14 +156,14 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
       tip: () =>
         tip('Breakdowns', [
           `The expected cost of vehicles breaking down. About ${level.incidents.perHourAtDesign} breakdowns an hour at busy times, ${level.incidents.workZoneFactor}× as often where work is going on.`,
-          'A failing car limps along looking for room to get off the road: a shoulder or an emergency pull-off. One that makes it causes little trouble and costs nothing here.',
-          `One that doesn't blocks its lane until it is towed. That costs ${fmtMoney(c.stuckCar)} for the tow, police and crash risk, plus the delay behind it.`,
+          'A failing car looks for a shoulder or an emergency pull-off. If it reaches one, it costs nothing.',
+          `If it doesn't, it blocks its lane until it is towed. That costs ${fmtMoney(c.stuckCar)} for the tow, police and crash risk, plus the delay behind it.`,
           'Add pull-offs with the Pave tool where work takes away the shoulder.',
         ]),
     },
     total: {
       label: 'Total',
-      tip: () => tip('Total', ['Everything above added up. Lower is better: it decides your stars.']),
+      tip: () => tip('Total', ['All the costs above added up. This decides your stars.']),
     },
   };
 }
@@ -188,11 +188,11 @@ export function costTable(level: Level, costs: PlanScore['costs'], withTotal = f
 function payoutBox(r: PlayResult): HTMLElement {
   const why =
     r.outcome === 'failed'
-      ? 'This plan did not get the job done, so the client would not pay for it. It cost you nothing: change the plan and play again.'
+      ? "This plan failed, so it doesn't pay. You lost nothing. Change the plan and play again."
       : r.outcome === 'noStars'
-        ? 'The job got done, but it cost more than the 1-star limit, so the client would not pay for it. It cost you nothing: try a cheaper plan.'
+        ? "This plan went over the 1-star limit, so it doesn't pay. You lost nothing. Try a cheaper plan."
         : r.outcome === 'notBest'
-          ? 'An earlier play did better, so that one still counts.'
+          ? 'An earlier play did better.'
           : '';
   if (!r.best || !r.payout) return el('div', { class: 'payout none' }, el('h3', {}, 'Nothing to hand in yet'), el('p', {}, why));
   const p = r.payout;
@@ -210,7 +210,7 @@ function payoutBox(r: PlayResult): HTMLElement {
     el('h3', {}, r.outcome === 'newBest' ? 'Ready to hand in' : `Your best play still counts: ${starsText(r.best.stars)}`),
     ...(why ? [el('p', {}, why)] : []),
     el('table', { class: 'facts' }, el('tbody', {}, ...rows)),
-    el('p', { class: 'muted' }, 'A contract pays once. Hand it in now, or keep improving first: your best play is the one that counts.'),
+    el('p', { class: 'muted' }, 'Hand it in now or keep improving. Your best play counts, and a contract pays once.'),
   );
 }
 
@@ -244,7 +244,7 @@ export function renderResults(
         ...dirs.map((d) => el('th', {}, `Queue ${d}`)),
         ...dirs.map((d) => el('th', {}, `Through ${d}`)),
         el('th', {}, 'Delay cost'),
-        tooltip(el('th', {}, 'Off road'), () => tip('Breakdowns that get off the road', [`Of cars that break down, the share that reach a shoulder or a pull-off instead of getting stuck in a lane: ${level.directionNames.map((n) => n.toLowerCase()).join(' / ')}.`])),
+        tooltip(el('th', {}, 'Off road'), () => tip('Breakdowns that get off the road', [`The share of broken-down cars that reach a shoulder or a pull-off (${level.directionNames.map((n) => n.toLowerCase()).join(' / ')}).`])),
       ),
     ),
     el(
@@ -287,7 +287,7 @@ export function renderResults(
     ...(actions.handIn ? [el('div', { class: 'row hand-in' }, handIn)] : []),
     costTable(level, score.costs),
     el('p', { class: 'muted' }, 'Hover a cost to see how it is worked out.'),
-    el('p', { class: 'muted' }, `★ up to ${fmtK(one)} · ★★ up to ${fmtK(two)} · ★★★ up to ${fmtK(three)}. Delay is counted above what today's road already causes, for every vehicle on every working day.`),
+    el('p', { class: 'muted' }, `★ up to ${fmtK(one)} · ★★ up to ${fmtK(two)} · ★★★ up to ${fmtK(three)}. Delay that today's road already causes is not charged.`),
     ...(score.problems.length ? [el('ul', { class: 'problems' }, ...score.problems.map((p) => el('li', {}, p)))] : []),
     score.outcomes.length ? table : el('p', {}, 'Nothing was played.'),
     ...(best ? [el('p', { class: 'muted' }, `Your best on this ${career ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`)] : []),

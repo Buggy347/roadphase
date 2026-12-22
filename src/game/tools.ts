@@ -90,7 +90,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     icon: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
     short: 'Click the road to cut the project into segments.',
     touch: 'Tap the road to cut the project into segments. Drag a split to move it.',
-    what: 'Cut the project into segments, so each piece of work can go into a different phase.',
+    what: 'Cut the project into segments that can go into different phases.',
     steps: ['Click the road inside the project to add a split.', 'Drag a split to move it.', 'Right-click a split (or press Delete) to remove it.'],
   },
   work: {
@@ -98,9 +98,9 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'W',
     icon: '<path d="M3 18h18M5 18v-3a7 7 0 0 1 14 0v3M10 8.5V5h4v3.5"/>',
     short: 'Click work zones to put them in the selected phase.',
-    touch: 'Tap work zones to put them in the selected phase; tap again to take them out.',
+    touch: 'Tap a work zone to put it in the selected phase. Tap again to take it out.',
     what: 'Decide which work happens in the selected phase.',
-    steps: ['Click a work zone to put it in the selected phase; click again to take it out.', 'Drag across several zones to paint them in one go.', 'Right-click a zone to take it out of its phase.'],
+    steps: ['Click a work zone to put it in the selected phase. Click again to take it out.', 'Drag across several zones to change them all at once.', 'Right-click a zone to take it out of its phase.'],
   },
   lanes: {
     label: 'Lanes',
@@ -108,10 +108,10 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     icon: '<path d="M6 3v5c0 4 12 4 12 8v5M6 21v-5M18 3v5"/>',
     short: 'Click a lane to pin it, then drag the pin sideways to shift the lane.',
     touch: 'Tap a lane to pin it, then drag the pin sideways to shift the lane.',
-    what: 'Shift lanes sideways to make room for the work while keeping traffic moving.',
+    what: 'Shift lanes sideways to make room for the work.',
     steps: [
       'Click a lane to drop a pin, then drag the pin sideways.',
-      'The lane curves smoothly between pins: put one pin where the shift starts and one where it is complete.',
+      'Put one pin where the shift starts and one where it ends. The lane curves between them.',
       'Hold Shift while dragging to keep the pin at the same spot along the road.',
       'Hold Alt to turn off snapping. Right-click a pin to remove it.',
     ],
@@ -136,13 +136,13 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     icon: '<rect x="3" y="4" width="14" height="6" rx="1.5"/><path d="M17 7h3v5h-8v3"/><rect x="10" y="15" width="4" height="6" rx="1"/>',
     short: 'Drag for a rectangle, or click corners to outline any shape.',
     touch: 'Drag for a rectangle, or tap corners one by one to outline any shape.',
-    what: 'Lay temporary pavement so traffic can drive where there is only grass today, or build emergency pull-offs for broken-down cars.',
+    what: 'Lay temporary pavement for traffic, or build emergency pull-offs for broken-down cars.',
     steps: [
-      'Pick Pull-off in the bar above the road, then click beside a lane: a car that breaks down can get out of the way there. Drag a pull-off to move it.',
+      'To build a pull-off, pick Pull-off in the bar above the road, then click beside a lane. Drag a pull-off to move it.',
       'Drag to pave a rectangle.',
-      'Or click corners one by one to outline any shape: click the first corner, press Enter or double-click to finish. Esc cancels.',
-      'Click a patch to select it, then Delete (or the button above the road) removes it. Right-click inside a patch also deletes it.',
-      'Drag a corner to reshape. Right-click a corner to remove just that corner. Paving made with "Pave under" shows its corners once selected.',
+      'Or click corners to outline any shape. Click the first corner, press Enter or double-click to finish. Esc cancels.',
+      'Right-click a patch to delete it, or click it and press Delete.',
+      'Drag a corner to move it. Right-click a corner to remove it. Paving made with "Pave under" shows its corners once selected.',
       'Hold Alt to turn off snapping. Paving only costs money where it covers bare ground.',
     ],
   },
@@ -154,10 +154,10 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     touch: 'Tap anywhere off the open lanes to put up a sign facing that side\'s traffic.',
     what: 'Put up signs and arrow boards that warn drivers ahead of the work.',
     steps: [
-      'Pick the sign in the bar above the road, then click where it should stand: a shoulder, the median, a closed lane, temporary paving or beside the road. Not in a lane traffic is using.',
+      'Pick a sign in the bar above the road, then click where it should stand. It can go anywhere except a lane traffic is using.',
       'It faces the traffic on the side you click. Click a sign to select it, then Flip turns it to face the other way.',
       'Drag a sign to move it. Right-click or Delete removes it.',
-      'Warning signs and arrow boards make drivers merge earlier, which matters where a lane closes without a cone taper.',
+      'Warning signs and arrow boards make drivers merge earlier where a lane closes without a cone taper.',
       'A reduced speed sign starts the phase\'s lower speed limit at that spot.',
     ],
   },
@@ -538,7 +538,7 @@ export class Editor {
   private signReadout(sign: Sign): Readout {
     const cost = this.level.costs.signEach[sign.kind];
     const lines = [`${SIGNS[sign.kind].label} at ${fmtStation(sign.s)}, facing ${this.level.directionNames[sign.dir > 0 ? 0 : 1].toLowerCase()} traffic`, `$${cost.toLocaleString()} to set up and take down`];
-    if (sign.kind === 'speed' && this.phase.control.speedLimitMph === undefined) lines.push('Set a work-zone speed limit in the side panel for this to do anything.');
+    if (sign.kind === 'speed' && this.phase.control.speedLimitMph === undefined) lines.push('Does nothing until you set a speed limit in the side panel.');
     return { at: { s: sign.s, d: signD(sign) }, lines };
   }
 
@@ -813,7 +813,7 @@ export class Editor {
               // Unbuildable: put the pin back where it was.
               store.cancel();
               this.readout = null;
-              this.host.message(`Too sharp to build: a lane may move at most 1 ft sideways for every ${Math.round(1 / this.level.maxShiftSlope)} ft along the road. Drag the next pin farther away first.`);
+              this.host.message(`Too sharp to build. A lane can move at most 1 ft sideways for every ${Math.round(1 / this.level.maxShiftSlope)} ft along the road. Drag the next pin farther away first.`);
             } else this.tidyLane(laneId);
           },
         );

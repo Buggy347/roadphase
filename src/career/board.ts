@@ -125,10 +125,10 @@ const top = el(
 const main = el('main', { class: 'board-main' });
 app.append(top, main);
 
-tooltip(bankEl, () => tip('Bank', ['Money you have to buy equipment. Jobs pay into it; it never goes below zero.']));
-tooltip(repEl, () => tip('Reputation', ['The stars of every contract you have handed in, added up.', `Contracts handed in: ${save.done}.`]));
+tooltip(bankEl, () => tip('Bank', ['Your money for buying equipment. It never goes below zero.']));
+tooltip(repEl, () => tip('Reputation', ['Total stars from the contracts you have handed in.', `Contracts handed in: ${save.done}.`]));
 tooltip(navYard, () => tip('Yard', ['Buy and sell equipment. In a career job you can only use what you own.']));
-tooltip(navMenu, () => tip('Menu', ['Back to the start screen, where you pick career or free play. Your career is kept.']));
+tooltip(navMenu, () => tip('Menu', ['Back to the start screen. Your career is saved.']));
 
 let layout: Layout = initialLayout(storage);
 function setLayout(l: Layout, remember: boolean): void {
@@ -164,7 +164,7 @@ function menuView(): HTMLElement[] {
     'div',
     { class: 'mode-card', role: 'button', tabindex: '0' },
     el('h2', {}, 'Career'),
-    el('p', {}, 'Run a road contracting company. Pick from an ever-changing board of contracts, plan them with the equipment you own, get paid, and buy more equipment as you go.'),
+    el('p', {}, 'Run a road contracting company. Take contracts, plan the work, and spend what you earn on more equipment.'),
     started
       ? el('p', { class: 'mode-status' }, `Bank ${fmtMoney(save.bank)} · `, el('span', { class: 'rep' }, `★ ${save.stars}`))
       : el('p', { class: 'mode-status muted' }, `You start with ${fmtMoney(save.bank)} and a few cones and signs.`),
@@ -174,8 +174,8 @@ function menuView(): HTMLElement[] {
     'div',
     { class: 'mode-card', role: 'button', tabindex: '0' },
     el('h2', {}, 'Free play'),
-    el('p', {}, 'Every tool unlocked and no money to worry about. Pick any job from the list, try any idea on it, and see how the traffic copes.'),
-    el('p', { class: 'mode-status muted' }, 'Plans made here earn nothing and are kept apart from your career.'),
+    el('p', {}, 'Plan any job with every tool unlocked and no budget.'),
+    el('p', { class: 'mode-status muted' }, 'Free play does not affect your career.'),
     el('div', { class: 'row' }, link('Play free', editorUrl(null), 'btn primary big')),
   );
   // The whole card is a target, not just its button.
@@ -189,9 +189,9 @@ function menuView(): HTMLElement[] {
   pick(free, () => location.assign(editorUrl(null)));
   return [
     el('h1', { class: 'menu-title' }, 'RoadPhaser'),
-    el('p', { class: 'lead menu-lead' }, 'Plan road work and the traffic control around it, then watch simulated traffic find out how well you did.'),
+    el('p', { class: 'lead menu-lead' }, 'Plan road work and traffic control, then run traffic through it.'),
     el('div', { class: 'mode-grid' }, career, free),
-    el('p', { class: 'muted menu-foot' }, 'Want to experiment with traffic alone? Try the ', el('a', { href: './sandbox.html' }, 'traffic sandbox'), '.'),
+    el('p', { class: 'muted menu-foot' }, 'To test traffic without a plan, open the ', el('a', { href: './sandbox.html' }, 'traffic sandbox'), '.'),
   ];
 }
 
@@ -227,7 +227,7 @@ function jobCard(job: ContractJob): HTMLElement {
     ? el('p', { class: 'job-status taken' }, offer.best ? `Under way: ready to hand in with ${starsText(offer.best.stars)}` : 'Under way')
     : can
       ? el('p', { class: 'job-status ok' }, '✓ You can take this')
-      : el('p', { class: 'job-status no' }, `You can't take this yet: needs ${missingWords(missing)} (${fmtMoney(kitPrice(missing))}).`);
+      : el('p', { class: 'job-status no' }, `You need ${missingWords(missing)} (${fmtMoney(kitPrice(missing))}).`);
   const card = el(
     'div',
     { class: `job-card${offer.taken ? ' taken' : can ? '' : ' cant'}`, role: 'button' },
@@ -252,12 +252,12 @@ function boardView(): HTMLElement[] {
   const rank = (j: ContractJob): number => (j.offer.taken ? 0 : canTake(j.requiredKit, save.owned) ? 1 : 2);
   const cards = [...jobs].sort((a, b) => rank(a) - rank(b)).map(jobCard);
   const reset = button('Start a new career', () => {
-    if (!window.confirm('Start a new career? Your money, equipment, stars and contracts are replaced with a fresh start, and plans for the contracts on the board are deleted.')) return;
+    if (!window.confirm('Start a new career? You lose your money, equipment, stars and contracts, and the plans for the contracts on the board.')) return;
     for (const o of save.board) storage.remove(planKey(o.id));
     save = resetCareer(storage);
     render();
   });
-  tooltip(reset, () => tip('Start a new career', ['Money, equipment and stars go back to how a new career starts, with new contracts on the board.']));
+  tooltip(reset, () => tip('Start a new career', ['Resets your money, equipment and stars, and puts new contracts on the board.']));
   const last = save.last;
   return [
     el('h1', {}, 'Job board'),
@@ -265,8 +265,8 @@ function boardView(): HTMLElement[] {
     el(
       'p',
       { class: 'lead' },
-      'Take any contract you own the equipment for, plan it, and hand it in to get paid: the pay minus what your plan costs, plus a bonus for stars. ' +
-        'Each time you hand one in, new contracts come up and one or two you have not taken go to someone else.',
+      'Take a contract you own the equipment for, plan it and hand it in. You get the pay minus what your plan costs, plus a bonus for stars. ' +
+        'After each hand-in, new contracts come up and one or two you have not taken expire.',
     ),
     el('div', { class: 'job-grid' }, ...cards),
     el('div', { class: 'row footer' }, reset),
@@ -326,12 +326,11 @@ function contractView(job: ContractJob): HTMLElement[] {
 
   const payTip = (): HTMLElement =>
     tip('How you are paid', [
-      `The contract pays ${fmtMoney(pay)}: the 1-star cost limit plus ${Math.round(job.payMargin * 100)}%. Some clients pay more generously than others.`,
+      `The contract pays ${fmtMoney(pay)}. That is the 1-star cost limit plus ${Math.round(job.payMargin * 100)}%, which varies by client.`,
       [
-        "You keep the pay minus your plan's total cost (building costs plus the delay, safety and breakdown charges the client passes on).",
-        'Two stars add a bonus, and three stars a bigger one.',
-        'You choose when to hand in: play as often as you like, and your best play is the one that counts. Each contract pays once.',
-        'A plan that fails, or costs too much for a star, costs you nothing: just try again.',
+        "Your plan's total cost covers building, delay, safety and breakdowns.",
+        'You can play as often as you like before handing in. Your best play counts. Each contract pays once.',
+        'A plan that fails or earns no stars costs you nothing.',
       ],
     ]);
 
@@ -361,7 +360,7 @@ function contractView(job: ContractJob): HTMLElement[] {
         'section',
         { class: 'card' },
         el('h3', {}, 'Required equipment'),
-        el('p', { class: 'muted' }, "What a known 3-star plan for this job uses. Green: you own enough. Red: you don't."),
+        el('p', { class: 'muted' }, "The equipment a 3-star plan uses. Red items are ones you don't have enough of."),
         el('table', { class: 'kit-table' }, el('thead', {}, el('tr', {}, el('th', {}, 'Item'), el('th', {}, 'Required'), el('th', {}, 'You own'), el('th', {}, ''))), el('tbody', {}, ...kitRows)),
         can
           ? el('p', { class: 'ok' }, 'You own everything this job requires.')

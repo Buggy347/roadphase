@@ -119,9 +119,9 @@ export const level01: Level = {
   id: 'level01',
   name: 'Level 1: Add a lane',
   brief:
-    'Widen this four-lane divided highway to six lanes: build a new outside lane in each direction, ' +
+    'Widen this four-lane divided highway to six lanes. Build a new outside lane in each direction, ' +
     'then tie it in to the existing pavement and paint the final lane lines. A drainage pipe also has to go ' +
-    'under each side of the road, dug one lane at a time. Keep the traffic moving while you do it.',
+    'under each side of the road, dug one lane at a time. Keep traffic moving during the work.',
   centerline: [
     { x: 0, y: 0 },
     { x: LENGTH, y: 0 },

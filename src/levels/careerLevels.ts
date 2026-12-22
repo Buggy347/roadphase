@@ -45,10 +45,10 @@ export interface KindInfo {
 
 export const KIND_INFO: Record<JobKind, KindInfo> = {
   pipes: { title: 'Pipe repair', teaser: 'Lay drainage pipes under a quiet highway, one lane at a time.' },
-  resurface: { title: 'Resurfacing', teaser: 'Resurface a busy highway. Close a lane by day and traffic backs up for miles; nights are quiet.' },
+  resurface: { title: 'Resurfacing', teaser: 'Resurface a busy highway. A daytime lane closure backs up traffic for miles. Nights are quiet.' },
   widen: { title: 'Add a lane', teaser: 'Widen a busy four-lane highway to six lanes while keeping the traffic moving.' },
-  squeeze: { title: 'Rebuild inside lanes', teaser: 'Rebuild the inside lanes of a freeway that is busy day and night. There is no room for a closure, so make some.' },
-  guardrail: { title: 'Replace guardrail', teaser: 'Replace the guardrail beside fast traffic. Every car that speeds past unprotected workers costs you.' },
+  squeeze: { title: 'Rebuild inside lanes', teaser: 'Rebuild the inside lanes of a freeway that is busy day and night. Closing a lane backs up traffic at any hour.' },
+  guardrail: { title: 'Replace guardrail', teaser: 'Replace the guardrail beside fast traffic. You are charged for cars that speed past unprotected workers.' },
 };
 
 export type DirNames = [string, string];
@@ -123,29 +123,29 @@ function brief(spec: JobSpec, names: DirNames): string {
     case 'pipes':
       return (
         `Lay ${spec.at.length === 1 ? 'a new drainage pipe' : `${spec.at.length} new drainage pipes`} under ${sides} of this highway. ` +
-        'Each pipe is dug in two halves, one lane at a time, so drivers always keep a lane. Traffic is light, but every phase you set up costs money.'
+        'Each pipe is dug in two halves, so one lane can stay open. Traffic is light, but each phase costs money to set up.'
       );
     case 'resurface':
       return (
         `Resurface ${lengthWords(spec.sMax - spec.sMin)} of the ${spec.lane === 'in' ? 'inside' : 'outside'} lane ${directions} of this busy highway. ` +
-        'Closing a lane in the daytime backs traffic up for miles; at night the road is nearly empty.'
+        'Closing a lane in the daytime backs up traffic for miles. At night the road is nearly empty.'
       );
     case 'widen':
       return (
-        `Widen ${lengthWords(spec.sMax - spec.sMin)} of this four-lane divided highway to six lanes: build a new outside lane in each direction, ` +
+        `Widen ${lengthWords(spec.sMax - spec.sMin)} of this four-lane divided highway to six lanes. Build a new outside lane in each direction, ` +
         'then tie it in to the existing pavement and paint the final lane lines. ' +
         (spec.pipeAt === null ? '' : 'A drainage pipe also has to go under each side of the road, dug one lane at a time. ') +
-        'Keep the traffic moving while you do it.'
+        'Keep traffic moving during the work.'
       );
     case 'squeeze':
       return (
-        `The inside lanes have crumbled along ${lengthWords(spec.sMax - spec.sMin)} of this road and must be rebuilt ${directions}. This city ` +
-        'freeway is busy day and night, so a lane closure backs traffic up at any hour, and the outside shoulder is too narrow to drive on.'
+        `Rebuild ${lengthWords(spec.sMax - spec.sMin)} of the inside lanes ${directions} of this city freeway. ` +
+        'It is busy day and night, so closing a lane backs up traffic at any hour. The outside shoulder is too narrow to drive on.'
       );
     case 'guardrail':
       return (
-        `Replace ${lengthWords(spec.sMax - spec.sMin)} of guardrail on ${sides} of this ${spec.mph} mph highway, about ${Math.ceil((spec.sMax - spec.sMin) / spec.perDay)} working days. ` +
-        'The crews work right at the edge of the shoulder, and this contract charges heavily for every car that speeds past unprotected workers. Traffic is busy all day and still steady at night.'
+        `Replace ${lengthWords(spec.sMax - spec.sMin)} of guardrail on ${sides} of this ${spec.mph} mph highway. It takes about ${Math.ceil((spec.sMax - spec.sMin) / spec.perDay)} working days. ` +
+        'Crews work at the edge of the shoulder, and you are charged heavily for cars that speed past unprotected workers. Traffic is busy all day and steady at night.'
       );
   }
 }

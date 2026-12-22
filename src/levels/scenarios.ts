@@ -49,7 +49,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: 'closure-bare',
     name: 'Lane closure, no cones',
-    description: 'The same closed lane with no taper: drivers only notice the work zone up close and merge late and hard.',
+    description: 'The same closed lane with no taper. Drivers only notice the work zone up close, then merge late and brake hard.',
     level: level01,
     input: { activeZones: [ebOutsideClosed], builtPatches: [], control: emptyControl() },
   },
