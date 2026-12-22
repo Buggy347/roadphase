@@ -36,14 +36,23 @@ const strips: Strip[] = mirrorStrips(HALF);
 export const band = (from: number, to: number, dir: Dir): { dMin: number; dMax: number } =>
   dir > 0 ? { dMin: from, dMax: to } : { dMin: -to, dMax: -from };
 
-function widening(dir: Dir): WorkItem {
-  const name = dir > 0 ? 'eastbound' : 'westbound';
+/** A stretch of road, by station (meters). */
+export interface Stretch {
+  sMin: number;
+  sMax: number;
+}
+
+export const dirId = (dir: Dir): string => (dir > 0 ? 'eb' : 'wb');
+/** Level 1's direction words. Career contracts pass their own (a north-south road has northbound traffic). */
+const dirName = (dir: Dir): string => (dir > 0 ? 'eastbound' : 'westbound');
+
+export function widening(dir: Dir, on: Stretch = LEVEL01_PROJECT, name = dirName(dir)): WorkItem {
   return {
     id: dir > 0 ? 'eb-widen' : 'wb-widen',
     label: `Build new ${name} lane`,
     dir,
     // The new lane and shoulder, plus 0.6 m of working room into the existing outside lane.
-    footprint: { ...LEVEL01_PROJECT, ...band(13.8, 21.0, dir) },
+    footprint: { ...on, ...band(13.8, 21.0, dir) },
     result: [
       { ...band(14.4, 18.0, dir), surface: 'pavement' },
       { ...band(18.0, 21.0, dir), surface: 'shoulder' },
@@ -53,13 +62,12 @@ function widening(dir: Dir): WorkItem {
   };
 }
 
-export function tieIn(dir: Dir): WorkItem {
-  const name = dir > 0 ? 'eastbound' : 'westbound';
+export function tieIn(dir: Dir, on: Stretch = LEVEL01_PROJECT, name = dirName(dir)): WorkItem {
   return {
     id: dir > 0 ? 'eb-tiein' : 'wb-tiein',
     label: `Tie in and resurface ${name} outside lane`,
     dir,
-    footprint: { ...LEVEL01_PROJECT, ...band(10.5, 14.7, dir) },
+    footprint: { ...on, ...band(10.5, 14.7, dir) },
     result: [{ ...band(10.8, 14.4, dir), surface: 'pavement' }],
     ratePerDay: 300,
     crew: 'pave',
@@ -74,16 +82,15 @@ export const LEVEL01_PIPE = { sMin: 1292, sMax: 1308 };
  * can use the other half meanwhile (as is usual on highways: full closures are rare).
  * The inside half takes the median shoulder and inside lane; the outside half the
  * outside lane. Under the outside shoulder and the new lane, the crew building the
- * new lane lays the pipe as part of that work.
+ * new lane lays the pipe as part of that work. `n` numbers the pipes of a job with several.
  */
-export function pipe(dir: Dir, half: 'in' | 'out'): WorkItem {
-  const name = dir > 0 ? 'eastbound' : 'westbound';
+export function pipe(dir: Dir, half: 'in' | 'out', on: Stretch = LEVEL01_PIPE, name = dirName(dir), n?: number): WorkItem {
   const inside = half === 'in';
   return {
-    id: `${dir > 0 ? 'eb' : 'wb'}-pipe-${half}`,
-    label: `Drainage pipe under ${name} ${inside ? 'inside lane and shoulder' : 'outside lane'}`,
+    id: `${dirId(dir)}-pipe${n ?? ''}-${half}`,
+    label: `Drainage pipe ${n === undefined ? '' : `${n} `}under ${name} ${inside ? 'inside lane and shoulder' : 'outside lane'}`,
     dir,
-    footprint: { ...LEVEL01_PIPE, ...(inside ? band(6.0, 10.8, dir) : band(10.8, 14.4, dir)) },
+    footprint: { ...on, ...(inside ? band(6.0, 10.8, dir) : band(10.8, 14.4, dir)) },
     // Patched back as it was.
     result: inside ? [{ ...band(6.0, 7.2, dir), surface: 'shoulder' }, { ...band(7.2, 10.8, dir), surface: 'pavement' }] : [{ ...band(10.8, 14.4, dir), surface: 'pavement' }],
     // About three days to dig, lay the pipe, backfill and patch.
@@ -93,15 +100,14 @@ export function pipe(dir: Dir, half: 'in' | 'out'): WorkItem {
 }
 
 /** Repainting the lane lines for three lanes once the new lane is built and tied in. */
-function lines(dir: Dir): WorkItem {
-  const name = dir > 0 ? 'eastbound' : 'westbound';
-  const id = dir > 0 ? 'eb' : 'wb';
+export function lines(dir: Dir, on: Stretch = LEVEL01_PROJECT, name = dirName(dir)): WorkItem {
+  const id = dirId(dir);
   return {
     id: `${id}-lines`,
     label: `Paint final ${name} lane lines`,
     dir,
     // A moving operation that closes one lane at a time; the outside lane stands for it.
-    footprint: { ...LEVEL01_PROJECT, ...band(10.5, 14.7, dir) },
+    footprint: { ...on, ...band(10.5, 14.7, dir) },
     result: [],
     ratePerDay: 1500,
     after: [`${id}-widen`, `${id}-tiein`],

@@ -208,12 +208,58 @@ body.board-page.phone {
   padding-top: 8px;
 }
 
-.job-card.locked {
-  opacity: 0.55;
+.job-card.cant {
+  background: transparent;
+  border-style: dashed;
 }
 
-.job-card.free {
-  border-style: dashed;
+.job-card.taken {
+  border-color: var(--accent);
+}
+
+.job-route {
+  color: #ffd166;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.job-card .job-status {
+  margin-top: 4px;
+}
+
+.job-status.ok {
+  color: #7cf2b0;
+  font-weight: 600;
+}
+
+.job-status.no {
+  color: #ffb3a8;
+}
+
+.job-status.taken {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+table.job-facts-table {
+  margin: 6px 0 2px;
+  font-size: 12px;
+}
+
+table.job-facts-table th {
+  width: auto;
+  padding-right: 10px;
+  white-space: nowrap;
+  cursor: inherit;
+}
+
+.last-job {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid #3f8f66;
+  border-radius: 8px;
+  background: rgba(124, 242, 176, 0.07);
 }
 
 .job-facts {

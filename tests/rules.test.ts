@@ -9,11 +9,9 @@ import { LaneNetwork } from '../src/core/sim/laneNetwork';
 import { Simulation } from '../src/core/sim/sim';
 import { evaluatePlan, noBaseline } from '../src/core/scoring/score';
 import { mToFt } from '../src/core/units';
-import { JOBS } from '../src/levels/jobs';
 import { level01 } from '../src/levels/level01';
 import { level01Example } from '../src/levels/level01Example';
 import { vehiclePose } from '../src/render/trafficRenderer';
-import { JOB_PLANS } from './fixtures/jobPlans';
 import { level01Crossover, level01OpposingOverlap, level01PavedShift, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
 
 const cfg = makeConfig();
@@ -115,9 +113,9 @@ describe('barrier between fast opposing lanes', () => {
     expect(risks(plan)).toEqual([]);
   });
 
+  // Every career job's reference plans are checked in contracts.test.ts.
   it('none of the other reference plans need it', () => {
     for (const make of [level01Example, level01Staged, level01TwoPhase, level01PavedShift]) expect(ruleProblems(level01, make())).toEqual([]);
-    for (const job of JOBS) for (const p of JOB_PLANS[job.id] ?? []) expect(ruleProblems(job.level, p.plan()), p.name).toEqual([]);
   });
 });
 

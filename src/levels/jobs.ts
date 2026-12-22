@@ -1,65 +1,62 @@
-import { makeKit } from '../core/career/kit';
+import type { Catalogue, Offer } from '../core/career/contracts';
+import { makeKit, type Kit } from '../core/career/kit';
 import type { Job } from '../core/career/money';
-import { jobNight, jobPipes, jobRisk, jobSqueeze } from './careerLevels';
-import { level01 } from './level01';
+import type { Level } from '../core/model/level';
+import { EAST_WEST, KIND_INFO, NORTH_SOUTH, jobLevel, type JobKind, type JobSpec } from './careerLevels';
+import { dressing } from './names';
+import versions from './variants.json';
 
 /**
- * The jobs on the career's job board, in the order they unlock. Each job's
- * recommended kit is what a known 3-star plan uses; tests/kit.test.ts checks it
- * against that plan (the plans live with the tests, so the game does not ship
- * its answers).
+ * The jobs behind the career's contracts. A variant is one version of a kind of
+ * job, with star limits and required equipment worked out by simulating known good
+ * plans (scripts/makeJobs.ts). A contract on the board is a variant with a random
+ * road, town and pay (names.ts), so the same work rarely looks the same twice.
  */
-export const JOBS: Job[] = [
-  {
-    id: 'pipe-repair',
-    title: 'Pipe repair',
-    teaser: 'Lay drainage pipes under a quiet highway, one lane at a time. Your starting kit is enough.',
-    level: jobPipes,
-    unlockStars: 0,
-    payMargin: 0.15,
-    // Three-star reference plan: pipesTapers in tests/fixtures/jobPlans.ts.
-    recommendedKit: makeKit({ cone: 34 }),
-  },
-  {
-    id: 'night-resurface',
-    title: 'Resurface at night',
-    teaser: 'Resurface a busy highway. Close a lane by day and traffic backs up for miles; nights are quiet.',
-    level: jobNight,
-    unlockStars: 1,
-    payMargin: 0.15,
-    // Three-star reference plan: nightOne in tests/fixtures/jobPlans.ts.
-    recommendedKit: makeKit({ cone: 368, lightTowers: 1 }),
-  },
-  {
-    id: 'add-lane',
-    title: 'Add a lane',
-    teaser: 'Widen a busy four-lane highway to six lanes while keeping the traffic moving.',
-    level: level01,
-    unlockStars: 3,
-    payMargin: 0.15,
-    // Three-star reference plan: level01TwoPhase in tests/fixtures/level01Plans.ts.
-    recommendedKit: makeKit({ cone: 600, lightTowers: 1, lineTruck: 1 }),
-  },
-  {
-    id: 'tight-squeeze',
-    title: 'Tight squeeze',
-    teaser: 'Rebuild the inside lanes of a freeway that is busy day and night. There is no room for a closure, so make some.',
-    level: jobSqueeze,
-    unlockStars: 5,
-    payMargin: 0.15,
-    // Three-star reference plan: squeezePaved in tests/fixtures/jobPlans.ts.
-    recommendedKit: makeKit({ cone: 172, paver: 1, lineTruck: 1 }),
-  },
-  {
-    id: 'workers-at-risk',
-    title: 'Workers at risk',
-    teaser: 'Replace the guardrail beside 70 mph traffic. Every car that speeds past unprotected workers costs you.',
-    level: jobRisk,
-    unlockStars: 7,
-    payMargin: 0.15,
-    // Three-star reference plan: riskBarrier in tests/fixtures/jobPlans.ts.
-    recommendedKit: makeKit({ barrier: 94 }),
-  },
-];
 
-export const jobById = (id: string | null): Job | undefined => JOBS.find((j) => j.id === id);
+export interface Variant {
+  id: string;
+  spec: JobSpec;
+  starCosts: [number, number, number];
+  /** What the 3-star reference plan uses; the contract requires all of it. */
+  kit: Partial<Kit>;
+}
+
+export const VARIANTS = versions as unknown as Variant[];
+
+const byId = new Map(VARIANTS.map((v) => [v.id, v]));
+export const variantById = (id: string | null): Variant | undefined => (id === null ? undefined : byId.get(id));
+
+/** What the board rules draw contracts from. */
+export const CATALOGUE: Catalogue = {
+  variants: VARIANTS.map((v) => ({ id: v.id, kind: v.spec.kind, kit: makeKit(v.kit) })),
+  dress: (v, rng) => dressing((byId.get(v.id) as Variant).spec.mph, rng),
+};
+
+/** A version's level with no road name, for scripts and tests. */
+export const variantLevel = (v: Variant): Level => jobLevel(v.id, v.spec, v.starCosts);
+
+/** A job as the game's screens use it: a contract, plus the level it is about. */
+export interface ContractJob extends Job {
+  kind: JobKind;
+  /** "Pipe repair" */
+  work: string;
+  teaser: string;
+  spec: JobSpec;
+  offer: Offer;
+}
+
+/** The job a contract is for, or undefined if its version is no longer in the game. */
+export function contractJob(offer: Offer): ContractJob | undefined {
+  const v = byId.get(offer.variant);
+  if (!v) return undefined;
+  const { title: work, teaser } = KIND_INFO[v.spec.kind];
+  const title = `${offer.route}: ${work} near ${offer.place}`;
+  const level = jobLevel(v.id, v.spec, v.starCosts, title, offer.northSouth ? NORTH_SOUTH : EAST_WEST);
+  return { id: offer.id, title, kind: v.spec.kind, work, teaser, spec: v.spec, offer, level, payMargin: offer.margin, requiredKit: makeKit(v.kit) };
+}
+
+/** The job for a contract id on this board. */
+export function jobOnBoard(board: Offer[], id: string | null): ContractJob | undefined {
+  const offer = board.find((o) => o.id === id);
+  return offer && contractJob(offer);
+}

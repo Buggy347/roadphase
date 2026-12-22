@@ -1,7 +1,7 @@
 import type { Level } from '../core/model/level';
 import type { Plan } from '../core/model/plan';
 import type { PhaseOutcome, PlanScore } from '../core/scoring/score';
-import { REPLAY_SHARE, type Settlement } from '../core/career/money';
+import type { PlayResult } from '../core/career/money';
 import { mToFt } from '../core/units';
 import { phaseColor } from '../render/colors';
 import { el, tip, tooltip } from '../ui/dom';
@@ -12,7 +12,8 @@ import type { PlayRun } from './play';
 const fmtFt = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
 const fmtLen = (m: number): string => (m <= 0 ? '–' : mToFt(m) >= 2640 ? `${(mToFt(m) / 5280).toFixed(2)} mi` : fmtFt(m));
 const fmtMoney = (n: number): string => `$${Math.round(n).toLocaleString()}`;
-const fmtK = (n: number): string => `$${Math.round(n / 1000)}k`;
+/** Star limits: to the nearest $100, so a limit of $30,500 does not read as $31k. */
+const fmtK = (n: number): string => `$${(Math.round(n / 100) / 10).toLocaleString()}k`;
 const fmtClock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 /** A share as a percentage, never rounded up to a certainty it isn't. */
 export const fmtShare = (x: number): string => `${x < 0.995 ? Math.min(99, Math.round(x * 100)) : 100}%`;
@@ -183,43 +184,44 @@ export function costTable(level: Level, costs: PlanScore['costs'], withTotal = f
   );
 }
 
-/** What a career play paid, or why it paid nothing, for the results card. */
-function payoutBox(r: Settlement): HTMLElement {
-  if (!r.paid) {
-    const why =
-      r.reason === 'failed'
-        ? 'The plan did not get the job done, so the client pays nothing. It cost you nothing either: change the plan and play again.'
-        : r.reason === 'noStars'
-          ? 'The job got done, but it cost more than the 1-star limit, so the client won\'t pay. It cost you nothing: try a cheaper plan.'
-          : `You were already paid for this exact plan. Change something to earn the replay pay (${Math.round(REPLAY_SHARE * 100)}% of the profit).`;
-    return el('div', { class: 'payout none' }, el('h3', {}, 'Not paid'), el('p', {}, why), el('p', { class: 'muted' }, `Bank: ${fmtMoney(r.bank)}`));
-  }
+/** What handing the contract in pays after this play, or why there is nothing to hand in yet. */
+function payoutBox(r: PlayResult): HTMLElement {
+  const why =
+    r.outcome === 'failed'
+      ? 'This plan did not get the job done, so the client would not pay for it. It cost you nothing: change the plan and play again.'
+      : r.outcome === 'noStars'
+        ? 'The job got done, but it cost more than the 1-star limit, so the client would not pay for it. It cost you nothing: try a cheaper plan.'
+        : r.outcome === 'notBest'
+          ? 'An earlier play did better, so that one still counts.'
+          : '';
+  if (!r.best || !r.payout) return el('div', { class: 'payout none' }, el('h3', {}, 'Nothing to hand in yet'), el('p', {}, why));
+  const p = r.payout;
   const line = (label: string, value: string, cls = ''): HTMLElement => el('tr', { class: cls }, el('th', {}, label), el('td', {}, value));
   const rows = [
-    line('Contract pay', fmtMoney(r.pay)),
-    line('Your plan cost', `− ${fmtMoney(r.cost)}`),
-    line('Profit', fmtMoney(r.profit)),
-    ...(r.replay ? [line(`Replay: ${Math.round(REPLAY_SHARE * 100)}% of the profit`, fmtMoney(r.profitPaid))] : []),
-    ...r.bonuses.map((b) => line(`${starsText(b.stars)} bonus (first time)`, `+ ${fmtMoney(b.amount)}`)),
-    line('Paid into your bank', fmtMoney(r.earned), 'total-row'),
+    line('Contract pay', fmtMoney(p.pay)),
+    line('Your plan cost', `− ${fmtMoney(p.cost)}`),
+    line('Profit', fmtMoney(p.profit)),
+    ...p.bonuses.map((b) => line(`${starsText(b.stars)} bonus`, `+ ${fmtMoney(b.amount)}`)),
+    line('Paid if you hand in now', fmtMoney(p.earned), 'total-row'),
   ];
   return el(
     'div',
     { class: 'payout' },
-    el('h3', {}, 'You got paid'),
+    el('h3', {}, r.outcome === 'newBest' ? 'Ready to hand in' : `Your best play still counts: ${starsText(r.best.stars)}`),
+    ...(why ? [el('p', {}, why)] : []),
     el('table', { class: 'facts' }, el('tbody', {}, ...rows)),
-    el('p', {}, `Bank now ${fmtMoney(r.bank)}`, r.newBest ? el('span', { class: 'muted' }, ' · a new best for this job') : ''),
+    el('p', { class: 'muted' }, 'A contract pays once. Hand it in now, or keep improving first: your best play is the one that counts.'),
   );
 }
 
-/** The results card shown over the road when a play finishes. In a career job it also shows what the play paid. */
+/** The results card shown over the road when a play finishes. In a career job it also shows what handing it in pays. */
 export function renderResults(
   level: Level,
   plan: Plan,
   score: PlanScore,
   best: { stars: number; total: number } | null,
-  actions: { back: () => void; again: () => void; jobs?: () => void },
-  settlement?: Settlement,
+  actions: { back: () => void; again: () => void; /** Career jobs with a play worth handing in. */ handIn?: () => void },
+  career?: PlayResult,
 ): HTMLElement {
   const [one, two, three] = level.scoring.starCosts;
   const title = score.passed ? (score.stars > 0 ? 'Project complete' : 'Project complete, but too costly for a star') : score.unassigned > 0 ? 'Project not finished' : 'Plan failed';
@@ -268,12 +270,12 @@ export function renderResults(
     ),
   );
 
-  const back = el('button', { class: 'btn' }, 'Back to planning');
+  const back = el('button', { class: 'btn' }, actions.handIn ? 'Keep improving' : 'Back to planning');
   back.addEventListener('click', actions.back);
   const again = el('button', { class: 'btn' }, 'Watch again');
   again.addEventListener('click', actions.again);
-  const jobs = el('button', { class: 'btn' }, 'Back to jobs');
-  if (actions.jobs) jobs.addEventListener('click', actions.jobs);
+  const handIn = el('button', { class: 'btn primary' }, `Hand in and get paid ${fmtMoney(career?.payout?.earned ?? 0)}`);
+  if (actions.handIn) handIn.addEventListener('click', actions.handIn);
 
   return el(
     'div',
@@ -281,13 +283,14 @@ export function renderResults(
     el('div', { class: `stars${score.passed ? '' : ' none'}` }, starsText(score.stars)),
     el('h2', {}, title),
     el('div', { class: 'total' }, fmtMoney(score.costs.total), el('span', { class: 'muted' }, ` total · ${plural(score.days, 'working day')}`)),
-    ...(settlement ? [payoutBox(settlement)] : []),
+    ...(career ? [payoutBox(career)] : []),
+    ...(actions.handIn ? [el('div', { class: 'row hand-in' }, handIn)] : []),
     costTable(level, score.costs),
     el('p', { class: 'muted' }, 'Hover a cost to see how it is worked out.'),
     el('p', { class: 'muted' }, `★ up to ${fmtK(one)} · ★★ up to ${fmtK(two)} · ★★★ up to ${fmtK(three)}. Delay is counted above what today's road already causes, for every vehicle on every working day.`),
     ...(score.problems.length ? [el('ul', { class: 'problems' }, ...score.problems.map((p) => el('li', {}, p)))] : []),
     score.outcomes.length ? table : el('p', {}, 'Nothing was played.'),
-    ...(best ? [el('p', { class: 'muted' }, `Your best on this ${settlement ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`)] : []),
-    el('div', { class: 'row' }, back, again, ...(actions.jobs ? [jobs] : [])),
+    ...(best ? [el('p', { class: 'muted' }, `Your best on this ${career ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`)] : []),
+    el('div', { class: 'row' }, back, again),
   );
 }

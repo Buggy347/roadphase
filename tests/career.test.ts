@@ -1,124 +1,112 @@
 import { describe, expect, it } from 'vitest';
+import { canTake, changeOffer, fillBoard } from '../src/core/career/contracts';
 import { KIT, kitPrice, kitShortfall, makeKit, startingKit } from '../src/core/career/kit';
 import {
-  REPLAY_SHARE,
   STARTING_MONEY,
   buy,
-  isUnlocked,
+  cantSell,
+  handIn,
   jobPay,
   newCareer,
+  offerOf,
   parseCareer,
-  progressOf,
-  reputation,
+  payout,
+  recordPlay,
   sell,
   sellPrice,
   serializeCareer,
-  settlePlay,
   starBonus,
   type CareerSave,
-  type Job,
   type PlayScore,
 } from '../src/core/career/money';
-import { hasCareer, loadCareer, saveCareer } from '../src/career/careerStore';
-import { JOBS, jobById } from '../src/levels/jobs';
-import { level01 } from '../src/levels/level01';
+import { Rng } from '../src/core/sim/rng';
+import { hasCareer, loadCareer, resetCareer, saveCareer } from '../src/career/careerStore';
+import { JOB_KINDS } from '../src/levels/careerLevels';
+import { CATALOGUE, contractJob, jobOnBoard, type ContractJob } from '../src/levels/jobs';
 import { memoryStore } from '../src/platform/storage';
 
-const job = jobById('add-lane') as Job;
-const [ONE, TWO, THREE] = level01.scoring.starCosts;
+const career = (seed = 1): CareerSave => fillBoard(newCareer(), CATALOGUE, new Rng(seed));
+
+/** A career with one contract taken, and that contract's job. */
+function taken(seed = 1): { save: CareerSave; job: ContractJob } {
+  const save = career(seed);
+  const job = save.board.map((o) => contractJob(o)!).find((j) => canTake(j.requiredKit, save.owned))!;
+  return { save: changeOffer(save, job.id, { taken: true }), job };
+}
 
 /** A finished play's score with this many stars and this total cost. */
 const score = (stars: 0 | 1 | 2 | 3, total: number, passed = true): PlayScore => ({ passed, stars, costs: { total } });
 
-describe('pay', () => {
+describe('handing in', () => {
   it('starts a career with the starting money and kit', () => {
     const save = newCareer();
-    expect(save.bank).toBe(STARTING_MONEY);
-    expect(save.owned).toEqual(startingKit());
-    expect(save.jobs).toEqual({});
+    expect(save).toMatchObject({ bank: STARTING_MONEY, owned: startingKit(), stars: 0, done: 0, board: [] });
   });
 
-  it('pays the 1-star cost plus the margin, to the nearest $1,000', () => {
-    expect(jobPay(job)).toBe(Math.round((ONE * 1.15) / 1000) * 1000);
-    expect(jobPay(job) % 1000).toBe(0);
-    expect(jobPay(job)).toBeGreaterThan(ONE);
+  it("pays the 1-star cost plus the client's margin, to the nearest $1,000", () => {
+    const { job } = taken();
+    expect(jobPay(job)).toBe(Math.round((job.level.scoring.starCosts[0] * (1 + job.payMargin)) / 1000) * 1000);
+    expect(jobPay(job)).toBeGreaterThan(job.level.scoring.starCosts[0]);
   });
 
-  it('pays pay minus cost for a 1-star plan, with no bonus', () => {
-    const { save, result } = settlePlay(newCareer(), job, score(1, ONE - 5_000), 'plan A');
-    expect(result.paid).toBe(true);
-    expect(result.replay).toBe(false);
-    expect(result.profitPaid).toBe(jobPay(job) - (ONE - 5_000));
-    expect(result.bonus).toBe(0);
-    expect(save.bank).toBe(STARTING_MONEY + result.earned);
-    expect(progressOf(save, job.id)).toMatchObject({ bestStars: 1, bestCost: ONE - 5_000, bonusPaidUpTo: 1, plays: 1, paidPlays: 1 });
+  it('pays the pay minus the cost, plus a bonus for each star after the first', () => {
+    const { job } = taken();
+    const pay = jobPay(job);
+    expect(payout(job, { stars: 1, cost: 10_000 })).toMatchObject({ profit: pay - 10_000, bonuses: [], earned: pay - 10_000 });
+    expect(payout(job, { stars: 2, cost: 10_000 }).earned).toBe(pay - 10_000 + starBonus(job, 2));
+    expect(payout(job, { stars: 3, cost: 10_000 }).earned).toBe(pay - 10_000 + starBonus(job, 2) + starBonus(job, 3));
   });
 
-  it('pays both star bonuses when a job goes straight to 3 stars', () => {
-    const { result } = settlePlay(newCareer(), job, score(3, THREE - 1_000), 'plan A');
-    expect(result.bonuses).toEqual([
-      { stars: 2, amount: starBonus(job, 2) },
-      { stars: 3, amount: starBonus(job, 3) },
-    ]);
-    expect(starBonus(job, 2)).toBe(Math.round(jobPay(job) * 0.1));
-    expect(starBonus(job, 3)).toBe(Math.round(jobPay(job) * 0.25));
-    expect(result.earned).toBe(jobPay(job) - (THREE - 1_000) + starBonus(job, 2) + starBonus(job, 3));
-  });
+  it('a play pays nothing by itself; the contract remembers the best one', () => {
+    const { save, job } = taken();
+    const first = recordPlay(save, job, score(1, 30_000.4));
+    expect(first.result.outcome).toBe('newBest');
+    expect(first.save.bank).toBe(save.bank);
+    expect(offerOf(first.save, job.id)?.best).toEqual({ stars: 1, cost: 30_000 });
 
-  it('pays each star bonus once, and replays only a share of the profit', () => {
-    const first = settlePlay(newCareer(), job, score(2, TWO - 1_000), 'plan A');
-    expect(first.result.bonuses.map((b) => b.stars)).toEqual([2]);
-
-    const second = settlePlay(first.save, job, score(3, THREE - 2_000), 'plan B');
-    expect(second.result.replay).toBe(true);
-    expect(second.result.bonuses.map((b) => b.stars)).toEqual([3]);
-    expect(second.result.profitPaid).toBe(Math.round((jobPay(job) - (THREE - 2_000)) * REPLAY_SHARE));
-
-    const third = settlePlay(second.save, job, score(3, THREE - 3_000), 'plan C');
-    expect(third.result.bonuses).toEqual([]);
-    expect(third.result.earned).toBe(Math.round((jobPay(job) - (THREE - 3_000)) * REPLAY_SHARE));
-    expect(progressOf(third.save, job.id)).toMatchObject({ bestStars: 3, bestCost: THREE - 3_000, plays: 3, paidPlays: 3 });
-  });
-
-  it('pays nothing for a failed play, a 0-star play, or the same plan again', () => {
-    const start = newCareer();
-    for (const s of [score(0, ONE + 50_000, false), score(0, ONE + 50_000)]) {
-      const { save, result } = settlePlay(start, job, s, 'plan A');
-      expect(result.paid).toBe(false);
-      expect(result.reason).toBe(s.passed ? 'noStars' : 'failed');
-      expect(save.bank).toBe(start.bank);
-      expect(progressOf(save, job.id)).toMatchObject({ bestStars: 0, plays: 1, paidPlays: 0 });
+    const better = recordPlay(first.save, job, score(2, 28_000));
+    expect(better.result).toMatchObject({ outcome: 'newBest', best: { stars: 2, cost: 28_000 } });
+    // Fewer stars, the same stars for more, a failure and a plan that is too dear leave the best as it is.
+    for (const [s, outcome] of [
+      [score(1, 20_000), 'notBest'],
+      [score(2, 28_500), 'notBest'],
+      [score(0, 20_000, false), 'failed'],
+      [score(0, 900_000), 'noStars'],
+    ] as const) {
+      const r = recordPlay(better.save, job, s);
+      expect(r.result.outcome).toBe(outcome);
+      expect(r.result.payout).toEqual(payout(job, { stars: 2, cost: 28_000 }));
+      expect(offerOf(r.save, job.id)?.best).toEqual({ stars: 2, cost: 28_000 });
     }
-    const paid = settlePlay(start, job, score(2, TWO - 1_000), 'plan A');
-    const again = settlePlay(paid.save, job, score(2, TWO - 1_000), 'plan A');
-    expect(again.result).toMatchObject({ paid: false, reason: 'samePlan', earned: 0 });
-    expect(again.save.bank).toBe(paid.save.bank);
-    // Changing the plan earns the replay share again.
-    expect(settlePlay(again.save, job, score(2, TWO - 1_000), 'plan B').result.paid).toBe(true);
+    expect(recordPlay(better.save, job, score(2, 27_000)).result.outcome).toBe('newBest');
   });
 
-  it('does not change the save it was given', () => {
-    const start = newCareer();
-    const before = serializeCareer(start);
-    settlePlay(start, job, score(3, THREE - 1_000), 'plan A');
-    buy(start, 'cone', 10);
-    sell(start, 'cone', 10);
-    expect(serializeCareer(start)).toBe(before);
+  it('pays once for the best play, adds its stars, and turns the board over', () => {
+    const { save, job } = taken();
+    expect(handIn(save, job, CATALOGUE, new Rng(9))).toBeNull();
+    const played = recordPlay(save, job, score(2, 28_000)).save;
+    const before = serializeCareer(played);
+    const r = handIn(played, job, CATALOGUE, new Rng(9))!;
+    expect(serializeCareer(played)).toBe(before);
+    expect(r.paid).toEqual(payout(job, { stars: 2, cost: 28_000 }));
+    expect(r.save).toMatchObject({ bank: save.bank + r.paid.earned, stars: 2, done: 1, last: { title: job.title, stars: 2, earned: r.paid.earned } });
+    expect(offerOf(r.save, job.id)).toBeUndefined();
+    expect(r.save.board).toHaveLength(5);
+    expect(handIn(r.save, job, CATALOGUE, new Rng(9))).toBeNull();
   });
 });
 
 describe('the yard', () => {
   it('buys equipment, but never into debt', () => {
-    let save: CareerSave = { ...newCareer(), bank: 1_000 };
+    const save: CareerSave = { ...newCareer(), bank: 1_000 };
     const ok = buy(save, 'cone', 10);
     expect(ok.ok).toBe(true);
     expect(ok.save.bank).toBe(1_000 - 10 * KIT.cone.price);
     expect(ok.save.owned.cone).toBe(160);
-    save = ok.save;
-    const no = buy(save, 'lineTruck');
+    const no = buy(ok.save, 'lineTruck');
     expect(no.ok).toBe(false);
     expect(no.reason).toMatch(/need \$40,000/);
-    expect(no.save).toBe(save);
+    expect(no.save).toBe(ok.save);
   });
 
   it('sells one of each machine only', () => {
@@ -129,81 +117,117 @@ describe('the yard', () => {
     expect(buy(save, 'paver', 2).ok).toBe(false);
   });
 
-  it('buys back at half price, and only what you have', () => {
-    const save = newCareer();
+  it('buys back at half price, but never what a career starts with', () => {
+    const save = buy(newCareer(), 'cone', 50).save;
     const sold = sell(save, 'cone', 50);
     expect(sold.ok).toBe(true);
     expect(sellPrice('cone')).toBe(Math.round(KIT.cone.price / 2));
     expect(sold.save.bank).toBe(save.bank + 50 * sellPrice('cone'));
-    expect(sold.save.owned.cone).toBe(100);
-    expect(sell(save, 'lineTruck').ok).toBe(false);
-    expect(sell(save, 'cone', 151).ok).toBe(false);
+    expect(sold.save.owned.cone).toBe(150);
+    expect(sell(sold.save, 'cone', 1).reason).toMatch(/You keep the 150 cones you started with/);
+    expect(sell(save, 'cone', 51).ok).toBe(false);
+    expect(cantSell(save, 'warningSign')).toMatch(/started with/);
+    expect(sell(save, 'lineTruck').reason).toMatch(/don't have/);
   });
-
 });
 
 describe('no dead ends', () => {
-  it('the first job needs only the starting kit', () => {
-    expect(JOBS[0].unlockStars).toBe(0);
-    expect(kitPrice(kitShortfall(JOBS[0].recommendedKit, startingKit()))).toBe(0);
-  });
-
-  it('2-star plays of the earlier jobs unlock each job and pay for its recommended kit', () => {
-    // The least a 2-star play can pay: its plan costs right at the 2-star limit. A first paid play keeps all
-    // the profit and gets the 2-star bonus. Buying each job's recommended kit (kit carries over between jobs).
-    let bank = STARTING_MONEY;
-    let stars = 0;
-    let owned = startingKit();
-    for (const j of JOBS) {
-      expect(stars, `${j.id} needs ${j.unlockStars} stars`).toBeGreaterThanOrEqual(j.unlockStars);
-      const missing = kitShortfall(j.recommendedKit, owned);
-      bank -= kitPrice(missing);
-      expect(bank, `can't afford ${j.id}'s kit`).toBeGreaterThanOrEqual(0);
-      owned = Object.fromEntries(Object.entries(owned).map(([id, n]) => [id, n + missing[id as keyof typeof missing]])) as typeof owned;
-      const twoStarCost = j.level.scoring.starCosts[1];
-      const { result } = settlePlay(newCareer(), j, score(2, twoStarCost), 'plan');
-      expect(result.paid).toBe(true);
-      expect(result.earned).toBe(jobPay(j) - twoStarCost + starBonus(j, 2));
-      bank += result.earned;
-      stars += 2;
+  /**
+   * A cautious player: always hands in a play that only just earns 2 stars, takes the best-paying contract
+   * they can, and buys the kit for the cheapest one they can't yet.
+   */
+  function careerOf(seed: number, jobs: number): { kinds: Set<string>; save: CareerSave } {
+    const rng = new Rng(seed);
+    let save = fillBoard(newCareer(), CATALOGUE, rng);
+    const kinds = new Set<string>();
+    for (let n = 0; n < jobs; n++) {
+      const board = save.board.map((o) => contractJob(o)!);
+      const wanted = board
+        .map((j) => ({ j, missing: kitShortfall(j.requiredKit, save.owned) }))
+        .filter((x) => kitPrice(x.missing) > 0 && !kinds.has(x.j.kind))
+        .sort((a, b) => kitPrice(a.missing) - kitPrice(b.missing))[0];
+      if (wanted && kitPrice(wanted.missing) <= save.bank) for (const [id, k] of Object.entries(wanted.missing)) if (k > 0) save = buy(save, id as 'cone', k).save;
+      const can = board.filter((j) => canTake(j.requiredKit, save.owned)).sort((a, b) => Number(kinds.has(a.kind)) - Number(kinds.has(b.kind)));
+      expect(can.length, `seed ${seed}, job ${n}: nothing to take`).toBeGreaterThan(0);
+      const job = can[0];
+      kinds.add(job.kind);
+      save = recordPlay(changeOffer(save, job.id, { taken: true }), job, score(2, job.level.scoring.starCosts[1])).save;
+      const bank = save.bank;
+      save = handIn(save, job, CATALOGUE, rng)!.save;
+      expect(save.bank).toBeGreaterThan(bank);
     }
-  });
-});
+    return { kinds, save };
+  }
 
-describe('reputation and unlocks', () => {
-  it('adds up the best stars of every job, and unlocks jobs by it', () => {
-    const save: CareerSave = { ...newCareer(), jobs: { a: { bestStars: 2, bestCost: 1, bonusPaidUpTo: 2, plays: 3, paidPlays: 1 }, b: { bestStars: 3, bestCost: 1, bonusPaidUpTo: 3, plays: 1, paidPlays: 1 } } };
-    expect(reputation(save)).toBe(5);
-    expect(isUnlocked(save, { ...job, unlockStars: 5 })).toBe(true);
-    expect(isUnlocked(save, { ...job, unlockStars: 6 })).toBe(false);
-    expect(JOBS[0].unlockStars).toBe(0);
+  it('2-star plays can pay their way to every kind of job, in any career', () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const { kinds, save } = careerOf(seed, 25);
+      expect([...kinds].sort(), `seed ${seed}`).toEqual([...JOB_KINDS].sort());
+      expect(save).toMatchObject({ done: 25, stars: 50 });
+    }
   });
 });
 
 describe('the save', () => {
-  it('survives being stored and read back', () => {
+  it('survives being stored and read back, with its contracts', () => {
     const storage = memoryStore();
     expect(hasCareer(storage)).toBe(false);
-    const played = settlePlay(buy(newCareer(), 'lightTowers').save, job, score(2, TWO - 1_000), 'plan A').save;
+    const { save, job } = taken();
+    const played = recordPlay(buy(save, 'lightTowers').save, job, score(2, 28_000)).save;
     saveCareer(storage, played);
     expect(hasCareer(storage)).toBe(true);
     expect(loadCareer(storage)).toEqual(played);
+    expect(jobOnBoard(loadCareer(storage).board, job.id)?.title).toBe(job.title);
+    const after = handIn(played, job, CATALOGUE, new Rng(4))!.save;
+    saveCareer(storage, after);
+    expect(loadCareer(storage)).toEqual(after);
   });
 
   it('starts a fresh career when there is no save or it is damaged', () => {
     const storage = memoryStore();
-    expect(loadCareer(storage)).toEqual(newCareer());
-    for (const bad of ['not json', '{}', JSON.stringify({ ...newCareer(), bank: -5 }), JSON.stringify({ ...newCareer(), owned: { ...startingKit(), paver: 2 } }), JSON.stringify({ ...newCareer(), jobs: { x: { bestStars: 4 } } })]) {
+    expect(loadCareer(storage, new Rng(1))).toEqual(career(1));
+    // Looking does not start a career.
+    expect(hasCareer(storage)).toBe(false);
+    for (const bad of ['not json', '{}', JSON.stringify({ ...newCareer(), bank: -5 }), JSON.stringify({ ...newCareer(), owned: { ...startingKit(), paver: 2 } }), JSON.stringify({ ...newCareer(), stars: 'many' }), JSON.stringify({ ...newCareer(), version: 99 })]) {
       expect(parseCareer(bad)).toBeNull();
       storage.set('career', bad);
-      expect(loadCareer(storage)).toEqual(newCareer());
+      expect(loadCareer(storage, new Rng(1))).toEqual(career(1));
     }
   });
 
+  it('keeps the money, equipment and stars of a career from before contracts were random', () => {
+    const storage = memoryStore();
+    const progress = (bestStars: number) => ({ bestStars, bestCost: bestStars ? 1 : null, bonusPaidUpTo: bestStars, plays: 3, paidPlays: 1 });
+    storage.set('career', JSON.stringify({ version: 1, bank: 81_234, owned: makeKit({ cone: 100, lightTowers: 1 }), jobs: { 'pipe-repair': progress(3), 'night-resurface': progress(2), 'add-lane': progress(0) } }));
+    const save = loadCareer(storage);
+    // It had sold some of the cones it started with: it gets those back.
+    expect(save).toMatchObject({ version: 2, bank: 81_234, owned: makeKit({ cone: 150, warningSign: 2, lightTowers: 1 }), stars: 5, done: 2 });
+    expect(save.board).toHaveLength(5);
+    // The new contracts are kept, not rolled again at every look.
+    expect(loadCareer(storage)).toEqual(save);
+  });
+
+  it('drops a damaged contract and fills its place, keeping the rest', () => {
+    const storage = memoryStore();
+    const save = career(2);
+    storage.set('career', JSON.stringify({ ...save, board: [{ id: 'broken' }, ...save.board.slice(1)] }));
+    const back = loadCareer(storage);
+    expect(back.board).toHaveLength(5);
+    expect(back.board.slice(0, 4)).toEqual(save.board.slice(1));
+  });
+
+  it('starting again gives new contracts', () => {
+    const storage = memoryStore();
+    saveCareer(storage, career(1));
+    const again = resetCareer(storage, new Rng(77));
+    expect(again.bank).toBe(STARTING_MONEY);
+    expect(loadCareer(storage)).toEqual(again);
+    expect(again.board).not.toEqual(career(1).board);
+  });
+
   it('reads saves made before an item was added to the yard, with none of it', () => {
-    const save = newCareer();
-    const old = JSON.parse(serializeCareer(save)) as { owned: Record<string, number> };
+    const old = JSON.parse(serializeCareer(newCareer())) as { owned: Record<string, number> };
     delete old.owned.arrowBoard;
-    expect(parseCareer(JSON.stringify(old))?.owned).toEqual({ ...makeKit(save.owned), arrowBoard: 0 });
+    expect(parseCareer(JSON.stringify(old))?.owned).toEqual(startingKit());
   });
 });

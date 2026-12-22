@@ -2,7 +2,7 @@ import type { Plan } from '../../src/core/model/plan';
 import { groundAt, pavePolygonsUnderLane } from '../../src/core/model/paving';
 import { rectPolygon } from '../../src/core/geometry/polygon';
 import { level01 } from '../../src/levels/level01';
-import { level01Example, pipePhase } from '../../src/levels/level01Example';
+import { LEVEL01_PLACE, level01Example, pipePhase, type WidenPlace } from '../../src/levels/level01Example';
 
 /**
  * Reference plans for level 1, used to calibrate and check the star
@@ -14,7 +14,7 @@ import { level01Example, pipePhase } from '../../src/levels/level01Example';
  *
  * Each also puts the outside pipe halves and the lane lines in with the tie-ins
  * (that lane is closed anyway) and digs the inside pipe halves in a night phase.
- * See tests/score.test.ts for the totals.
+ * See tests/score.test.ts for the totals. These three fit any "Add a lane" job (see WidenPlace).
  */
 
 export { level01Example };
@@ -50,32 +50,35 @@ function tieInControl(stations: [number, number, number, number], outer: number,
   };
 }
 
-export function level01Staged(): Plan {
-  const plan = level01Example();
-  plan.splits = [700, 1900];
+export function level01Staged(place: WidenPlace = LEVEL01_PLACE): Plan {
+  const { sMin, sMax } = place.on;
+  const plan = level01Example(place);
+  const [a, b] = [sMin + 150, sMax - 150];
+  plan.splits = [a, b];
   const all = (item: string): string[] => [0, 1, 2].map((i) => `${item}@${i}`);
   plan.phases[0].workZoneIds = [...all('eb-widen'), ...all('wb-widen')];
   plan.phases[1] = {
     id: 'phase-2',
     name: 'Phase 2',
-    workZoneIds: ['eb-tiein@1', 'wb-tiein@1', 'eb-pipe-out@1', 'wb-pipe-out@1'],
-    control: tieInControl([550, 700, 1900, 2050], 16.6, 8.4, 700, 1900),
+    workZoneIds: ['eb-tiein@1', 'wb-tiein@1', ...(place.pipeAt === null ? [] : ['eb-pipe-out@1', 'wb-pipe-out@1'])],
+    control: tieInControl([sMin, a, b, sMax], 16.6, 8.4, a, b),
   };
   plan.phases[2] = {
     id: 'phase-3',
     name: 'Phase 3',
     workZoneIds: ['eb-tiein@0', 'eb-tiein@2', 'wb-tiein@0', 'wb-tiein@2', ...all('eb-lines'), ...all('wb-lines')],
-    control: level01Example().phases[1].control,
+    control: level01Example(place).phases[1].control,
   };
-  plan.phases.push(pipePhase('phase-4', 'Phase 4', ['eb-pipe-in@1', 'wb-pipe-in@1']));
+  if (place.pipeAt !== null) plan.phases.push(pipePhase('phase-4', 'Phase 4', ['eb-pipe-in@1', 'wb-pipe-in@1'], place.pipeAt));
   return plan;
 }
 
-export function level01TwoPhase(): Plan {
-  const plan = level01Example();
+export function level01TwoPhase(place: WidenPlace = LEVEL01_PLACE): Plan {
+  const { sMin, sMax } = place.on;
+  const plan = level01Example(place);
   // The outside lane leaves its line before the project and squeezes past the
   // tie-in on the shoulder edge until the new pavement starts.
-  plan.phases[1].control = tieInControl([350, 540, 2060, 2250], 16.4, 8.4, 550, 2050);
+  plan.phases[1].control = tieInControl([sMin - 200, sMin - 10, sMax + 10, sMax + 200], 16.4, 8.4, sMin, sMax);
   return plan;
 }
 

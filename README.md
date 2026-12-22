@@ -14,7 +14,8 @@ npm run sim -- closure-cones --eb 2600 --seed 3
 npm run inspect -- crossover --t 400
 npm run score      # score the reference plans exactly as the Play button does
 npm run score -- my-plan.json   # ...or a plan saved from the game
-npm run score -- --job pipe-repair   # a career job's reference plans (add a file name for your own plan of that job)
+npm run score -- --job pipes-05   # a career job's reference plans (add a file name for your own plan of that job)
+npm run make-jobs  # re-price the versions career contracts are drawn from (see Contractor career)
 npm run build      # type-checks (including a DOM-free check of src/core) and builds to dist/
 ```
 
@@ -23,46 +24,57 @@ Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
 ## Contractor career
 
 The game opens on a **start screen** (`/`) where you pick **Career** (start or continue) or **Free play**, with a link
-to the traffic sandbox. The career design is in `docs/career-plan.md`; steps 1–5 are built.
+to the traffic sandbox. The career design is in `docs/career-plan.md`; steps 1–5 and random contracts are built.
 
-The jobs, in the order they unlock (each teaches one idea and needs one new purchase):
+Contracts are random and none is ever locked: you can take any contract you own the equipment for. There are five
+kinds of work, each with many versions (`src/levels/variants.json`), and every contract dresses its version up with a
+random road ("Interstate 47"), town and pay (`src/levels/names.ts`):
 
-| Job | Unlocks at | What it teaches | New equipment |
+| Kind | What varies | What it teaches | Equipment |
 |---|---|---|---|
-| Pipe repair (`pipe-repair`) | 0 stars | phases and cone tapers on a quiet road | none (starting kit) |
-| Resurface at night (`night-resurface`) | 1 star | a day closure on a busy road queues for miles; nights are empty | light towers |
-| Add a lane (`add-lane`, level 1) | 3 stars | shift lanes instead of closing them | line painting truck |
-| Tight squeeze (`tight-squeeze`) | 5 stars | busy day and night, no shoulder: make room with temporary paving | paving machine |
-| Workers at risk (`workers-at-risk`) | 7 stars | 70 mph traffic beside the workers; the contract charges for exposure | concrete barrier |
+| `pipes`: Pipe repair | where, one or two pipes, one or both sides, traffic, speed, set-up price | phases and cone tapers on a quiet road | cones (the starting kit is enough) |
+| `resurface`: Resurfacing | length, inside or outside lane, one or both sides, traffic, speed | a day closure on a busy road queues for miles; nights are empty | light towers, cones |
+| `widen`: Add a lane | length, with or without a drainage pipe, traffic, speed | shift lanes instead of closing them | line painting truck, cones |
+| `squeeze`: Rebuild inside lanes | length, traffic, how busy nights are, speed | busy day and night, no shoulder: make room with temporary paving | paving machine, line truck, cones |
+| `guardrail`: Replace guardrail | length, one or both sides, traffic, speed, work rate | fast traffic beside the workers; the contract charges for exposure | concrete barrier |
 
-Each job is a variant of level 1's straight highway (`src/levels/careerLevels.ts`) with its own work, traffic,
-prices and star targets, calibrated on reference plans in `tests/fixtures/jobPlans.ts` (`tests/jobs.test.ts` checks
-the 3-star plan and the plan that shows the lesson).
+Each version is level 1's straight highway with its own work, traffic and prices (`src/levels/careerLevels.ts`). Its
+star limits and required equipment come from simulating the kind's reference plans on it (`tests/fixtures/jobPlans.ts`):
 
-- **Job board** (`/?career=1`): your bank balance and reputation (best stars of every job added up), a card per job
-  (pay, best stars, or the stars needed to unlock it), the yard, "← Menu" back to the start screen, and "Start a new
-  career".
-- **Contract screen** (`/?contract=add-lane`): the brief, the pay, the three star targets with their bonuses, and the
-  recommended equipment, each line green if you own enough and red if you don't, with the price of what is missing.
-  You can take the job either way.
-- **Yard** (`/?yard=1`): buy equipment (never into debt; one of each machine) and sell it back for half price.
-- **In a career job** (`/?job=add-lane`) you can only use what you own. A plan needs, of each item, the most any one
+```
+npm run make-jobs                  # re-price every version, and top up to 24 of each kind
+npm run make-jobs -- --check       # say what would change, without writing (about 10 minutes)
+npm run make-jobs -- --kind pipes  # just one kind
+```
+
+Run it after changing how traffic behaves or what things cost. Versions keep their settings and ids; only the prices
+move. `tests/stars/` re-simulates two versions of each kind, and `tests/contracts.test.ts` checks all of them quickly.
+
+- **Job board** (`/?career=1`): your bank balance and reputation (the stars of every contract handed in), five random
+  contracts, the yard, "← Menu" back to the start screen, and "Start a new career". Each card says whether you can take
+  it, or what is missing and what that costs. There is always at least one you can take, and at most two of a kind.
+- **Contract screen** (`/?contract=<id>`, from the board): the brief, the pay, the three star limits with their
+  bonuses, and the required equipment, each line green if you own enough and red if you don't. "Take the job" works
+  once every line is green. A contract you have taken stays on the board until you hand it in.
+- **Yard** (`/?yard=1`): buy equipment (never into debt; one of each machine) and sell it back for half price. What
+  you started with can't be sold, so a career can't get stuck.
+- **In a career job** (`/?job=<id>`, once taken) you can only use what you own. A plan needs, of each item, the most any one
   phase with work uses (cones and drums: one per 10 m of line; barrier: one 6 m section per 6 m; signs and arrow boards
   by count). The Cones and Signs options bars show "This phase: Cones 324 / 150", red when over; the Phases tab lists
   what the whole plan needs. You can sketch with more than you own, but Play is refused until you own it. Night and
   round-the-clock work need light towers, the Lanes tool needs the line painting truck, and the Pave tool and
   "Pave under" need the paving machine; without them they are greyed out and say what to buy.
-- **Getting paid**: pay (the 1-star cost limit plus 15%) minus the plan's total cost, plus a star bonus the first
-  time each star level is reached (+10% of pay at 2 stars, +25% at 3). Later plays of the same job pay 25% of the
-  profit. A failed play, a plan too costly for a star, or the exact plan already paid for earns nothing and costs
-  nothing. The results card shows the sums.
+- **Getting paid**: play as often as you like; the contract remembers your best play. **Hand in** (on the results card,
+  and in the Phases tab) pays for that one: the pay (the 1-star cost limit plus 10 to 25%, depending on the client)
+  minus the plan's total cost, plus a bonus for stars (+10% of pay at 2 stars, another +25% at 3). A contract pays once.
+  Then it leaves the board, one or two contracts you have not taken expire, and new ones come in. A play that fails, or
+  costs too much for a star, costs nothing.
 - **Free play** (`/?free=1`) is the puzzle as before: everything unlocked, no money. It keeps its own plan, and its
   "← Menu" button goes back to the start screen (a career job's "← Jobs" goes to the job board). Any of the editor's
   URL options below (for example `/?tool=pave&example=1&play=1`) also open free play.
-- Prices, pay and bonuses are in `src/core/career/kit.ts` and `src/core/career/money.ts`; jobs in `src/levels/jobs.ts`.
-  A job's recommended equipment is what its 3-star reference plan uses, checked by `tests/kit.test.ts`.
-  `tests/career.test.ts` checks there is no dead end: 2-star plays of the earlier jobs always unlock the next job and
-  pay for its recommended equipment.
+- Prices are in `src/core/career/kit.ts`, pay and bonuses in `src/core/career/money.ts`, the board rules in
+  `src/core/career/contracts.ts`. `tests/career.test.ts` checks there is no dead end: 2-star plays can pay their way to
+  every kind of job.
 
 ## The editor (game page)
 

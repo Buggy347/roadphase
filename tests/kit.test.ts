@@ -3,9 +3,7 @@ import { KIT, kitNeeded, kitPrice, kitProblems, kitShortfall, makeKit, phaseKit,
 import type { ConeLine, Phase, Plan } from '../src/core/model/plan';
 import { emptyControl } from '../src/core/model/plan';
 import { rectPolygon } from '../src/core/geometry/polygon';
-import { JOBS } from '../src/levels/jobs';
 import { level01 } from '../src/levels/level01';
-import { nightOne, pipesTapers, riskBarrier, squeezePaved } from './fixtures/jobPlans';
 import { level01TwoPhase } from './fixtures/level01Plans';
 
 const line = (length: number, device?: ConeLine['device']): ConeLine => ({ a: { s: 600, d: 10.8 }, b: { s: 600 + length, d: 10.8 }, ...(device ? { device } : {}) });
@@ -104,31 +102,5 @@ describe('what you own', () => {
     ]);
     expect(kitProblems(level01, plan(phase('1', ['eb-widen@0'], { cones: [line(20, 'drum')] })), startingKit())).toEqual(['Phase 1 uses 2 drums but you own none. Buy 2 more in the yard, or use fewer.']);
     expect(kitProblems(level01, level01TwoPhase(), makeKit({ cone: 600, lightTowers: 1, lineTruck: 1 }))).toEqual([]);
-  });
-});
-
-/** Each job's 3-star reference plan (see tests/jobs.test.ts and tests/score.test.ts). */
-const THREE_STAR: Record<string, () => Plan> = {
-  'pipe-repair': pipesTapers,
-  'night-resurface': () => nightOne('night'),
-  'add-lane': level01TwoPhase,
-  'tight-squeeze': () => squeezePaved('day'),
-  'workers-at-risk': () => riskBarrier('day'),
-};
-
-describe('recommended kit on the contract', () => {
-  it.each(JOBS.map((j) => [j.id, j] as const))('%s: is exactly what the 3-star reference plan uses', (id, job) => {
-    // If this fails after a plan or price change, copy the "received" kit into src/levels/jobs.ts.
-    expect(THREE_STAR[id], `no 3-star reference plan listed for ${id}`).toBeDefined();
-    expect(job.recommendedKit).toEqual(kitNeeded(job.level, THREE_STAR[id]()));
-  });
-
-  it('each job needs one new machine or device the jobs before it did not', () => {
-    const seen = new Set<string>(['cone', 'warningSign']);
-    for (const job of JOBS) {
-      const fresh = Object.entries(job.recommendedKit).filter(([id, n]) => n > 0 && !seen.has(id)).map(([id]) => id);
-      if (job.unlockStars > 0) expect(fresh.length, `${job.id} adds nothing new`).toBeGreaterThan(0);
-      fresh.forEach((id) => seen.add(id));
-    }
   });
 });

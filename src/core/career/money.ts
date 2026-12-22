@@ -1,68 +1,60 @@
 import type { Level } from '../model/level';
+import type { Rng } from '../sim/rng';
+import { changeOffer, parseOffer, turnBoard, type BestPlay, type BoardState, type Catalogue, type Offer } from './contracts';
 import { KIT, KIT_ITEMS, startingKit, type Kit, type KitItemId } from './kit';
 
 /**
- * The contractor career's money: what a job pays, what a finished play earns,
- * buying and selling equipment, and the save that holds it all. Plain functions
- * that return a new save, so the rules are tested without a browser.
+ * The contractor career's money: what a contract pays, handing one in, buying
+ * and selling equipment, and the save that holds it all. Plain functions that
+ * return a new save, so the rules are tested without a browser.
  */
 
-/** A job on the job board: a level, plus what the contract pays and recommends. */
+/** A contract as the money rules see it: the level to plan, what it pays and what it requires. */
 export interface Job {
+  /** The contract's id (see Offer). */
   id: string;
   title: string;
-  /** One line for the job board. */
-  teaser: string;
   level: Level;
-  /** Total stars (across all jobs) needed before the job is offered. */
-  unlockStars: number;
   /** Pay = the 1-star cost plus this share of it. */
   payMargin: number;
-  /** What a known 3-star plan uses (a test checks it against the reference plan). */
-  recommendedKit: Kit;
+  /** What a known 3-star plan uses. You must own all of it to take the contract. */
+  requiredKit: Kit;
 }
 
-// First guesses, to be balanced once there are more jobs (docs/career-plan.md, step 6).
-/** Enough, for now, to buy everything "Add a lane" recommends: it is the only job. */
-export const STARTING_MONEY = 70_000;
-/** Plays after the first paid one earn this share of the profit. */
-export const REPLAY_SHARE = 0.25;
+/** Enough for light towers and the cones of a night job, so the first purchase is a real choice. */
+export const STARTING_MONEY = 25_000;
 /** Selling equipment back returns this share of its price. */
 export const SELL_BACK = 0.5;
-/** Paid once per job, as a share of the pay, the first time each star level is reached. */
+/** Added when a contract is handed in with this many stars, as a share of the pay. Three stars get both. */
 export const STAR_BONUS: Record<number, number> = { 2: 0.1, 3: 0.25 };
 
-export const CAREER_VERSION = 1;
+export const CAREER_VERSION = 2;
 
-export interface JobProgress {
-  bestStars: 0 | 1 | 2 | 3;
-  /** Total cost of the best paid play, or null before one. */
-  bestCost: number | null;
-  /** Star bonuses up to this star level have been paid. */
-  bonusPaidUpTo: number;
-  /** Finished plays, paid or not. */
-  plays: number;
-  paidPlays: number;
-  /** A fingerprint of the last paid plan, so playing it again pays nothing. */
-  lastPaidPlan?: string;
+export interface LastJob {
+  title: string;
+  stars: 1 | 2 | 3;
+  earned: number;
 }
 
-export interface CareerSave {
+export interface CareerSave extends BoardState {
   version: number;
   bank: number;
-  owned: Kit;
-  jobs: Record<string, JobProgress>;
+  /** Stars of every contract handed in, added up: your reputation. */
+  stars: number;
+  /** Contracts handed in. */
+  done: number;
+  /** The last contract handed in, for the job board. */
+  last?: LastJob;
 }
 
+/** A new career. The job board is empty: fillBoard puts contracts on it. */
 export function newCareer(): CareerSave {
-  return { version: CAREER_VERSION, bank: STARTING_MONEY, owned: startingKit(), jobs: {} };
+  return { version: CAREER_VERSION, bank: STARTING_MONEY, owned: startingKit(), stars: 0, done: 0, board: [], recent: [] };
 }
-
-export const newProgress = (): JobProgress => ({ bestStars: 0, bestCost: null, bonusPaidUpTo: 0, plays: 0, paidPlays: 0 });
-
-export const progressOf = (save: CareerSave, jobId: string): JobProgress => save.jobs[jobId] ?? newProgress();
 
 const copy = (save: CareerSave): CareerSave => JSON.parse(JSON.stringify(save)) as CareerSave;
+
+export const offerOf = (save: CareerSave, jobId: string): Offer | undefined => save.board.find((o) => o.id === jobId);
 
 /** What the job pays: the 1-star cost plus the margin, to the nearest $1,000. */
 export function jobPay(job: Job): number {
@@ -72,48 +64,25 @@ export function jobPay(job: Job): number {
 /** The star bonus for reaching a star level, in dollars. */
 export const starBonus = (job: Job, stars: number): number => Math.round(jobPay(job) * (STAR_BONUS[stars] ?? 0));
 
-/** Total stars across all jobs: your reputation. */
-export function reputation(save: CareerSave): number {
-  return Object.values(save.jobs).reduce((sum, p) => sum + p.bestStars, 0);
-}
-
-export const isUnlocked = (save: CareerSave, job: Job): boolean => reputation(save) >= job.unlockStars;
-
-/** A short fingerprint of a plan's JSON (53-bit hash, as hex). */
-export function planFingerprint(text: string): string {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761);
-    h2 = Math.imul(h2 ^ c, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
-}
-
-/** What a finished play earned, for the results card. */
-export interface Settlement {
-  paid: boolean;
-  /** Why nothing was paid. */
-  reason?: 'failed' | 'noStars' | 'samePlan';
+/** What handing a contract in pays. */
+export interface Payout {
   pay: number;
   /** The plan's total cost, from the score. */
   cost: number;
   /** pay - cost */
   profit: number;
-  /** A play after the first paid one, so it earns REPLAY_SHARE of the profit. */
-  replay: boolean;
-  profitPaid: number;
-  /** Star bonuses paid this time, by star level. */
   bonuses: { stars: number; amount: number }[];
   bonus: number;
   earned: number;
-  /** Bank balance after the play. */
-  bank: number;
-  /** This play beat the job's best (more stars, or the same stars for less). */
-  newBest: boolean;
+}
+
+/** What a play would pay if the contract were handed in with it. */
+export function payout(job: Job, play: BestPlay): Payout {
+  const pay = jobPay(job);
+  const profit = Math.max(0, pay - play.cost);
+  const bonuses = [2, 3].filter((s) => s <= play.stars).map((stars) => ({ stars, amount: starBonus(job, stars) }));
+  const bonus = bonuses.reduce((sum, b) => sum + b.amount, 0);
+  return { pay, cost: play.cost, profit, bonuses, bonus, earned: profit + bonus };
 }
 
 /** The parts of a score the career needs. */
@@ -123,42 +92,38 @@ export interface PlayScore {
   costs: { total: number };
 }
 
-/** Pay for a finished play: pay - plan cost (a share of it on replays), plus star bonuses not yet paid. */
-export function settlePlay(save: CareerSave, job: Job, score: PlayScore, planJson: string): { save: CareerSave; result: Settlement } {
-  const next = copy(save);
-  const prog: JobProgress = { ...progressOf(save, job.id) };
-  prog.plays++;
-  const pay = jobPay(job);
-  const cost = Math.round(score.costs.total);
-  const fingerprint = planFingerprint(planJson);
-  const base: Settlement = { paid: false, pay, cost, profit: pay - cost, replay: prog.paidPlays > 0, profitPaid: 0, bonuses: [], bonus: 0, earned: 0, bank: save.bank, newBest: false };
+/** What a finished play means for the contract, for the results card. */
+export interface PlayResult {
+  /** newBest: the contract would now pay for this play. notBest: it earned a star, but an earlier play is better. */
+  outcome: 'newBest' | 'notBest' | 'failed' | 'noStars';
+  /** The contract's best play so far, and what handing it in pays. Absent until a play earns a star. */
+  best?: BestPlay;
+  payout?: Payout;
+}
 
-  const reason: Settlement['reason'] = !score.passed ? 'failed' : score.stars === 0 ? 'noStars' : prog.lastPaidPlan === fingerprint ? 'samePlan' : undefined;
-  if (reason) {
-    next.jobs[job.id] = prog;
-    return { save: next, result: { ...base, reason } };
-  }
+/** More stars, or the same stars for less. */
+const beats = (a: BestPlay, b: BestPlay | undefined): boolean => !b || a.stars > b.stars || (a.stars === b.stars && a.cost < b.cost);
 
-  const profitPaid = Math.max(0, Math.round(base.replay ? base.profit * REPLAY_SHARE : base.profit));
-  const bonuses: { stars: number; amount: number }[] = [];
-  for (let s = prog.bonusPaidUpTo + 1; s <= score.stars; s++) {
-    const amount = starBonus(job, s);
-    if (amount > 0) bonuses.push({ stars: s, amount });
-  }
-  const bonus = bonuses.reduce((sum, b) => sum + b.amount, 0);
-  const earned = profitPaid + bonus;
+/** Note a finished play on its contract. Nothing is paid until the contract is handed in. */
+export function recordPlay(save: CareerSave, job: Job, score: PlayScore): { save: CareerSave; result: PlayResult } {
+  const before = offerOf(save, job.id)?.best;
+  const earned: BestPlay | null = score.passed && score.stars > 0 ? { stars: score.stars as 1 | 2 | 3, cost: Math.round(score.costs.total) } : null;
+  const isBest = earned !== null && beats(earned, before);
+  const best = isBest ? (earned as BestPlay) : before;
+  const outcome: PlayResult['outcome'] = !score.passed ? 'failed' : !earned ? 'noStars' : isBest ? 'newBest' : 'notBest';
+  return { save: isBest ? changeOffer(save, job.id, { best }) : save, result: { outcome, ...(best ? { best, payout: payout(job, best) } : {}) } };
+}
 
-  const newBest = score.stars > prog.bestStars || (score.stars === prog.bestStars && (prog.bestCost === null || cost < prog.bestCost));
-  if (newBest) {
-    prog.bestStars = score.stars;
-    prog.bestCost = cost;
-  }
-  prog.bonusPaidUpTo = Math.max(prog.bonusPaidUpTo, score.stars);
-  prog.paidPlays++;
-  prog.lastPaidPlan = fingerprint;
-  next.jobs[job.id] = prog;
-  next.bank = save.bank + earned;
-  return { save: next, result: { ...base, paid: true, profitPaid, bonuses, bonus, earned, bank: next.bank, newBest } };
+/**
+ * Hand a contract in: its best play is paid into the bank, once, and the job board turns over.
+ * Null if the contract is not on the board or has no play that earned a star.
+ */
+export function handIn(save: CareerSave, job: Job, cat: Catalogue, rng: Rng): { save: CareerSave; paid: Payout } | null {
+  const best = offerOf(save, job.id)?.best;
+  if (!best) return null;
+  const paid = payout(job, best);
+  const next = { ...copy(save), bank: save.bank + paid.earned, stars: save.stars + best.stars, done: save.done + 1, last: { title: job.title, stars: best.stars, earned: paid.earned } };
+  return { save: turnBoard(next, job.id, cat, rng), paid };
 }
 
 /** What selling one item back returns. */
@@ -172,6 +137,14 @@ export function cantBuy(save: CareerSave, item: KitItemId, n = 1): string | null
   return null;
 }
 
+/** Why n of an item can't be sold now, or null if it can. What a career starts with is kept, so there is always a job it can do. */
+export function cantSell(save: CareerSave, item: KitItemId, n = 1): string | null {
+  const k = KIT[item];
+  if (save.owned[item] < n) return `You don't have ${n} to sell.`;
+  if (save.owned[item] - n < k.start) return `You keep the ${k.start} ${k.many} you started with, so there is always a job you can take.`;
+  return null;
+}
+
 /** Buy n of an item. Refused (save unchanged) if you can't afford it or already have the machine. */
 export function buy(save: CareerSave, item: KitItemId, n = 1): { ok: boolean; save: CareerSave; reason?: string } {
   const reason = n > 0 ? cantBuy(save, item, n) : 'Nothing to buy.';
@@ -182,9 +155,10 @@ export function buy(save: CareerSave, item: KitItemId, n = 1): { ok: boolean; sa
   return { ok: true, save: next };
 }
 
-/** Sell n of an item back for SELL_BACK of its price. Refused if you don't have that many. */
+/** Sell n of an item back for SELL_BACK of its price. Refused if you don't have that many to spare. */
 export function sell(save: CareerSave, item: KitItemId, n = 1): { ok: boolean; save: CareerSave; reason?: string } {
-  if (n <= 0 || save.owned[item] < n) return { ok: false, save, reason: `You don't have ${n} to sell.` };
+  const reason = n > 0 ? cantSell(save, item, n) : 'Nothing to sell.';
+  if (reason) return { ok: false, save, reason };
   const next = copy(save);
   next.owned[item] -= n;
   next.bank += sellPrice(item) * n;
@@ -197,18 +171,38 @@ export const serializeCareer = (save: CareerSave): string => JSON.stringify(save
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const isStars = (v: unknown): v is 1 | 2 | 3 => v === 1 || v === 2 || v === 3;
 
-function parseProgress(v: unknown): JobProgress | null {
+function parseOwned(v: unknown): Kit | null {
   if (!isObj(v)) return null;
-  const { bestStars, bestCost, bonusPaidUpTo, plays, paidPlays, lastPaidPlan } = v;
-  if (bestStars !== 0 && bestStars !== 1 && bestStars !== 2 && bestStars !== 3) return null;
-  if (bestCost !== null && !(typeof bestCost === 'number' && Number.isFinite(bestCost))) return null;
-  if (!isCount(bonusPaidUpTo) || bonusPaidUpTo > 3 || !isCount(plays) || !isCount(paidPlays)) return null;
-  if (lastPaidPlan !== undefined && typeof lastPaidPlan !== 'string') return null;
-  return { bestStars, bestCost, bonusPaidUpTo, plays, paidPlays, ...(lastPaidPlan !== undefined ? { lastPaidPlan } : {}) };
+  const owned = {} as Kit;
+  for (const id of KIT_ITEMS) {
+    // Equipment added to the game after the save was made starts at none.
+    const n = v[id] ?? 0;
+    if (!isCount(n) || (KIT[id].kind === 'machine' && n > 1)) return null;
+    // Older careers could sell what they started with: give it back.
+    owned[id] = Math.max(n, KIT[id].start);
+  }
+  return owned;
 }
 
-/** Read a saved career, checking every field. Returns null if anything is wrong. */
+/** Stars and finished jobs from a version 1 save, where jobs were a fixed list, each with its best stars. */
+function oldTotals(jobs: unknown): { stars: number; done: number } | null {
+  if (!isObj(jobs)) return null;
+  let stars = 0;
+  let done = 0;
+  for (const p of Object.values(jobs)) {
+    if (!isObj(p) || !isCount(p.bestStars) || p.bestStars > 3) return null;
+    stars += p.bestStars;
+    if (p.bestStars > 0) done++;
+  }
+  return { stars, done };
+}
+
+/**
+ * Read a saved career, checking every field. Returns null if anything is wrong. A career from before
+ * contracts were random keeps its money, equipment and stars; its board is empty until fillBoard.
+ */
 export function parseCareer(text: string): CareerSave | null {
   let raw: unknown;
   try {
@@ -216,21 +210,20 @@ export function parseCareer(text: string): CareerSave | null {
   } catch {
     return null;
   }
-  if (!isObj(raw) || raw.version !== CAREER_VERSION) return null;
+  if (!isObj(raw)) return null;
   if (typeof raw.bank !== 'number' || !Number.isFinite(raw.bank) || raw.bank < 0) return null;
-  if (!isObj(raw.owned) || !isObj(raw.jobs)) return null;
-  const owned = {} as Kit;
-  for (const id of KIT_ITEMS) {
-    // Equipment added to the game after the save was made starts at none.
-    const n = raw.owned[id] ?? 0;
-    if (!isCount(n) || (KIT[id].kind === 'machine' && n > 1)) return null;
-    owned[id] = n;
+  const owned = parseOwned(raw.owned);
+  if (!owned) return null;
+  const base = { version: CAREER_VERSION, bank: raw.bank, owned };
+  if (raw.version === 1) {
+    const totals = oldTotals(raw.jobs);
+    return totals && { ...base, ...totals, board: [], recent: [] };
   }
-  const jobs: Record<string, JobProgress> = {};
-  for (const [id, v] of Object.entries(raw.jobs)) {
-    const p = parseProgress(v);
-    if (!p) return null;
-    jobs[id] = p;
-  }
-  return { version: CAREER_VERSION, bank: raw.bank, owned, jobs };
+  if (raw.version !== CAREER_VERSION || !isCount(raw.stars) || !isCount(raw.done)) return null;
+  if (!Array.isArray(raw.board) || !Array.isArray(raw.recent) || !raw.recent.every((r) => typeof r === 'string')) return null;
+  // A damaged contract is dropped (the board fills up again), not the whole career.
+  const board = raw.board.map(parseOffer).filter((o): o is Offer => o !== null);
+  const l = raw.last;
+  const last = isObj(l) && typeof l.title === 'string' && isStars(l.stars) && isCount(l.earned) ? { last: { title: l.title, stars: l.stars, earned: l.earned } } : {};
+  return { ...base, stars: raw.stars, done: raw.done, board, recent: raw.recent as string[], ...last };
 }

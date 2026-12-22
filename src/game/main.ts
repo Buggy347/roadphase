@@ -27,10 +27,10 @@ import { lineMoveLength } from '../core/model/striping';
 import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
-import { jobById } from '../levels/jobs';
+import { CATALOGUE, jobOnBoard } from '../levels/jobs';
 import { KIT, KIT_ITEMS, kitProblems, kitUse, machineMessage, phaseKit, type KitItemId, type MachineId } from '../core/career/kit';
-import { progressOf, settlePlay, type CareerSave, type Settlement } from '../core/career/money';
-import { loadCareer, saveCareer } from '../career/careerStore';
+import { handIn, offerOf, payout, recordPlay, type CareerSave, type PlayResult } from '../core/career/money';
+import { boardRng, loadCareer, planKey, saveCareer } from '../career/careerStore';
 import { openTextFile, saveTextFile } from '../platform/files';
 import { defaultStore } from '../platform/storage';
 import { initialLayout, rememberLayout, type Layout } from '../ui/layout';
@@ -70,14 +70,17 @@ const fmtMoney = (n: number): string => `$${n.toLocaleString()}`;
 const fmtClock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-/** The career job being planned (?job=), or undefined in free play, where everything is unlocked and unlimited. */
-const job = jobById(new URLSearchParams(location.search).get('job'));
-const level: Level = job?.level ?? level01;
 const cfg = makeConfig();
 const storage = defaultStore();
+/** The contract being planned (?job=; app.ts checks it has been taken), or null in free play. */
+const jobId = new URLSearchParams(location.search).get('job');
 /** The career (money and equipment owned), in a career job only. */
-let career: CareerSave | null = job ? loadCareer(storage) : null;
-const store = new PlanStore(level, storage, job ? `career-plan:${job.id}` : undefined);
+let career: CareerSave | null = jobId !== null ? loadCareer(storage) : null;
+/** The contract's job, or undefined in free play, where everything is allowed and unlimited. */
+const job = career ? jobOnBoard(career.board, jobId) : undefined;
+if (!job) career = null;
+const level: Level = job?.level ?? level01;
+const store = new PlanStore(level, storage, job ? planKey(job.id) : undefined);
 
 /** Where the start screen, the job board and the yard are. */
 const menuUrl = location.pathname;
@@ -105,18 +108,18 @@ let play: PlayRun | null = null;
 /** Today's traffic, measured once per session (and again if the sim settings change). */
 let baselineCache: { revision: number; value: Baseline } | null = null;
 /** The last finished play, and the plan it was for (so we can tell when it is out of date). */
-let lastResult: { plan: string; score: PlanScore; settlement?: Settlement } | null = null;
+let lastResult: { plan: string; score: PlanScore; result?: PlayResult } | null = null;
 
 interface Best {
   stars: number;
   total: number;
 }
 const bestKey = `best:${level.id}`;
-/** The best result so far: in a career job the job's best paid play, in free play the best on this level. */
+/** The best result so far: in a career job the contract's best play, in free play the best on this level. */
 function loadBest(): Best | null {
   if (job && career) {
-    const p = progressOf(career, job.id);
-    return p.bestCost !== null ? { stars: p.bestStars, total: p.bestCost } : null;
+    const best = offerOf(career, job.id)?.best;
+    return best ? { stars: best.stars, total: best.cost } : null;
   }
   try {
     const b = JSON.parse(storage.get(bestKey) ?? 'null') as Best | null;
@@ -201,7 +204,7 @@ tooltip(jobsLink, () =>
 );
 /** The bank balance, in a career job. */
 const bankEl = el('span', { class: 'bank' });
-tooltip(bankEl, () => tip('Bank', ['Your money. A finished play that earns at least one star pays into it. Buy equipment with it in the yard.']));
+tooltip(bankEl, () => tip('Bank', ['Your money. Handing in a contract pays into it. Buy equipment with it in the yard.']));
 function refreshBank(): void {
   bankEl.textContent = career ? `$${career.bank.toLocaleString()}` : '';
   bankEl.hidden = !career;
@@ -211,7 +214,7 @@ const topbar = el(
   { id: 'topbar' },
   panelBtn,
   jobsLink,
-  el('strong', { class: 'level-name' }, job ? job.title : `Free play: ${level.name}`),
+  el('strong', { class: 'level-name', title: job ? job.title : level.name }, job ? `${job.offer.route}: ${job.work}` : `Free play: ${level.name}`),
   bankEl,
   el('span', { class: 'group edit-only' }, undoBtn, redoBtn),
   el('span', { class: 'group edit-only' }, saveBtn, openBtn, startOverBtn),
@@ -545,7 +548,7 @@ function refreshResultBox(): void {
   if (lastResult) {
     const s = lastResult.score;
     const current = lastResult.plan === JSON.stringify(store.plan);
-    const show = button('Show results', () => showResults(s, JSON.parse(lastResult!.plan), lastResult!.settlement));
+    const show = button('Show results', () => showResults(s, JSON.parse(lastResult!.plan), lastResult!.result));
     parts.push(
       el('div', { class: 'result-line' }, el('span', { class: `stars small${s.passed ? '' : ' none'}` }, starsText(s.stars)), ` ${fmtMoney(s.costs.total)}${s.passed ? '' : ' · failed'}`),
       el('p', { class: 'muted' }, current ? 'From the last play of this plan.' : 'The plan has changed since it was played.'),
@@ -555,6 +558,11 @@ function refreshResultBox(): void {
     parts.push(el('p', { class: 'muted' }, 'Press Play plan to run every phase and see how it scores.'));
   }
   if (best) parts.push(el('p', { class: 'muted' }, `Best on this ${job ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`));
+  const pays = handInPays();
+  if (pays !== null) {
+    const b = button(`Hand in, get ${fmtMoney(pays)}`, handInJob);
+    parts.push(el('div', { class: 'row' }, tooltip(b, () => tip('Hand in the contract', ['Pays for your best play, whatever the plan looks like now.', 'A contract pays once: after this it leaves the job board and new ones come up.']))));
+  }
   resultBox.replaceChildren(...parts);
 }
 
@@ -590,13 +598,13 @@ function stopPlay(): void {
 function finishPlay(p: PlayRun): void {
   const score = p.score as PlanScore;
   const planJson = JSON.stringify(p.plan);
-  let settlement: Settlement | undefined;
+  let result: PlayResult | undefined;
   if (job) {
-    // Get paid. Read the career again first, in case the yard changed it in another tab.
-    const r = settlePlay(loadCareer(storage), job, score, planJson);
+    // Note the play on the contract. Read the career again first, in case the yard changed it in another tab.
+    const r = recordPlay(loadCareer(storage), job, score);
     career = r.save;
     saveCareer(storage, career);
-    settlement = r.result;
+    result = r.result;
     refreshBank();
   } else {
     const best = loadBest();
@@ -604,17 +612,35 @@ function finishPlay(p: PlayRun): void {
       storage.set(bestKey, JSON.stringify({ stars: score.stars, total: score.costs.total }));
     }
   }
-  lastResult = { plan: planJson, score, ...(settlement ? { settlement } : {}) };
-  showResults(score, p.plan, settlement);
+  lastResult = { plan: planJson, score, ...(result ? { result } : {}) };
+  showResults(score, p.plan, result);
 }
 
-function showResults(score: PlanScore, plan: Plan, settlement?: Settlement): void {
+/** What handing the contract in would pay now, or null when it can't be (free play, or no play has earned a star). */
+function handInPays(): number | null {
+  const best = job && career ? offerOf(career, job.id)?.best : undefined;
+  return job && best ? payout(job, best).earned : null;
+}
+
+/** Hand the contract in: get paid for its best play, and go back to the job board. */
+function handInJob(): void {
+  if (!job) return;
+  const r = handIn(loadCareer(storage), job, CATALOGUE, boardRng());
+  if (r) {
+    saveCareer(storage, r.save);
+    // The contract is gone for good, and its plan with it.
+    storage.remove(planKey(job.id));
+  }
+  location.assign(boardUrl);
+}
+
+function showResults(score: PlanScore, plan: Plan, result?: PlayResult): void {
   resultsHost.replaceChildren(
     renderResults(level, plan, score, loadBest(), {
       back: stopPlay,
       again: startPlay,
-      ...(job ? { jobs: () => location.assign(boardUrl) } : {}),
-    }, settlement),
+      ...(handInPays() !== null ? { handIn: handInJob } : {}),
+    }, result),
   );
 }
 
@@ -1597,7 +1623,8 @@ function start(): void {
   if (q.get('panel') === '1') setPanelOpen(true);
   viewport.resize();
   cam.scale = num('zoom') ?? Math.max(2.5, Math.min(cam.height / 110, cam.width / 260));
-  viewport.centerOn(net.centerline.toWorld(num('s') ?? level.projectLimits.sMin, 0));
+  // Start where the work starts.
+  viewport.centerOn(net.centerline.toWorld(num('s') ?? Math.min(...level.workItems.map((w) => w.footprint.sMin)), 0));
   const tool = q.get('tool') as ToolId | null;
   setTool(tool && TOOLS.includes(tool) && !toolLock(tool) ? tool : 'work');
   if (q.get('bay') === '1' && editor.tool === 'pave') editor.paveMode = 'bay';
@@ -1630,6 +1657,8 @@ function start(): void {
 if (job) {
   window.addEventListener('focus', () => {
     career = loadCareer(storage);
+    // Handed in from another tab: there is nothing left to plan here.
+    if (!offerOf(career, job.id)) return location.replace(boardUrl);
     refreshBank();
     refreshLocks();
     if (!play) refreshPanel();

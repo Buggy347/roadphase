@@ -925,6 +925,19 @@ body.phone .results-host {
 
 /* ---------- career jobs: equipment limits, bank, payout ---------- */
 
+/* A long job name gives way before the buttons do. */
+#topbar .level-name {
+  flex: 0 1 auto;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.results .hand-in {
+  margin-bottom: 12px;
+}
+
 .tool-btn .lock {
   display: none;
   position: absolute;

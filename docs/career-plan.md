@@ -1,6 +1,27 @@
 # Contractor career: plan
 
-Status 2026-12-20: steps 1–5 built: kit model, career save and money rules, job board / contract / yard screens, editor limits, and the five jobs. Step 6 (balance and a playthrough) is next; the no-dead-end test is already in `tests/career.test.ts`.
+Status 2026-12-21: **random contracts** replaced the fixed job list (see below). Steps 1–5 are built; step 6 (balance and a playthrough) is next.
+
+## Random contracts (2026-12-21)
+
+The user asked for replayability through random jobs instead of levels: no locked contracts, just ones you can or can't take, and random names. What they chose:
+- You can take a contract when you own **all** its required equipment. The others still show, with what to buy.
+- After a successful play you choose to hand in or keep improving. Each contract pays once, for its best play.
+- After each hand-in its contract is replaced and one or two untaken ones expire. Taken ones never do.
+
+How it works:
+- `src/levels/careerLevels.ts` builds a level from a kind of job and its numbers; `src/levels/variants.json` holds about 24 versions of each kind with their star limits and required kit; `scripts/makeJobs.ts` writes it by simulating the reference plans. It is done ahead of time because each plan takes seconds to simulate.
+- One rule sets every version's limits: 3 stars at the best plan + 8% (at least 3% under the next plan), 2 stars at the next plan + 6%, 1 star at the one after + 5%, and always under the "bad" plan. Where even the next plan costs nearly as much as the bad one, 2 stars sits halfway between best and bad. Versions where the best plan isn't at least 7% cheaper than the next, or the bad one isn't at least 60% dearer, are thrown out.
+- `src/core/career/contracts.ts` has the board rules; `src/levels/names.ts` the names.
+- Starting money is $25,000 (was $70,000), since easy jobs can now be taken again and again. What you start with can't be sold, so there is always a pipe repair to take.
+- Reputation is a running total of stars and gates nothing.
+- Old careers keep their money, equipment and stars.
+
+The rest of this page is the plan as it was before random contracts. The parts about unlocking, replay pay and "recommended" equipment no longer apply.
+
+## Before random contracts
+
+As of 2026-12-20, steps 1–5 built: kit model, career save and money rules, job board / contract / yard screens, editor limits, and the five jobs. Step 6 (balance and a playthrough) is next; the no-dead-end test is already in `tests/career.test.ts`.
 
 Step 5 as built (`src/levels/careerLevels.ts`, reference plans in `tests/fixtures/jobPlans.ts`, star checks in `tests/jobs.test.ts`):
 
