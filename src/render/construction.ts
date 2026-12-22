@@ -1,154 +1,427 @@
 import type { Centerline } from '../core/geometry/centerline';
-import type { Level, WorkItem } from '../core/model/level';
-import { workZones, type Plan, type WorkZone } from '../core/model/plan';
-import { phaseDays } from '../core/model/planEdit';
-import { SHIFTS, shiftOf } from '../core/model/shifts';
+import type { WorkItem } from '../core/model/level';
+import type { Camera } from './camera';
 import { COLORS, surfaceColor } from './colors';
-import { fillBand, type RoadView } from './roadRenderer';
+import * as machines from './machines';
+import { drawRail, fillBand, railD, type RoadView } from './roadRenderer';
+import { covered, crewOf, stationAt, type Ground, type JobState, type Span, type StepState } from './workSteps';
 
 /**
- * The work going on while a phase plays: each crew works along its stretch,
- * leaving finished road behind it, with its machine and a few workers at the
- * front. Only for show: the score does not depend on it.
+ * The work going on while a phase plays. Each item goes through its steps (see
+ * workSteps.ts): every step has its own machine and leaves the ground looking
+ * different, so a long job shows several crews following one another, and a pipe
+ * trench is cut, dug, filled and patched on the spot. Only for show: the score
+ * does not depend on it.
  */
 
-/** One crew's work in a phase: its zones in the order it does them, and how much of the phase it needs. */
-interface CrewJob {
-  item: WorkItem;
-  zones: WorkZone[];
-  length: number;
-  /** Share of the phase's days this work takes (0-1). */
-  share: number;
+type Ctx = CanvasRenderingContext2D;
+
+const GROUND: Partial<Record<Ground, string>> = {
+  milled: '#74726d',
+  tack: '#2a2623',
+  hot: '#1d1e20',
+  dirt: '#8f6d45',
+  rubble: '#7b7770',
+  subgrade: '#64482a',
+  gravel: '#aaa393',
+};
+
+/** How much of the road a pipe trench opens up, each side of the pipe (m). */
+const TRENCH_HALF = 1.4;
+/** Zoomed in past this (pixels per meter), the ground gets texture. */
+const DETAIL = 4;
+
+/** Everything the crews of this phase have done and are doing, on the road. `time` drives the machines (s). */
+export function drawConstruction(ctx: Ctx, cl: Centerline, jobs: JobState[], time: number, view: RoadView): void {
+  // All the ground first, so no crew is buried under its neighbour's work.
+  for (const job of jobs) {
+    if (crewOf(job.item) === 'pipe') drawTrench(ctx, cl, job, view);
+    else for (const st of job.steps) for (const span of covered(job, workedTo(job, st))) drawGround(ctx, cl, job, st.step.leaves, span, view);
+    if (crewOf(job.item) === 'guardrail') drawOldRail(ctx, cl, job, view);
+  }
+  for (const job of jobs) for (const st of job.steps) if (st.active) drawCrew(ctx, cl, job, st, time, view);
 }
 
-function crewJobs(level: Level, plan: Plan, phase: number): CrewJob[] {
-  const ids = new Set(plan.phases[phase]?.workZoneIds ?? []);
-  const days = phaseDays(level, plan, phase);
-  if (!days) return [];
-  const crew = SHIFTS[shiftOf(plan.phases[phase])].crew;
-  const zones = workZones(level, plan).filter((z) => ids.has(z.id));
-  return level.workItems.flatMap((item) => {
-    const mine = zones.filter((z) => z.itemId === item.id).sort((a, b) => (a.rect.sMin - b.rect.sMin) * item.dir);
-    if (!mine.length) return [];
-    const length = mine.reduce((sum, z) => sum + z.length, 0);
-    const itemDays = length / (item.ratePerDay * crew);
-    return [{ item, zones: mine, length, share: Math.min(1, itemDays / days) }];
-  });
+/** The side-to-side extent of the ground an item changes (painting changes none: its whole lane). */
+function bandOf(item: WorkItem): { dMin: number; dMax: number } {
+  if (!item.result.length) return item.footprint;
+  return { dMin: Math.min(...item.result.map((r) => r.dMin)), dMax: Math.max(...item.result.map((r) => r.dMax)) };
 }
 
-/** Draw the crews of the phase being played. `progress` is how far through the phase's runs the play is (0-1); `time` drives the animation (s). */
-export function drawConstruction(ctx: CanvasRenderingContext2D, cl: Centerline, level: Level, plan: Plan, phase: number, progress: number, time: number, view: RoadView): void {
-  for (const job of crewJobs(level, plan, phase)) {
-    const done = Math.min(1, progress / Math.max(1e-6, job.share));
-    let left = done * job.length;
-    let front: { s: number; zone: WorkZone } | null = null;
-    for (const z of job.zones) {
-      if (left <= 0) {
-        front ??= { s: job.item.dir > 0 ? z.rect.sMin : z.rect.sMax, zone: z };
-        break;
+/** Machines that stand still to work, then move up: the length of ground they do from one spot (m). */
+const HOPS: Partial<Record<StepState['step']['machine'], number>> = { digger: 4, breaker: 3, auger: 4, crane: 4 };
+
+/** How far a step has got as drawn, moving in hops where its machine does. */
+function workedTo(job: JobState, st: StepState): number {
+  const hop = HOPS[st.step.machine];
+  if (!hop || st.reach >= job.length) return st.reach;
+  const n = Math.floor(st.reach / hop);
+  const u = Math.max(0, (st.reach / hop - n - 0.7) / 0.3);
+  return Math.min(st.reach, hop * (n + u * u * (3 - 2 * u)));
+}
+
+// ---------- ground ----------
+
+function drawGround(ctx: Ctx, cl: Centerline, job: JobState, ground: Ground, span: Span, view: RoadView): void {
+  const a = Math.max(span.sMin, view.s0);
+  const b = Math.min(span.sMax, view.s1);
+  if (b <= a) return;
+  const { item } = job;
+  const band = bandOf(item);
+  if (ground === 'done') return finish(ctx, cl, item, a, b);
+  const color = GROUND[ground];
+  if (color) {
+    ctx.fillStyle = color;
+    fillBand(ctx, cl, a, b, band.dMin, band.dMax);
+    if (view.scale > DETAIL) drawTexture(ctx, cl, ground, a, b, band.dMin, band.dMax);
+    return;
+  }
+  const rail = railD(item);
+  const lineDs = [item.footprint.dMin + 0.3, item.footprint.dMax - 0.3];
+  switch (ground) {
+    case 'holes':
+      return posts(ctx, cl, a, b, rail, '#2c2118', 0.3);
+    case 'posts':
+      posts(ctx, cl, a, b, rail, '#c9c7c0', 0.45);
+      return posts(ctx, cl, a, b, rail, '#6f757c', 0.2);
+    case 'rail':
+      return drawRail(ctx, cl, a, b, rail, 'new', view);
+    case 'dots':
+      ctx.fillStyle = COLORS.white;
+      for (let s = Math.ceil(a / 3) * 3; s < b; s += 3) for (const d of lineDs) square(ctx, cl, s, d, Math.max(0.12, 1 / view.scale));
+      return;
+    case 'lines': {
+      ctx.save();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(0.15, 1.6 / view.scale);
+      ctx.beginPath();
+      for (const d of lineDs) {
+        for (let s = Math.floor(a / 12) * 12; s < b; s += 12) {
+          const [p, q] = [Math.max(a, s), Math.min(b, s + 4)];
+          if (q <= p) continue;
+          const from = cl.toWorld(p, d);
+          const to = cl.toWorld(q, d);
+          ctx.moveTo(from.x, from.y);
+          ctx.lineTo(to.x, to.y);
+        }
       }
-      const len = Math.min(left, z.length);
-      left -= len;
-      const a = job.item.dir > 0 ? z.rect.sMin : z.rect.sMax - len;
-      const b = job.item.dir > 0 ? z.rect.sMin + len : z.rect.sMax;
-      drawFinished(ctx, cl, job.item, z, Math.max(a, view.s0), Math.min(b, view.s1), view);
-      if (len < z.length) front = { s: job.item.dir > 0 ? b : a, zone: z };
+      ctx.stroke();
+      ctx.restore();
+      return;
     }
-    if (!front || done >= 1) continue;
-    if (front.s < view.s0 - 30 || front.s > view.s1 + 30) continue;
-    drawCrew(ctx, cl, job.item, front.zone, front.s, time, view);
+    case 'reflectors':
+      ctx.fillStyle = '#ffd24a';
+      for (let s = Math.ceil((a - 8) / 12) * 12 + 8; s < b; s += 12) for (const d of lineDs) square(ctx, cl, s, d, Math.max(0.16, 1.2 / view.scale));
+      return;
+    default:
+      return;
   }
 }
 
-/** The part of a zone the crew has finished. */
-function drawFinished(ctx: CanvasRenderingContext2D, cl: Centerline, item: WorkItem, z: WorkZone, a: number, b: number, view: RoadView): void {
-  if (b <= a) return;
+/** The finished surface, as later phases will show it. */
+function finish(ctx: Ctx, cl: Centerline, item: WorkItem, a: number, b: number): void {
   for (const r of item.result) {
     ctx.fillStyle = r.surface === 'pavement' ? COLORS.newPavement : surfaceColor(r.surface);
     fillBand(ctx, cl, a, b, r.dMin, r.dMax);
   }
-  if (item.crew === 'stripe') {
-    // Fresh lane lines down the middle of the closed lane's edges.
-    ctx.save();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(0.15, 1.6 / view.scale);
-    for (const d of [z.rect.dMin + 0.3, z.rect.dMax - 0.3]) {
-      const p = cl.toWorld(a, d);
-      const q = cl.toWorld(b, d);
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(q.x, q.y);
-      ctx.stroke();
-    }
-    ctx.restore();
+}
+
+function square(ctx: Ctx, cl: Centerline, s: number, d: number, half: number): void {
+  const p = cl.toWorld(s, d);
+  ctx.fillRect(p.x - half, p.y - half, half * 2, half * 2);
+}
+
+const POST_SPACING = 2;
+
+function posts(ctx: Ctx, cl: Centerline, a: number, b: number, d: number, color: string, half: number): void {
+  ctx.fillStyle = color;
+  for (let s = Math.ceil(a / POST_SPACING) * POST_SPACING; s <= b; s += POST_SPACING) square(ctx, cl, s, d, half);
+}
+
+/** The rail that has not been taken down yet. */
+function drawOldRail(ctx: Ctx, cl: Centerline, job: JobState, view: RoadView): void {
+  let gone = workedTo(job, job.steps[0]);
+  for (const span of job.spans) {
+    const len = span.sMax - span.sMin;
+    const off = Math.min(len, gone);
+    gone -= off;
+    const [a, b] = job.item.dir > 0 ? [span.sMin + off, span.sMax] : [span.sMin, span.sMax - off];
+    drawRail(ctx, cl, Math.max(a, view.s0), Math.min(b, view.s1), railD(job.item), 'old', view);
   }
 }
 
-/** A machine at the front of the work with a few workers around it. */
-function drawCrew(ctx: CanvasRenderingContext2D, cl: Centerline, item: WorkItem, z: WorkZone, s: number, time: number, view: RoadView): void {
-  const d = (z.rect.dMin + z.rect.dMax) / 2;
-  const width = z.rect.dMax - z.rect.dMin;
+/** A repeatable random number (0-1) for a grid spot, so textures stay put while panning. */
+function noise(i: number, j: number): number {
+  const x = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function drawTexture(ctx: Ctx, cl: Centerline, ground: Ground, a: number, b: number, dMin: number, dMax: number): void {
+  if (ground === 'milled') {
+    // Grooves left by the milling drum's teeth.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(30, 28, 26, 0.35)';
+    ctx.lineWidth = 0.08;
+    ctx.beginPath();
+    for (let d = dMin + 0.2; d < dMax; d += 0.3) {
+      const p = cl.toWorld(a, d);
+      const q = cl.toWorld(b, d);
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  const grain: Partial<Record<Ground, { step: number; size: number; dark: string; light: string }>> = {
+    dirt: { step: 1.1, size: 0.16, dark: 'rgba(60, 40, 18, 0.5)', light: 'rgba(190, 155, 105, 0.4)' },
+    subgrade: { step: 1.1, size: 0.18, dark: 'rgba(35, 22, 10, 0.5)', light: 'rgba(130, 95, 55, 0.4)' },
+    gravel: { step: 0.7, size: 0.11, dark: 'rgba(95, 90, 78, 0.6)', light: 'rgba(225, 220, 208, 0.6)' },
+    rubble: { step: 1, size: 0.34, dark: '#4a4d52', light: '#96918a' },
+  };
+  const g = grain[ground];
+  if (!g) return;
+  // Two passes, one per colour.
+  for (const dark of [true, false]) {
+    ctx.fillStyle = dark ? g.dark : g.light;
+    for (let i = Math.ceil(a / g.step); i * g.step < b; i++) {
+      for (let j = Math.ceil(dMin / g.step); j * g.step < dMax; j++) {
+        const n = noise(i, j);
+        if (n < 0.5 !== dark) continue;
+        const d = Math.min(dMax - g.size, Math.max(dMin + g.size, (j + n * 0.8) * g.step));
+        square(ctx, cl, Math.min(b, Math.max(a, (i + noise(j, i) * 0.8) * g.step)), d, g.size * (0.6 + 0.5 * noise(i + 7, j)));
+      }
+    }
+  }
+}
+
+// ---------- crews ----------
+
+/** Draw in the crew's own frame: origin on the road at (s, d), +x the way the work goes. */
+function inFrame(ctx: Ctx, cl: Centerline, s: number, d: number, flip: boolean, scale: number, body: () => void): void {
   const p = cl.toWorld(s, d);
-  const heading = cl.headingAt(s) + (item.dir > 0 ? 0 : Math.PI);
-  const bob = Math.sin(time * 7) * 0.12;
   ctx.save();
   ctx.translate(p.x, p.y);
-  ctx.rotate(heading);
-  const kind = item.crew ?? 'dig';
-  if (kind === 'pave') {
-    // A paver laying fresh asphalt behind it, and a roller following.
-    ctx.fillStyle = '#2b2d31';
-    ctx.fillRect(-4.5, -Math.min(1.8, width / 2 - 0.2), 2.2, Math.min(3.6, width - 0.4));
-    ctx.fillStyle = COLORS.equipment;
-    ctx.fillRect(-2.3 + bob, -1.4, 4, 2.8);
-    ctx.fillStyle = COLORS.equipmentDark;
-    ctx.fillRect(-0.6 + bob, -0.8, 1.2, 1.6);
-    const roll = -9 + Math.sin(time * 1.3) * 1.5;
-    ctx.fillStyle = COLORS.equipment;
-    ctx.fillRect(roll, -1.1, 2.4, 2.2);
-    ctx.fillStyle = '#9aa0a6';
-    ctx.fillRect(roll + 2.4, -1.2, 0.7, 2.4);
-  } else if (kind === 'stripe') {
-    // A white line truck with an arrow board on the back.
-    ctx.fillStyle = '#e9edf1';
-    ctx.fillRect(-3 + bob, -1.1, 6, 2.2);
-    ctx.fillStyle = '#15181c';
-    ctx.fillRect(-3.6 + bob, -1.2, 0.6, 2.4);
-    ctx.fillStyle = '#ffb400';
-    for (let i = -1; i <= 1; i++) ctx.fillRect(-3.5 + bob, i * 0.7 - 0.15, 0.4, 0.3);
-  } else {
-    // An excavator: tracks, a turning cab and a digging arm.
-    ctx.fillStyle = '#2b2d31';
-    ctx.fillRect(-2.2, -1.5, 4.4, 0.7);
-    ctx.fillRect(-2.2, 0.8, 4.4, 0.7);
-    const swing = Math.sin(time * 1.6) * 0.6;
+  ctx.rotate(cl.headingAt(s) + (flip ? Math.PI : 0));
+  ctx.scale(scale, scale);
+  body();
+  ctx.restore();
+}
+
+function drawCrew(ctx: Ctx, cl: Centerline, job: JobState, st: StepState, time: number, view: RoadView): void {
+  const { item } = job;
+  if (crewOf(item) === 'pipe') return drawPipeCrew(ctx, cl, job, st, time, view);
+  const { s, span } = stationAt(job, workedTo(job, st));
+  if (s < view.s0 - 30 || s > view.s1 + 30) return;
+  const zone = item.footprint;
+  const width = zone.dMax - zone.dMin;
+  // Narrow work gets a compact machine. Machines are about 3 m wide with their working room.
+  const k = Math.max(0.8, Math.min(1, width / 3.4));
+  const flip = item.dir < 0;
+  // Offsets are measured from the middle of the zone, to the crew's right when positive.
+  const mid = (zone.dMin + zone.dMax) / 2;
+  const side = ((railD(item) - mid) * item.dir) / k;
+  const room = (item.dir > 0 ? span.sMax - s : s - span.sMin) / k;
+  const behind = (item.dir > 0 ? s - span.sMin : span.sMax - s) / k;
+  const t = time + (flip ? 3.1 : 0);
+  inFrame(ctx, cl, s, mid, flip, k, () => {
+    const w = width / k;
+    // Keep machines from rolling out of the work zone at its end.
     ctx.save();
-    ctx.rotate(swing);
-    ctx.fillStyle = COLORS.equipment;
-    ctx.fillRect(-1.6, -1.2, 3.2, 2.4);
-    ctx.fillStyle = COLORS.equipmentDark;
-    ctx.fillRect(0.6, -1.2, 1, 0.9);
-    ctx.fillStyle = COLORS.equipment;
-    const reach = 3.2 + Math.sin(time * 3.2) * 0.8;
-    ctx.fillRect(1.4, -0.25, reach, 0.5);
-    ctx.fillStyle = COLORS.equipmentDark;
-    ctx.fillRect(1.4 + reach, -0.6, 0.8, 1.2);
+    ctx.translate(Math.min(0, Math.max(-7, room - 7)), 0);
+    switch (st.step.machine) {
+      case 'mill':
+        machines.mill(ctx, t, room);
+        break;
+      case 'tack':
+        machines.tack(ctx, t, room);
+        break;
+      case 'paver':
+        machines.paver(ctx, t, room);
+        break;
+      case 'roller':
+        machines.roller(ctx, t);
+        break;
+      case 'dozer':
+        machines.dozer(ctx, t, w - 0.4);
+        break;
+      case 'breaker':
+        machines.breaker(ctx, t);
+        break;
+      case 'digger':
+        machines.digger(ctx, t, room);
+        break;
+      case 'grader':
+        machines.grader(ctx, t, room, w - 0.4);
+        break;
+      case 'crane':
+        machines.crane(ctx, t, side, st.step.leaves === 'rail' ? '#e8ecef' : '#8b7a68');
+        break;
+      case 'auger':
+        machines.auger(ctx, t, side);
+        break;
+      case 'mixer':
+        machines.mixer(ctx, t, side);
+        break;
+      case 'painter':
+        machines.painter(ctx, t, w / 2 - 0.3 / k);
+        break;
+      case 'pickup':
+        machines.pickup(ctx);
+        break;
+    }
     ctx.restore();
-    // A pile of dirt beside the trench.
+    if (behind > 7) {
+      const y = Math.min(1.5, w / 2 - 0.5);
+      machines.workers(ctx, t, [[-2.5, y], [-4, -y], [-5.8, y * 0.4]], workerSize(view));
+    }
+  });
+}
+
+const workerSize = (view: RoadView): number => Math.max(0.32, 2 / view.scale);
+
+// ---------- pipe trenches ----------
+
+/** Where a pipe crosses the road, and the part of the trench dug in this job. */
+function trenchOf(job: JobState): { s: number; dMin: number; dMax: number } {
+  const { item } = job;
+  const span = job.spans[0];
+  const mid = (item.footprint.sMin + item.footprint.sMax) / 2;
+  // If the player split the zone at the pipe, it goes in the part this phase digs.
+  const s = Math.max(span.sMin + TRENCH_HALF, Math.min(span.sMax - TRENCH_HALF, mid));
+  return { s, ...bandOf(item) };
+}
+
+const shareOf = (job: JobState, i: number): number => job.steps[i].reach / job.length;
+
+function drawTrench(ctx: Ctx, cl: Centerline, job: JobState, view: RoadView): void {
+  const { s, dMin, dMax } = trenchOf(job);
+  if (s < view.s0 - 20 || s > view.s1 + 20) return;
+  const [cut, dug, laid, filled, patched] = [0, 1, 2, 3, 4].map((i) => shareOf(job, i));
+  const len = dMax - dMin;
+  const part = (color: string, half: number, share: number): void => {
+    ctx.fillStyle = color;
+    if (share > 0) fillBand(ctx, cl, s - half, s + half, dMin, dMin + len * share);
+  };
+  // The spoil heap grows as the trench is dug and goes back in when it is filled.
+  const heap = dug * (1 - filled * 0.95);
+  if (heap > 0.05) {
+    const r = Math.min(1.6, len * 0.33) * Math.sqrt(heap);
     ctx.fillStyle = '#6e4f2c';
-    ctx.beginPath();
-    ctx.arc(-4, Math.min(width / 2 - 1, 2.2), 1.1, 0, Math.PI * 2);
-    ctx.fill();
+    for (const [ds, f, q] of [[-4.6, 0.36, 1], [-4.2, 0.66, 0.85]] as const) {
+      const p = cl.toWorld(s + ds, dMin + len * f);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * q, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
-  // Workers in orange vests, shuffling about behind the machine.
-  const r = Math.max(0.35, 2.2 / view.scale);
-  ctx.fillStyle = COLORS.cone;
-  for (let i = 0; i < 3; i++) {
-    const wx = -4 - i * 2.2 + Math.sin(time * (0.9 + i * 0.37) + i * 2) * 0.9;
-    const wy = (i - 1) * Math.min(1.1, width / 3) + Math.cos(time * (0.7 + i * 0.29) + i) * 0.4;
-    ctx.beginPath();
-    ctx.arc(wx, wy, r, 0, Math.PI * 2);
-    ctx.fill();
+  if (cut > 0 && dug < 1) {
+    // Two saw cuts, one after the other.
+    ctx.fillStyle = '#1b1c1e';
+    for (const [i, side] of [-1, 1].entries()) {
+      const share = Math.max(0, Math.min(1, cut * 2 - i));
+      const c = s + side * TRENCH_HALF;
+      if (share > 0) fillBand(ctx, cl, c - 0.08, c + 0.08, dMin, dMin + len * share);
+    }
+  }
+  part('#5a4024', TRENCH_HALF, dug);
+  part('#2e2013', TRENCH_HALF - 0.35, dug);
+  if (laid > 0) {
+    part('#d5d2c8', 0.5, laid);
+    ctx.fillStyle = '#8f8c82';
+    // Joints between lengths of pipe.
+    for (let d = 1.2; d < len * laid; d += 1.2) fillBand(ctx, cl, s - 0.55, s + 0.55, dMin + d - 0.06, dMin + d + 0.06);
+  }
+  part(GROUND.gravel as string, TRENCH_HALF, filled);
+  part(GROUND.hot as string, TRENCH_HALF, patched);
+  const { sMin, sMax } = job.spans[0];
+  const rolled = shareOf(job, 5);
+  if (rolled > 0) finish(ctx, cl, job.item, sMin, sMin + (sMax - sMin) * rolled);
+  if (rolled >= 1) for (const span of job.spans.slice(1)) finish(ctx, cl, job.item, span.sMin, span.sMax);
+}
+
+function drawPipeCrew(ctx: Ctx, cl: Centerline, job: JobState, st: StepState, t: number, view: RoadView): void {
+  const { s, dMin, dMax } = trenchOf(job);
+  if (s < view.s0 - 30 || s > view.s1 + 30) return;
+  const len = dMax - dMin;
+  const share = st.reach / job.length;
+  /** Where along the trench the crew is; machines keep clear of the traffic either side. */
+  const y = len * share;
+  const margin = Math.min(2, len / 2);
+  const clear = Math.max(margin, Math.min(len - margin, y));
+  const { sMin, sMax } = job.spans[0];
+  inFrame(ctx, cl, s, dMin, false, 1, () => {
+    switch (st.step.machine) {
+      case 'saw': {
+        const second = share >= 0.5;
+        machines.saw(ctx, t, second ? TRENCH_HALF : -TRENCH_HALF, Math.max(0.9, len * (share * 2 - (second ? 1 : 0))));
+        break;
+      }
+      case 'trench':
+        machines.trenchDigger(ctx, t, clear, 4.6, '#6e4f2c');
+        break;
+      case 'pipelayer':
+        machines.pipeLayer(ctx, t, clear);
+        for (let i = 0; i < Math.ceil((1 - share) * 3); i++) {
+          ctx.fillStyle = '#d5d2c8';
+          ctx.fillRect(-7.4 + i * 0.8, len / 2 - 0.8, 0.6, 1.6);
+        }
+        break;
+      case 'backfill':
+        machines.trenchDigger(ctx, t, clear, 4.2, '#aaa393');
+        break;
+      case 'patch':
+        // A small paver crossing the trench.
+        ctx.translate(0, Math.min(len - 2, Math.max(0.4, y)));
+        ctx.rotate(Math.PI / 2);
+        ctx.scale(0.75, 0.75);
+        machines.paver(ctx, t, 0);
+        break;
+      case 'smooth':
+        ctx.translate(Math.max(sMin + 6, Math.min(sMax - 9, sMin + (sMax - sMin) * share)) - s, len / 2);
+        machines.roller(ctx, t);
+        break;
+    }
+  });
+  inFrame(ctx, cl, s, (dMin + dMax) / 2, false, 1, () => machines.workers(ctx, t, [[-2.4, -len * 0.3], [2.3, len * 0.34], [-2.6, len * 0.25]], workerSize(view)));
+}
+
+// ---------- labels ----------
+
+/** What each crew in view is doing, in words beside the road. `edge` is how far out the road's own markings go (m). */
+export function drawCrewLabels(ctx: Ctx, cam: Camera, cl: Centerline, jobs: JobState[], edge: number): void {
+  ctx.save();
+  cam.applyScreen(ctx);
+  ctx.font = '600 12px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  const placed: { x: number; y: number; w: number }[] = [];
+  for (const job of jobs) {
+    for (const st of job.steps) {
+      if (!st.active) continue;
+      const { item } = job;
+      const pipe = crewOf(item) === 'pipe';
+      const s = pipe ? trenchOf(job).s : stationAt(job, workedTo(job, st)).s;
+      const at = cam.toScreen(cl.toWorld(s, (item.footprint.dMin + item.footprint.dMax) / 2));
+      if (at.x < 0 || at.x > cam.width) continue;
+      const out = cam.toScreen(cl.toWorld(s, item.dir * (edge + 5)));
+      const w = ctx.measureText(st.step.label).width + 12;
+      const x = Math.max(4, Math.min(cam.width - w - 4, out.x - w / 2));
+      const away = out.y > at.y ? 1 : -1;
+      // Labels keep clear of the road, and of each other.
+      let y = out.y + away * 12;
+      while (placed.some((q) => Math.abs(q.y - y) < 21 && x < q.x + q.w + 4 && q.x < x + w + 4)) y += away * 22;
+      placed.push({ x, y, w });
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(at.x, at.y + away * 6);
+      ctx.lineTo(at.x, y);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(15, 18, 22, 0.85)';
+      ctx.fillRect(x, y - 10, w, 20);
+      ctx.fillStyle = '#ffd98a';
+      ctx.fillText(st.step.label, x + 6, y);
+    }
   }
   ctx.restore();
 }

@@ -83,7 +83,7 @@ function rebuildInside(dir: Dir, on: Stretch, name: string): WorkItem {
       { ...band(7.2, 10.8, dir), surface: 'pavement' },
     ],
     ratePerDay: 80,
-    crew: 'dig',
+    crew: 'rebuild',
   };
 }
 
@@ -97,7 +97,7 @@ function guardrail(dir: Dir, spec: GuardrailSpec, name: string): WorkItem {
     result: [{ ...band(15.4, 17.4, dir), surface: 'shoulder' }],
     // Posts dug out and set in concrete.
     ratePerDay: spec.perDay,
-    crew: 'dig',
+    crew: 'guardrail',
   };
 }
 

@@ -154,6 +154,20 @@ export class PlayRun {
     return job ? (this.step + (job.sub + this.run.progress) / job.subs) / Math.max(1, this.stepCount) : 1;
   }
 
+  /**
+   * How far through the phase's work the play is (0-1), for drawing the crews. Only
+   * time spent watching counts, so no step of the work goes by during a fast-forward.
+   */
+  get workProgress(): number {
+    if (this.stage !== 'phase') return this.stage === 'done' ? 1 : 0;
+    const watched = (j: Job): boolean => j.stage === 'phase' && j.index === this.index && j.test !== 'stuck';
+    const all = this.jobs.filter(watched).length;
+    const done = this.jobs.slice(0, this.jobIndex).filter(watched).length;
+    const { sim, warmSteps, totalSteps } = this.run;
+    const now = this.test === 'stuck' ? 0 : Math.max(0, sim.steps - warmSteps) / (totalSteps - warmSteps);
+    return Math.min(1, (done + now) / all);
+  }
+
   /** How far the clock is toward the next simulation step (0-1), for drawing cars between steps. */
   get alpha(): number {
     return this.fast || this.stage === 'done' ? 1 : Math.min(1, Math.max(0, this.acc / this.cfg.dt));

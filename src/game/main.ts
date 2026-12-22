@@ -38,7 +38,8 @@ import { drawLabels, drawStationing, formatStation } from '../render/annotations
 import { phaseColor, workItemColor } from '../render/colors';
 import { Overview } from '../render/overview';
 import { drawRoad, visibleRange } from '../render/roadRenderer';
-import { drawConstruction } from '../render/construction';
+import { drawConstruction, drawCrewLabels } from '../render/construction';
+import { workState } from '../render/workSteps';
 import { drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRenderer';
 import { Viewport } from '../render/viewport';
 import { el, icon, section, tabs, tip, tooltip, type Tabs } from '../ui/dom';
@@ -1574,10 +1575,9 @@ function draw(): void {
   const ctx = viewport.begin();
   const view = visibleRange(viewNet, cam);
   const cl = viewNet.centerline;
-  if (p && p.stage === 'phase') {
-    const phase = p.order[p.index];
-    drawRoad(ctx, viewNet, view, { equipment: false, afterZones: () => drawConstruction(ctx, cl, level, p.plan, phase, p.groupProgress, performance.now() / 1000, view) });
-  } else drawRoad(ctx, viewNet, view);
+  // Once done, the last phase stays on screen with its work finished.
+  const work = p && p.stage !== 'baseline' && shownPhase >= 0 ? workState(level, p.plan, shownPhase, p.workProgress) : null;
+  drawRoad(ctx, viewNet, view, work ? { work: () => drawConstruction(ctx, cl, work, workClock, view) } : {});
   drawZoneCells(ctx, cl, st, view);
   drawStationing(ctx, cl, level, view, STATION_EDGE);
   drawSplits(ctx, cl, st, view);
@@ -1596,6 +1596,7 @@ function draw(): void {
     if (editor.tool === 'signs') drawSignHandles(ctx, cl, control, st, view);
   }
   drawLabels(ctx, cam, cl, level, view, STATION_EDGE, { workItems: !p && editor.tool === 'work', highlight: null });
+  if (work) drawCrewLabels(ctx, cam, cl, work, STATION_EDGE);
   drawEditorLabels(ctx, cam, cl, st, view);
   if (traffic) drawSpillLabels(ctx, viewSim, cam, QUEUE_EDGE, fmtLen);
   overview.draw(viewSim, view, fmtLen, { plannedWork: true, splits: st.plan.splits });
@@ -1610,10 +1611,13 @@ function draw(): void {
 
 let last = performance.now();
 let acc = 0;
+/** Seconds of unpaused time, which the crews' machines move to. */
+let workClock = 0;
 let lastUi = 0;
 function frame(now: number): void {
   const realDt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  if (!state.paused) workClock += realDt;
   if (play) {
     const p = play;
     // Fast-forwarding gets ~20 ms of each frame; watching plays real time x speed.

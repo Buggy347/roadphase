@@ -16,6 +16,9 @@ export interface Rect {
   dMax: number;
 }
 
+/** Kinds of work that look different on screen. */
+export type CrewKind = 'resurface' | 'widen' | 'rebuild' | 'pipe' | 'guardrail' | 'stripe';
+
 /** A piece of work the project requires, e.g. "build the new eastbound lane". */
 export interface WorkItem {
   id: string;
@@ -29,8 +32,8 @@ export interface WorkItem {
   ratePerDay: number;
   /** Work (item ids) that must be finished first over the same stretch: in an earlier phase or the same one. */
   after?: string[];
-  /** What the crew looks like on screen while it works. */
-  crew?: 'dig' | 'pave' | 'stripe';
+  /** Which steps the crews go through on screen while they work (see render/workSteps.ts). */
+  crew?: CrewKind;
 }
 
 /** A travel lane as striped before the project starts. */

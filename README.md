@@ -122,8 +122,11 @@ while outlining paving, and switches for Shift ("Keep station" with Lanes, "Stra
 **Play plan** (P) measures today's road once for comparison, then runs every phase that has work in it.
 Each phase gets a 5-minute warm-up (fast-forwarded) and a measured 15-minute design hour, watched at 1×/4×/16×
 or skipped. Watching or skipping gives the same result, which matches `npm run score`. Cars are drawn between
-simulation steps, so slow speeds look smooth. While a phase plays, each crew works along its stretch with a machine
-and workers at the front, leaving finished road behind it (for show only).
+simulation steps, so slow speeds look smooth. While a phase plays, the work goes through its real steps, each with
+its own machine and a label, and the ground changes behind each crew (for show only; `src/render/workSteps.ts`):
+resurfacing is milled, swept and tarred, paved and rolled; a new lane is cleared, dug out, graveled, paved and rolled;
+pipes are sawn, dug, laid, filled, patched and rolled on the spot; guardrail and lane lines have steps of their own.
+Crews that need the same ground wait for each other. The work only moves on during watched time, not fast-forwards.
 
 - Time of day: traffic follows the day (rush hour = the design hour; daytime 50%, evening 25%, overnight 5%). Each phase has a "Work hours" choice in the Phase tab: day shift (7 am to 5 pm), night shift (9 pm to 5 am; crews are 25% slower and setup costs 25% more) or round the clock (1.75x the work per day, with the night premium). Lane closures and work zones exist only while the crew works. Play runs every period of the day the crew works in and charges delay, safety events and worker exposure for those hours; the existing road is measured at every traffic level for comparison.
 - Level 1 work: new lane and tie-in for each direction; a drainage pipe under each direction, in two halves (inside lane and shoulder, outside lane); and the final lane lines, which may not be in an earlier phase than that direction's new lane and tie-in (the same phase is fine).

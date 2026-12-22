@@ -58,7 +58,7 @@ export function widening(dir: Dir, on: Stretch = LEVEL01_PROJECT, name = dirName
       { ...band(18.0, 21.0, dir), surface: 'shoulder' },
     ],
     ratePerDay: 60,
-    crew: 'dig',
+    crew: 'widen',
   };
 }
 
@@ -70,7 +70,7 @@ export function tieIn(dir: Dir, on: Stretch = LEVEL01_PROJECT, name = dirName(di
     footprint: { ...on, ...band(10.5, 14.7, dir) },
     result: [{ ...band(10.8, 14.4, dir), surface: 'pavement' }],
     ratePerDay: 300,
-    crew: 'pave',
+    crew: 'resurface',
   };
 }
 
@@ -95,7 +95,7 @@ export function pipe(dir: Dir, half: 'in' | 'out', on: Stretch = LEVEL01_PIPE, n
     result: inside ? [{ ...band(6.0, 7.2, dir), surface: 'shoulder' }, { ...band(7.2, 10.8, dir), surface: 'pavement' }] : [{ ...band(10.8, 14.4, dir), surface: 'pavement' }],
     // About three days to dig, lay the pipe, backfill and patch.
     ratePerDay: 6,
-    crew: 'dig',
+    crew: 'pipe',
   };
 }
 

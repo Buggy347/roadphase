@@ -1,6 +1,6 @@
 import { deviceOf, signD } from '../core/model/devices';
 import type { Centerline } from '../core/geometry/centerline';
-import type { Rect } from '../core/model/level';
+import type { Rect, WorkItem } from '../core/model/level';
 import type { LaneNetwork, NetLane } from '../core/sim/laneNetwork';
 import type { Camera } from './camera';
 import { COLORS, stripColor, surfaceColor } from './colors';
@@ -47,11 +47,11 @@ export function fillBand(ctx: CanvasRenderingContext2D, cl: Centerline, a: numbe
 }
 
 /**
- * Draw the road for one phase. While a plan plays, `opts.equipment` is off (the moving
- * crews stand in for the parked machines) and `opts.afterZones` draws the work in
- * progress on top of the work zones, under the lane lines, cones and signs.
+ * Draw the road for one phase. While a plan plays, `opts.work` draws the work in
+ * progress, under the lane lines, cones and signs. Without it, work zones are shown
+ * as dug-up ground with parked machines.
  */
-export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView, opts: { equipment?: boolean; afterZones?: () => void } = {}): void {
+export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView, opts: { work?: () => void } = {}): void {
   const cl = net.centerline;
   const a = Math.max(-200, view.s0);
   const b = Math.min(net.length + 200, view.s1);
@@ -76,8 +76,11 @@ export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: 
     ctx.closePath();
     ctx.fill();
   }
-  for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view, opts.equipment ?? true);
-  opts.afterZones?.();
+  if (opts.work) {
+    opts.work();
+    for (const z of net.input.activeZones) drawZoneEdge(ctx, cl, z, view);
+  } else for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view);
+  drawStandingRails(ctx, net, view);
   drawMarkings(ctx, net, view);
   drawPullOffPaint(ctx, net, view);
   drawCones(ctx, net, view);
@@ -105,7 +108,7 @@ function outlineRect(ctx: CanvasRenderingContext2D, cl: Centerline, r: Rect, vie
   ctx.stroke();
 }
 
-function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, view: RoadView, equipment: boolean): void {
+function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, view: RoadView): void {
   const a = Math.max(z.sMin, view.s0);
   const b = Math.min(z.sMax, view.s1);
   if (b <= a) return;
@@ -130,7 +133,7 @@ function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, vi
 
   // Some equipment, at fixed spots so it does not jump around while panning.
   const mid = (z.dMin + z.dMax) / 2;
-  for (let s = z.sMin + 70; equipment && s < z.sMax - 20; s += 160) {
+  for (let s = z.sMin + 70; s < z.sMax - 20; s += 160) {
     if (s < a - 10 || s > b + 10) continue;
     const p = cl.toWorld(s, mid);
     ctx.save();
@@ -143,9 +146,53 @@ function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, vi
     ctx.restore();
   }
 
+  drawZoneEdge(ctx, cl, z, view);
+}
+
+function drawZoneEdge(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, view: RoadView): void {
   ctx.strokeStyle = COLORS.workEdge;
   ctx.lineWidth = Math.max(0.2, 1.2 / view.scale);
   outlineRect(ctx, cl, z, view);
+}
+
+/** Where the guardrail stands for a guardrail job: just inside the work's outer edge. */
+export function railD(item: WorkItem): number {
+  const { dMin, dMax } = item.footprint;
+  return item.dir > 0 ? dMax - 0.35 : dMin + 0.35;
+}
+
+/** A length of guardrail: rusty if old, bright if new. */
+export function drawRail(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, d: number, age: 'old' | 'new', view: RoadView): void {
+  if (b <= a) return;
+  const p = cl.toWorld(a, d);
+  const q = cl.toWorld(b, d);
+  ctx.save();
+  ctx.strokeStyle = age === 'old' ? '#8b7a68' : '#e8ecef';
+  ctx.lineWidth = Math.max(0.25, 1.4 / view.scale);
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y);
+  ctx.lineTo(q.x, q.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Guardrails a job replaces, where nobody is working on them now: new where already replaced. */
+function drawStandingRails(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
+  for (const item of net.level.workItems) {
+    if (item.crew !== 'guardrail') continue;
+    const { sMin, sMax } = item.footprint;
+    const d = railD(item);
+    const here = (r: Rect): boolean => r.dMin <= d && r.dMax >= d && r.sMax > sMin && r.sMin < sMax;
+    const active = net.input.activeZones.filter(here);
+    const built = net.input.builtPatches.filter(here);
+    const cuts = [...new Set([sMin, sMax, ...[...active, ...built].flatMap((r) => [r.sMin, r.sMax])])].sort((x, y) => x - y);
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const mid = (cuts[i] + cuts[i + 1]) / 2;
+      const covers = (r: Rect): boolean => r.sMin < mid && r.sMax > mid;
+      if (active.some(covers)) continue;
+      drawRail(ctx, net.centerline, Math.max(cuts[i], view.s0), Math.min(cuts[i + 1], view.s1), d, built.some(covers) ? 'new' : 'old', view);
+    }
+  }
 }
 
 /**
