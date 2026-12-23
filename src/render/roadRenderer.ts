@@ -5,6 +5,7 @@ import type { LaneNetwork, NetLane } from '../core/sim/laneNetwork';
 import type { Camera } from './camera';
 import { COLORS, stripColor, surfaceColor } from './colors';
 import { grassFill } from './grass';
+import { lineAt, type LaneLine } from './laneLines';
 import { drawSign, signRadius } from './signs';
 
 /** The part of the road on screen, as a range of s. */
@@ -201,42 +202,23 @@ function drawStandingRails(ctx: CanvasRenderingContext2D, net: LaneNetwork, view
 }
 
 /**
- * Lane lines follow the lane paths of this phase: dashed white between lanes
- * of one direction, solid white on the right edge, solid yellow on the left.
+ * Lane lines: dashed white between lanes of one direction, solid white on the
+ * right edge, solid yellow on the left. See laneLines.ts for where they go.
  */
 function drawMarkings(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
   const k0 = net.kOfS(view.s0);
   const k1 = net.kOfS(view.s1);
-  const ds = net.ds;
   ctx.save();
   ctx.lineWidth = Math.max(0.15, 2 / view.scale);
-  const adjacent = (lane: NetLane, other: NetLane | null, k: number, d: number): boolean =>
-    !!other && other.open[k] === 1 && Math.abs(d - other.path.dAt(k * ds)) <= lane.width * 1.6;
-
+  const stroke = (lane: NetLane, which: LaneLine, color: string, dash: number[]): void => {
+    ctx.setLineDash(dash);
+    ctx.strokeStyle = color;
+    strokeRuns(ctx, net, k0, k1, (k) => lineAt(net, lane, which, k));
+  };
   for (const lane of net.lanes) {
-    const right = lane.right >= 0 ? net.lanes[lane.right] : null;
-    const left = lane.left >= 0 ? net.lanes[lane.left] : null;
-    const half = (lane.width / 2) * lane.dir;
-
-    ctx.setLineDash([]);
-    ctx.strokeStyle = COLORS.white;
-    strokeRuns(ctx, net, k0, k1, (k) => {
-      const d = lane.path.dAt(k * ds);
-      return lane.open[k] && !adjacent(lane, right, k, d) ? d + half : null;
-    });
-    ctx.strokeStyle = COLORS.yellow;
-    strokeRuns(ctx, net, k0, k1, (k) => {
-      const d = lane.path.dAt(k * ds);
-      return lane.open[k] && !adjacent(lane, left, k, d) ? d - half : null;
-    });
-    if (right) {
-      ctx.setLineDash([3, 9]);
-      ctx.strokeStyle = COLORS.white;
-      strokeRuns(ctx, net, k0, k1, (k) => {
-        const d = lane.path.dAt(k * ds);
-        return lane.open[k] && adjacent(lane, right, k, d) ? (d + right.path.dAt(k * ds)) / 2 : null;
-      });
-    }
+    stroke(lane, 'right', COLORS.white, []);
+    stroke(lane, 'left', COLORS.yellow, []);
+    stroke(lane, 'between', COLORS.white, [3, 9]);
   }
   ctx.restore();
 }

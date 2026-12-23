@@ -218,6 +218,7 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 - Temporary paving is charged per m² over bare ground. Each spot is built once, and paving over pavement is free.
 - Whenever a lane moves, its temporary lines are painted and the old ones ground off, at $0.25 per foot of lane line in
   level 1. This includes moving back at the end. A lane kept in place between phases costs nothing more.
+  Closing a lane with cones leaves its lines where they are and costs nothing.
 
 ### Barrier between opposing traffic
 
