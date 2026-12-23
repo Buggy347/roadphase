@@ -13,7 +13,10 @@ import { HALF, LEVEL01_PROJECT, band, dirId, level01, lines, mirrorStrips, pipe,
  *   squeeze    inside lanes rebuilt, busy day and night: temporary paving
  *   guardrail  slow work beside fast traffic: concrete barrier
  *
- * The versions offered in the game, with their star limits, are in variants.json,
+ * Some pipe repairs, resurfacings and rebuilds have a wide outside shoulder: room to
+ * move a lane onto instead of closing one or paving.
+ *
+ * The versions offered in the game, with what a good plan for each costs, are in variants.json,
  * written by scripts/makeJobs.ts from the reference plans in tests/fixtures/jobPlans.ts.
  */
 
@@ -28,6 +31,8 @@ interface CommonSpec {
   demand: [number, number];
   /** Which sides of the road have work. */
   dirs: Dir[];
+  /** The outside shoulders are WIDE_SHOULDER wide, so a lane fits on them. Absent: the kind's usual shoulder. */
+  wideShoulder?: true;
 }
 
 export type PipesSpec = CommonSpec & { kind: 'pipes'; /** Stations of the pipes. */ at: number[]; setup: number };
@@ -71,6 +76,16 @@ const SQUEEZE_HALF: typeof HALF = [
   { from: 15.0, to: 45.0, surface: 'grass', role: 'verge' },
 ];
 
+/** How wide a wide outside shoulder is (m): both lanes fit beside any one-lane work, about 15 ft against the usual 10. */
+export const WIDE_SHOULDER = 4.5;
+
+/** Level 1's cross-section with a wide outside shoulder. */
+const WIDE_HALF: typeof HALF = [
+  ...HALF.slice(0, 3),
+  { from: 14.4, to: 14.4 + WIDE_SHOULDER, surface: 'shoulder', role: 'shoulder' },
+  { from: 14.4 + WIDE_SHOULDER, to: 45.0, surface: 'grass', role: 'verge' },
+];
+
 /** Digging out and rebuilding one direction's inside lane and median shoulder, with 0.3 m of working room. */
 function rebuildInside(dir: Dir, on: Stretch, name: string): WorkItem {
   return {
@@ -101,6 +116,9 @@ function guardrail(dir: Dir, spec: GuardrailSpec, name: string): WorkItem {
   };
 }
 
+/** How wide a job's outside shoulders are (m). */
+export const shoulderWidth = (spec: JobSpec): number => (spec.wideShoulder ? WIDE_SHOULDER : spec.kind === 'squeeze' ? 0.6 : 3);
+
 /** A length in words a driver would use. */
 export function lengthWords(m: number): string {
   const ft = mToFt(m);
@@ -118,17 +136,20 @@ export const sidesWords = (spec: JobSpec, names: DirNames): string => (spec.dirs
 
 function brief(spec: JobSpec, names: DirNames): string {
   const sides = sidesWords(spec, names);
+  const wide = spec.wideShoulder ? ` The outside shoulder is ${Math.round(mToFt(WIDE_SHOULDER))} ft wide, so there is room to move a lane onto it.` : '';
   const directions = spec.dirs.length === 2 ? 'in both directions' : `on ${sides}`;
   switch (spec.kind) {
     case 'pipes':
       return (
         `Lay ${spec.at.length === 1 ? 'a new drainage pipe' : `${spec.at.length} new drainage pipes`} under ${sides} of this highway. ` +
-        'Each pipe is dug in two halves, so one lane can stay open. Traffic is light, but each phase costs money to set up.'
+        'Each pipe is dug in two halves, so one lane can stay open. Traffic is light, but each phase costs money to set up.' +
+        wide
       );
     case 'resurface':
       return (
         `Resurface ${lengthWords(spec.sMax - spec.sMin)} of the ${spec.lane === 'in' ? 'inside' : 'outside'} lane ${directions} of this busy highway. ` +
-        'Closing a lane in the daytime backs up traffic for miles. At night the road is nearly empty.'
+        'Closing a lane in the daytime backs up traffic for miles. At night the road is nearly empty.' +
+        wide
       );
     case 'widen':
       return (
@@ -140,7 +161,8 @@ function brief(spec: JobSpec, names: DirNames): string {
     case 'squeeze':
       return (
         `Rebuild ${lengthWords(spec.sMax - spec.sMin)} of the inside lanes ${directions} of this city freeway. ` +
-        'It is busy day and night, so closing a lane backs up traffic at any hour. The outside shoulder is too narrow to drive on.'
+        'It is busy day and night, so closing a lane backs up traffic at any hour.' +
+        (wide || ' The outside shoulder is too narrow to drive on.')
       );
     case 'guardrail':
       return (
@@ -209,25 +231,26 @@ function kindLevel(spec: JobSpec, names: DirNames): Pick<Level, 'workItems'> & P
           { id: 'night', label: 'Overnight', demandFactor: 0.4 },
         ],
         workItems: each((dir) => [guardrail(dir, spec, name(dir))]),
-        costs: { ...level01.costs, workerExposurePerVehKm: 5, devicePerFt: { ...level01.costs.devicePerFt, barrier: 8 } },
+        costs: { ...level01.costs, workerExposurePerVehKm: 5, devicePerFt: { ...level01.costs.devicePerFt, barrier: 6 } },
       };
   }
 }
 
 /**
  * The level for one version of a job. `id` is the version's id (plans are saved under it);
- * `title` and `names` dress it up for one contract and change nothing about the traffic.
+ * `pay`, `title` and `names` dress it up for one contract and change nothing about the traffic.
  */
-export function jobLevel(id: string, spec: JobSpec, starCosts: [number, number, number], title = KIND_INFO[spec.kind].title, names: DirNames = EAST_WEST): Level {
+export function jobLevel(id: string, spec: JobSpec, pay: number, title = KIND_INFO[spec.kind].title, names: DirNames = EAST_WEST): Level {
   return {
     ...level01,
     ...kindLevel(spec, names),
+    ...(spec.wideShoulder ? { strips: mirrorStrips(WIDE_HALF) } : {}),
     id,
     name: title,
     brief: brief(spec, names),
     directionNames: names,
     speedLimit: mphToMs(spec.mph),
     demand: spec.demand,
-    scoring: { ...level01.scoring, starCosts },
+    scoring: { ...level01.scoring, pay },
   };
 }

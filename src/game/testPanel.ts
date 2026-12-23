@@ -52,13 +52,13 @@ export function costSoFar(play: PlayRun): number {
   return f.setup + f.paving + f.devices + f.signs + f.lines + play.outcomes.reduce((sum, o) => sum + o.delayCost + o.safetyCost + o.incidentCost, 0);
 }
 
-/** The stars still in reach, in a sentence. */
-export function starsInReach(play: PlayRun): string {
-  if (play.outcomes.some((o) => o.problems.length)) return "A phase failed, so this plan can't earn stars.";
-  if (coverage(play.level, play.plan).unassigned.length) return "Some work is in no phase, so this plan can't earn stars.";
-  const cost = costSoFar(play);
-  const stars = [3, 2, 1].find((n) => cost <= play.level.scoring.starCosts[n - 1]);
-  return stars ? `${plural(stars, 'star')} if the job stays under ${fmtMoney(play.level.scoring.starCosts[stars - 1])}.` : 'Over the limit for even 1 star.';
+/** What would be left of the job's pay if nothing more were charged, in a sentence. */
+export function leftToEarn(play: PlayRun): string {
+  if (play.outcomes.some((o) => o.problems.length)) return 'A phase failed, so this plan earns nothing.';
+  if (coverage(play.level, play.plan).unassigned.length) return 'Some work is in no phase, so this plan earns nothing.';
+  const { pay } = play.level.scoring;
+  const left = pay - costSoFar(play);
+  return left > 0 ? `The job pays ${fmtMoney(pay)}, so ${fmtMoney(left)} is left for you so far.` : `That is more than the ${fmtMoney(pay)} the job pays.`;
 }
 
 /** Both directions' numbers for a finished phase. */
@@ -76,13 +76,13 @@ export class TestPanel {
   private readonly clock = el('div', { class: 'handwritten test-clock' });
   private readonly about = el('p');
   private readonly cost = el('div', { class: 'handwritten test-total' });
-  private readonly reach = el('p');
+  private readonly left = el('p');
   private readonly list = el('ol', { class: 'test-list' });
   /** What the list shows, so it is only rebuilt when that changes (a tooltip on it stays open). */
   private shown = '';
 
   constructor(skipPhase: HTMLElement, skipAll: HTMLElement) {
-    const costPaper = el('section', { class: 'paper yellow test-cost' }, el('h2', {}, 'Cost So Far'), this.cost, this.reach);
+    const costPaper = el('section', { class: 'paper yellow test-cost' }, el('h2', {}, 'Cost So Far'), this.cost, this.left);
     tooltip(costPaper, () => tip('Cost So Far', ['What the plan costs to set up is counted from the start.', 'Driver delay, safety and breakdowns are added as each phase finishes.']));
     this.root = el(
       'div',
@@ -101,7 +101,7 @@ export class TestPanel {
     this.clock.textContent = now.clock;
     this.about.textContent = now.about;
     this.cost.textContent = fmtMoney(costSoFar(play));
-    this.reach.textContent = starsInReach(play);
+    this.left.textContent = leftToEarn(play);
     this.updateList(play);
   }
 

@@ -36,25 +36,30 @@ work, each with many versions (`src/levels/variants.json`). Every contract gives
 | `pipes`: Pipe repair | where, one or two pipes, one or both sides, traffic, speed, set-up price | phases and cone tapers on a quiet road | cones (the starting kit is enough) |
 | `resurface`: Resurfacing | length, inside or outside lane, one or both sides, traffic, speed | working at night, because a day closure queues for miles | light towers, cones |
 | `widen`: Add a lane | length, with or without a drainage pipe, traffic, speed | shifting lanes instead of closing them | line painting truck, cones |
-| `squeeze`: Rebuild inside lanes | length, traffic, how busy nights are, speed | temporary paving, on a road that is busy day and night with no shoulder | paving machine, line truck, cones |
+| `squeeze`: Rebuild inside lanes | length, traffic, how busy nights are, speed | temporary paving, on a road that is busy day and night with almost no shoulder | line truck, cones, and a paving machine unless the shoulder is wide |
 | `guardrail`: Replace guardrail | length, one or both sides, traffic, speed, work rate | protecting workers from fast traffic, which the contract charges for | concrete barrier |
 
-Each version is level 1's straight highway with its own work, traffic and prices (`src/levels/careerLevels.ts`). Its
-star limits and required equipment come from simulating the kind's reference plans on it (`tests/fixtures/jobPlans.ts`):
+About one in four pipe repairs, resurfacings and rebuilds has a **wide outside shoulder** (15 ft instead of 10, or 2 on
+the rebuilds): enough room to move a lane onto it instead of closing one or paving. The contract says so, and so does
+free play's list (try `/?free=1&level=squeeze-wide-01`). On resurfacing, that means working by day with a line truck
+instead of at night with light towers. Moving lanes takes the shoulder away from breakdowns.
+
+Each version is level 1's straight highway with its own work, traffic and prices (`src/levels/careerLevels.ts`). What it
+pays and the equipment it requires come from simulating one good plan on it (`tests/fixtures/jobPlans.ts`):
 
 ```
-npm run make-jobs                  # re-price every version, and top up to 24 of each kind
-npm run make-jobs -- --check       # say what would change, without writing (about 10 minutes)
+npm run make-jobs                  # re-price every version, and top up to 24 of each kind (and 8 with a wide shoulder)
+npm run make-jobs -- --check       # say what would change, without writing (a few minutes)
 npm run make-jobs -- --kind pipes  # just one kind
 ```
 
 Run it after changing how traffic behaves or what things cost. Versions keep their settings and ids, and only the
-prices change. `tests/stars/` re-simulates two versions of each kind, and `tests/contracts.test.ts` checks all of them
+prices change. `tests/goodPlans.test.ts` re-simulates one version of each kind, and `tests/contracts.test.ts` checks all of them
 quickly.
 
 ### Job board (`/?career=1`)
 
-- Shows your bank balance, your reputation (the stars of every contract handed in) and five random contracts.
+- Shows your bank balance, how many jobs you have done and five random contracts.
 - Your current contract is the large paper on the left. If you have not taken one, it is a job you can take. The other
   contracts are on smaller papers, each a different color, which say whether you can take them or what equipment is
   missing.
@@ -63,8 +68,8 @@ quickly.
 
 ### Contract screen (`/?contract=<id>`, from the board)
 
-- One large paper: the brief, a picture of the road, the pay, the three star limits with their bonuses, and the
-  equipment you need. Each equipment line says "Enough", or how many to buy and what that costs.
+- One large paper: the brief, a picture of the road, how wide its shoulder is, the pay, what your plan will be charged
+  for, and the equipment you need. Each equipment line says "Enough", or how many to buy and what that costs.
 - The main button is "Take the Job" once you own it all, and "Go to the Yard" until then.
 - A contract you have taken stays on the board until you hand it in.
 
@@ -87,16 +92,17 @@ quickly.
 
 ### Getting paid
 
-- Test as often as you like. The contract remembers your best test.
+- Test as often as you like. The contract remembers your cheapest test that worked.
 - **Hand In and Get Paid** (on the results page, and on the clipboard) pays for that test. A contract pays once.
-- You get the pay (the 1-star cost limit plus 10 to 25%, depending on the client) minus the plan's total cost, plus a
-  bonus for stars (+10% of pay at 2 stars, another +25% at 3).
+- You get the pay minus the plan's total cost, so every dollar you save is yours. There are no stars or score limits.
+- The pay is twice what a known good plan costs, plus 10 to 25% depending on the client. `PAY_FACTOR` in
+  `src/levels/jobs.ts` is the "twice".
 - The contract then leaves the board, one or two contracts you have not taken expire, and new ones come in.
-- A test that fails, or costs too much for a star, costs you nothing.
+- A plan that fails, or costs more than the pay, can't be handed in. Testing it costs you nothing.
 
 ### Free play (`/?free=1`)
 
-- Everything is unlocked and there is no money.
+- Everything is unlocked and there is nothing to buy. Results still show what the job would pay and what you would make.
 - Two lists in the top bar pick the job: the kind of work (or level 1), then which version of it. These are the same
   versions career contracts use. `/?free=1&level=pipes-05` opens one directly.
 - The dice button beside the lists picks one at random. Free play opens on the last one used.
@@ -107,8 +113,8 @@ quickly.
 
 ### Where the numbers are
 
-Prices are in `src/core/career/kit.ts`, pay and bonuses in `src/core/career/money.ts`, and the board rules in
-`src/core/career/contracts.ts`. `tests/career.test.ts` checks that 2-star tests can pay their way to every kind of job.
+Prices are in `src/core/career/kit.ts`, pay in `src/levels/jobs.ts`, getting paid in `src/core/career/money.ts`, and the board rules in
+`src/core/career/contracts.ts`. `tests/career.test.ts` checks that so-so plans can pay their way to every kind of job.
 
 ## The editor (game page)
 
@@ -117,7 +123,7 @@ The screen has these parts:
 - **Clipboard** (down the right side): the To Do list (add phases, assign work, add traffic control, test your plan, review
   results), what is done, and one green button that goes to whatever the plan needs next. The steps never lock: any can
   be opened at any time. They are worked out from the plan in `src/game/steps.ts`. Under them is the cost before delay,
-  against the most the job can cost for each number of stars. A limit the plan is already over is crossed out.
+  what the job pays, and what that leaves for you.
 - **Tools** (paper strip above the road): Look, and the tools of the step you are on (Split is with the traffic control tools).
   Pressing a tool's key goes to its step. Point at a tool for what it does, how to use it and its key.
 - **Beside the tools**: one sentence that says what to do (point at it for more), and the tool's options. Cones: what new lines are made of,
@@ -163,9 +169,9 @@ skipping give the same result, which matches `npm run score`. Cars are drawn bet
 look smooth.
 
 - While testing, Pause (Space), the speeds and Stop (Esc) are in the top bar. Three papers under the road show what is
-  running, the cost so far with the stars still in reach, and the list of phases with "Skip Phase" and "Skip to Results"
+  running, the cost so far with what it leaves of the pay, and the list of phases with "Skip Phase" and "Skip to Results"
   (`src/game/testPanel.ts`).
-- The results fill the page (`src/game/resultsView.ts`): the stars and what they missed by, what the job cost, what a
+- The results fill the page (`src/game/resultsView.ts`): what you make, what the job cost, what a
   contract pays, what to do next, and how each phase went. "More Details" has every number of every phase.
 
 While a phase is tested, the work goes through its real steps, each with its own machine and label, and the ground changes
@@ -228,6 +234,16 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 - A limit of 40 mph or less also satisfies the rule, but only over the stretch it covers.
 - The rule is in `src/core/sim/headOn.ts`.
 
+### Merging at a closed lane
+
+- Drivers start looking for a gap well before the cones: they line up behind a car in the open lane, and the next one
+  back makes room. While merging they put up with a shorter gap, then drop back to their usual one.
+- In slow traffic everyone lets one car in and then goes, so the two lanes take turns near the cones.
+- One lane carries about 1,450 cars an hour past a closure, because drivers going single file hang back. With more
+  traffic than that a queue still builds, but it keeps rolling.
+- Work with no cones or sign ahead of it is still noticed late, so cars brake hard and get stuck there.
+- The numbers are in `src/core/sim/config.ts`; the merging itself is `lineUp` in `src/core/sim/sim.ts`.
+
 ### Signs
 
 - A road-work-ahead sign ($400) or arrow board ($1,500) makes drivers who have passed it, within 1.5 km upstream, notice
@@ -237,7 +253,7 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
   faces.
 - Identical signs in several phases are bought once.
 - To use your own sign pictures, put files named `warning`, `arrow` or `speed` (`.svg` or `.png`, square, with a clear
-  background) in `src/render/sign-art/`. The arrow board's arrow should point up: the game turns it toward the open lane.
+  background) in `src/render/sign-art/`. Without one, the warning sign is a message board on a trailer, seen from above. The arrow board's arrow should point up: the game turns it toward the open lane.
 
 ### Breakdowns
 
@@ -273,13 +289,13 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
   squared and by how much the devices in between shield the workers. Level 1 charges $0.20 per weighted vehicle-km, in
   the safety line.
 
-### Passing and stars
+### Passing and pay
 
 - A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).
-- A failed or unfinished plan earns no stars. Otherwise stars come from the total cost (level data).
-- Level 1's star limits are $275k / $246k / $200k. They were set from the reference plans in
-  `tests/fixtures/level01Plans.ts` (1 star ≈ $249k, 2 stars ≈ $242k, 3 stars ≈ $195k) and are checked in
-  `tests/score.test.ts`. Each reference plan digs the inside pipe halves in a night phase.
+  Gridlock means no car has left the road for 3 minutes and the first in line is not moving.
+- A failed or unfinished plan earns nothing. Otherwise you make the job's pay minus the total cost.
+- Level 1 pays $390k. Its reference plans (`tests/fixtures/level01Plans.ts`) cost about $194k (outside lanes shifted onto
+  the new pavement), $240.5k (tie-ins staged) and $242.3k (outside lanes closed).
 
 ## Traffic sandbox (`/sandbox.html`)
 
@@ -308,7 +324,7 @@ A page for watching how traffic behaves, opened from the Plan Menu in free play.
 | `src/core/geometry` | Centerline polyline, (s, d) road coordinates, lane paths, surfaces |
 | `src/core/model` | Level and plan data types, plan editing operations, plan files |
 | `src/core/sim` | Lane network compiler, IDM + MOBIL traffic simulation, metrics, stepwise phase runs |
-| `src/core/scoring` | Turning phase runs into costs, pass/fail and stars |
+| `src/core/scoring` | Turning phase runs into costs, pass/fail and profit |
 | `src/levels` | Level data and the sandbox scenarios |
 | `src/render` | Canvas drawing: road, traffic, planned work and stationing, overview strip, pan/zoom viewport |
 | `src/game` | The game page: plan store with undo, editor tools, editor overlay, the test and its results |

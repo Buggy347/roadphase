@@ -75,6 +75,8 @@ export interface NetLane {
   readonly lcRight: Uint8Array;
   /** 1 where work or cones are close enough that drivers leave longer gaps. */
   readonly workNear: Uint8Array;
+  /** 1 where the lanes beside it are closed, so its traffic goes past single file. */
+  readonly singleFile: Uint8Array;
   readonly cap: Float32Array;
   /** Per s-sample: how exposed workers beside the lane are to its traffic (0 none, 1 fully). */
   readonly exposure: Float32Array;
@@ -179,6 +181,7 @@ export class LaneNetwork {
         lcLeft: new Uint8Array(n),
         lcRight: new Uint8Array(n),
         workNear: new Uint8Array(n),
+        singleFile: new Uint8Array(n),
         cap: new Float32Array(n).fill(Infinity),
         exposure: new Float32Array(n),
         capAhead: new Float32Array(n).fill(Infinity),
@@ -294,9 +297,11 @@ export class LaneNetwork {
     return lane.exposure[this.kAt(lane, x)];
   }
 
-  /** Multiplier on drivers' time gap: they hang back more beside work and cones. */
+  /** Multiplier on drivers' time gap: they hang back more beside work and cones, and most of all single file past a closed lane. */
   headwayAt(lane: NetLane, x: number): number {
-    return lane.workNear[this.kAt(lane, x)] ? this.cfg.workZoneHeadwayFactor : 1;
+    const k = this.kAt(lane, x);
+    if (lane.singleFile[k]) return this.cfg.singleFileHeadwayFactor;
+    return lane.workNear[k] ? this.cfg.workZoneHeadwayFactor : 1;
   }
 
   canChange(lane: NetLane, side: -1 | 1, x: number): boolean {
@@ -513,6 +518,7 @@ export class LaneNetwork {
 
       lane.cap[k] = f < 0.999 ? Math.min(abs, limit * cfg.capReference * f) : abs;
       lane.workNear[k] = sc.workNear[k];
+      lane.singleFile[k] = (left || right) && !left?.open[k] && !right?.open[k] ? 1 : 0;
       lane.exposure[k] = sc.exposure[k];
     }
 

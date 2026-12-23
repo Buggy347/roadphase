@@ -22,7 +22,7 @@ describe("a phase's card", () => {
     expect(words(at('pipes-04'), ['eb-pipe1-in', 'eb-pipe2-in'])).toBe('Inside Pipe Halves, Eastbound');
     expect(words(level01, ['eb-widen', 'wb-widen', 'eb-tiein'])).toBe('New Lanes on Both Sides, Eastbound Tie-In');
     const v = variantById('guardrail-02') as Variant;
-    expect(words(jobLevel(v.id, v.spec, v.starCosts, 'x', ['Northbound', 'Southbound']), ['eb-guardrail'])).toBe('Guardrail, Northbound');
+    expect(words(jobLevel(v.id, v.spec, 1, 'x', ['Northbound', 'Southbound']), ['eb-guardrail'])).toBe('Guardrail, Northbound');
   });
 
   it('has a short name for every kind of work', () => {

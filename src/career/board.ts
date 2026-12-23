@@ -1,8 +1,9 @@
 import { canTake, changeOffer, fillBoard } from '../core/career/contracts';
 import { KIT, KIT_ITEMS, kitPrice, kitShortfall, type Kit, type KitItemId } from '../core/career/kit';
-import { SELL_BACK, buy, cantBuy, cantSell, jobPay, offerOf, payout, sell, sellPrice } from '../core/career/money';
-import { sidesWords, workLength } from '../levels/careerLevels';
+import { SELL_BACK, buy, cantBuy, cantSell, handInPays, jobPay, offerOf, sell, sellPrice } from '../core/career/money';
+import { shoulderWidth, sidesWords, workLength } from '../levels/careerLevels';
 import { CATALOGUE, contractJob, jobOnBoard, type ContractJob } from '../levels/jobs';
+import { mToFt } from '../core/units';
 import { defaultStore } from '../platform/storage';
 import { drawJobPicture } from '../render/jobPicture';
 import { el, icon, tip, tooltip } from '../ui/dom';
@@ -29,7 +30,6 @@ let save = loadCareer(storage);
 
 const fmtMoney = (n: number): string => `$${Math.round(n).toLocaleString()}`;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-const starsText = (n: number): string => '★'.repeat(n) + '☆'.repeat(3 - n);
 
 type View = { kind: 'menu' } | { kind: 'board' } | { kind: 'contract'; job: ContractJob } | { kind: 'yard'; from?: ContractJob };
 
@@ -108,7 +108,7 @@ const link = (label: string, href: string, cls = 'btn'): HTMLAnchorElement => el
 const app = document.getElementById('app') as HTMLDivElement;
 app.classList.add('board');
 const bankEl = el('span', { class: 'bank' });
-const repEl = el('span', { class: 'rep' });
+const doneEl = el('span', { class: 'jobs-done' });
 const navMenu = button('← Menu', () => go({ kind: 'menu' }));
 const navBoard = button('Jobs', () => go({ kind: 'board' }));
 const navYard = button('Yard', () => go({ kind: 'yard' }));
@@ -118,7 +118,7 @@ const top = el(
   el('strong', { class: 'title' }, 'RoadPhaser'),
   el('span', { class: 'nav' }, navMenu, navBoard, navYard),
   el('span', { class: 'spacer' }),
-  repEl,
+  doneEl,
   bankEl,
 );
 const main = el('main', { class: 'board-main' });
@@ -126,13 +126,13 @@ const main = el('main', { class: 'board-main' });
 app.append(titleScene(), top, main);
 
 tooltip(bankEl, () => tip('Bank', ['Your money for buying equipment. It never goes below zero.']));
-tooltip(repEl, () => tip('Reputation', ['Total stars from the contracts you have handed in.', `Contracts handed in: ${save.done}.`]));
+tooltip(doneEl, () => tip('Jobs Done', ['Contracts you have handed in and been paid for.']));
 tooltip(navYard, () => tip('Yard', ['Buy and sell equipment. In a career job you can only use what you own.']));
 tooltip(navMenu, () => tip('Menu', ['Back to the title page. Your career is saved.']));
 
 function render(): void {
   bankEl.textContent = fmtMoney(save.bank);
-  repEl.textContent = `★ ${plural(save.stars, 'Star')}`;
+  doneEl.textContent = `${plural(save.done, 'Job')} Done`;
   // A contract is one of the jobs.
   navBoard.classList.toggle('active', view.kind === 'board' || view.kind === 'contract');
   navYard.classList.toggle('active', view.kind === 'yard');
@@ -160,12 +160,12 @@ function menuView(): HTMLElement[] {
   const career = button('', () => openCareer(), 'exit-strip');
   career.append(
     started
-      ? el('span', {}, 'Continue Career Mode', el('small', {}, el('span', {}, `${fmtMoney(save.bank)} in the Bank`), el('span', {}, `★ ${plural(save.stars, 'Star')}`)))
+      ? el('span', {}, 'Continue Career Mode', el('small', {}, el('span', {}, `${fmtMoney(save.bank)} in the Bank`), el('span', {}, `${plural(save.done, 'Job')} Done`)))
       : 'Start Career Mode',
     exitArrow(),
   );
   const free = link('', editorUrl(null), 'road-sign free');
-  free.append(el('h2', {}, 'Free Play', exitArrow()), el('p', {}, 'Any job, every tool, no budget. Your career is not affected.'));
+  free.append(el('h2', {}, 'Free Play', exitArrow()), el('p', {}, 'Any job, every tool, nothing to buy. Your career is not affected.'));
   return [
     el(
       'div',
@@ -224,6 +224,20 @@ function workBox(job: ContractJob, wide = false): HTMLElement {
 const rushBox = (job: ContractJob): HTMLElement =>
   formBox('Rush Hour', `${Math.max(...job.level.demand).toLocaleString()} cars/h`, { help: 'Cars and trucks per hour in each direction, at the busiest time of day.' });
 
+/** "10 ft", or "15 ft, Fits a Lane": a wide shoulder is room to move traffic onto. */
+function shoulderBox({ spec }: ContractJob): HTMLElement {
+  const width = `${Math.round(mToFt(shoulderWidth(spec)))} ft`;
+  return formBox('Shoulder', spec.wideShoulder ? `${width}, Fits a Lane` : width, {
+    help: spec.wideShoulder ? 'The paved strip along the outside of the road. This one is wide enough to move a lane of traffic onto.' : 'The paved strip along the outside of the road. This one is too narrow for a lane of traffic.',
+  });
+}
+
+/** "Taken, Pays You $28,000": how a taken contract stands. */
+function takenWords(job: ContractJob): string {
+  const now = handInPays(save, job);
+  return now ? `Ready to Hand In for ${fmtMoney(now.earned)}` : 'No Paying Test Yet';
+}
+
 const seeContract = (job: ContractJob, cls: string): HTMLElement => button('See Contract', () => go({ kind: 'contract', job }), cls);
 
 /** The job to work on next, as a full form with the page's main button: one you have taken, or else one you can take. */
@@ -246,9 +260,9 @@ function workOrder(job: ContractJob): HTMLElement {
         rushBox(job),
         formBox('Speed Limit', `${spec.mph} mph`),
         offer.taken
-          ? formBox('Status', offer.best ? `Ready to Hand In ${starsText(offer.best.stars)}` : 'No Stars Yet', {
+          ? formBox('Status', takenWords(job), {
               wide: true,
-              help: offer.best ? 'Open the plan to hand it in and get paid, or to try for more stars.' : 'Open the plan and test it. You can hand it in once a test earns a star.',
+              help: handInPays(save, job) ? 'Open the plan to hand it in and get paid, or to make it cheaper first.' : 'Open the plan and test it. You can hand it in once a test costs less than the job pays.',
             })
           : formBox('Equipment', 'You Have Enough ✓', { wide: true }),
       ),
@@ -262,7 +276,7 @@ function workOrder(job: ContractJob): HTMLElement {
 /** Whether you could start this job now, in a few words, and what is missing if not. */
 function jobStatus(job: ContractJob): HTMLElement {
   const { offer } = job;
-  if (offer.taken) return el('p', { class: 'slip-status taken' }, offer.best ? `Taken, Ready to Hand In ${starsText(offer.best.stars)}` : 'Taken, No Stars Yet');
+  if (offer.taken) return el('p', { class: 'slip-status taken' }, `Taken, ${takenWords(job)}`);
   const missing = kitShortfall(job.requiredKit, save.owned);
   const cost = kitPrice(missing);
   if (cost === 0) return el('p', { class: 'slip-status ready' }, '✓ Ready to Take');
@@ -276,7 +290,7 @@ function contractSlip(job: ContractJob): HTMLElement {
     el(
       'article',
       { class: 'paper slip' },
-      el('div', { class: 'slip-head' }, routeShield(offer.route), el('div', {}, jobName(job), el('p', {}, `Near ${offer.place}`)), workArt(job.kind)),
+      el('div', { class: 'slip-head' }, routeShield(offer.route), el('div', {}, jobName(job), el('p', {}, `Near ${offer.place}${job.spec.wideShoulder ? ', Wide Shoulder' : ''}`)), workArt(job.kind)),
       el('dl', { class: 'form-boxes' }, workBox(job), rushBox(job)),
       jobStatus(job),
       el(
@@ -300,20 +314,20 @@ function boardView(): HTMLElement[] {
   const reset = button(
     'Start a New Career',
     () => {
-      if (!window.confirm('Start a new career? You lose your money, equipment, stars and contracts, and the plans for the contracts on the board.')) return;
+      if (!window.confirm('Start a new career? You lose your money, equipment and contracts, and the plans for the contracts on the board.')) return;
       for (const o of save.board) storage.remove(planKey(o.id));
       save = resetCareer(storage);
       render();
     },
     'text-btn',
   );
-  tooltip(reset, () => tip('Start a New Career', ['Resets your money, equipment and stars, and puts new contracts on the board.']));
+  tooltip(reset, () => tip('Start a New Career', ['Resets your money and equipment, and puts new contracts on the board.']));
   const { last } = save;
   return [
     el('h1', { class: 'unseen' }, 'Job Board'),
     last
-      ? el('p', { class: 'board-note' }, 'Last Job: ', el('b', {}, titleCase(last.title)), ` ${starsText(last.stars)}, Paid `, el('b', {}, fmtMoney(last.earned)))
-      : el('p', { class: 'board-note' }, 'Take a contract, plan the work and hand it in. You keep the pay minus what your plan costs, plus a bonus for stars.'),
+      ? el('p', { class: 'board-note' }, 'Last Job: ', el('b', {}, titleCase(last.title)), ', You Made ', el('b', {}, fmtMoney(last.earned)))
+      : el('p', { class: 'board-note' }, 'Take a contract, plan the work and hand it in. You keep the pay minus what your plan costs, so a cheaper plan makes you more.'),
     el(
       'div',
       { class: 'desk-top' },
@@ -374,18 +388,7 @@ function contractView(job: ContractJob): HTMLElement[] {
   const missing = kitShortfall(job.requiredKit, save.owned);
   const missingCost = kitPrice(missing);
   const can = missingCost === 0;
-
-  const starRow = (stars: 1 | 2 | 3): HTMLElement => {
-    // Three stars get the 2-star bonus too: show what each level adds up to.
-    const { bonus } = payout(job, { stars, cost: 0 });
-    return el(
-      'tr',
-      {},
-      el('th', { class: 'paper-stars' }, starsText(stars)),
-      el('td', {}, 'Total Cost up to ', el('b', { class: 'handwritten' }, fmtMoney(level.scoring.starCosts[stars - 1]))),
-      el('td', { class: 'handwritten' }, bonus > 0 ? `+ ${fmtMoney(bonus)} Bonus` : ''),
-    );
-  };
+  const now = handInPays(save, job);
 
   const kitRows = KIT_ITEMS.filter((id) => job.requiredKit[id] > 0).map((id) =>
     el(
@@ -398,13 +401,21 @@ function contractView(job: ContractJob): HTMLElement[] {
     ),
   );
 
+  const { costs } = level;
+  const costRows: [string, string][] = [
+    ['Setting Up', `${fmtMoney(costs.setupPerPhase)} a Phase`],
+    ['Drivers Held Up', `${fmtMoney(costs.valueOfTimePerVehHour)} an Hour Each`],
+    ['Safety', 'Near Misses, Breakdowns'],
+    ['Signs, Barrier, Paving, Lines', 'What You Use'],
+  ];
+
   const payTip = (): HTMLElement =>
     tip('How You Are Paid', [
-      `The contract pays ${fmtMoney(pay)}. That is the 1-star cost limit plus ${Math.round(job.payMargin * 100)}%, which varies by client.`,
+      `The contract pays ${fmtMoney(pay)}, whatever your plan costs. Some clients pay more than others for the same work.`,
       [
         "Your plan's total cost covers building, delay, safety and breakdowns.",
-        'You can test your plan as often as you like before handing in. Your best test counts. Each contract pays once.',
-        'A plan that fails or earns no stars costs you nothing.',
+        'You can test your plan as often as you like before handing in. Your cheapest test counts. Each contract pays once.',
+        'A plan that fails, or costs more than the pay, costs you nothing.',
       ],
     ]);
 
@@ -414,9 +425,9 @@ function contractView(job: ContractJob): HTMLElement[] {
         el(
           'p',
           { class: 'contract-note' },
-          ...(offer.best ? ['Best Test: ', el('b', { class: 'paper-stars' }, starsText(offer.best.stars)), ` at ${fmtMoney(offer.best.cost)}. Open the plan to hand it in.`] : ['You have taken this job. No test has earned a star yet.']),
+          ...(now ? ['Your best test makes you ', el('b', {}, fmtMoney(now.earned)), '. Open the plan to hand it in.'] : ['You have taken this job. No test has cost less than it pays yet.']),
         ),
-        ...(can ? [] : [el('p', { class: 'contract-note short' }, `You sold equipment this job needs, so 3 stars will be hard or impossible. Buying it costs ${fmtMoney(missingCost)}.`)]),
+        ...(can ? [] : [el('p', { class: 'contract-note short' }, `You sold equipment this job needs, so it will be harder to plan. Buying it costs ${fmtMoney(missingCost)}.`)]),
         button('Open the Plan', () => takeJob(job), 'paper-btn main'),
         ...(can ? [] : [toYard('text-btn')]),
       ]
@@ -433,7 +444,7 @@ function contractView(job: ContractJob): HTMLElement[] {
       el('h1', { class: 'handwritten' }, titleCase(job.work)),
       el('p', { class: 'contract-brief' }, level.brief),
       roadPicture(job),
-      el('dl', { class: 'form-boxes' }, formBox('Road', shortRoute(offer.route)), formBox('Near', offer.place), workBox(job), rushBox(job), formBox('Speed Limit', `${job.spec.mph} mph`)),
+      el('dl', { class: 'form-boxes' }, formBox('Road', shortRoute(offer.route)), formBox('Near', offer.place), workBox(job), rushBox(job), formBox('Speed Limit', `${job.spec.mph} mph`), shoulderBox(job)),
       el(
         'div',
         { class: 'contract-halves' },
@@ -441,13 +452,18 @@ function contractView(job: ContractJob): HTMLElement[] {
           'section',
           {},
           el('div', { class: 'job-pay' }, el('h2', {}, 'Contract Pays'), tooltip(el('b', { class: 'handwritten explained' }, fmtMoney(pay)), payTip)),
-          el('p', {}, 'You keep the pay minus what your plan costs.'),
-          el('table', { class: 'paper-table' }, el('tbody', {}, starRow(3), starRow(2), starRow(1))),
+          el('p', {}, 'The less your plan costs, the more of this you keep.'),
+          el(
+            'table',
+            { class: 'paper-table' },
+            el('thead', {}, el('tr', {}, el('th', {}, 'What Your Plan Costs'), el('th', {}))),
+            el('tbody', {}, ...costRows.map(([what, much]) => el('tr', {}, el('th', {}, what), el('td', { class: 'handwritten' }, much)))),
+          ),
         ),
         el(
           'section',
           {},
-          tooltip(el('h2', { class: 'explained' }, 'Equipment You Need'), () => tip('Equipment You Need', ['What a 3-star plan uses. You need to own all of it to take the job.'])),
+          tooltip(el('h2', { class: 'explained' }, 'Equipment You Need'), () => tip('Equipment You Need', ['What a good plan for this job uses. You need to own all of it to take the job.'])),
           el('table', { class: 'paper-table kit' }, el('thead', {}, el('tr', {}, ...['Item', 'Need', 'Own', ''].map((h) => el('th', {}, h)))), el('tbody', {}, ...kitRows)),
           ...next,
           button('Back to the Job Board', () => go({ kind: 'board' }), 'text-btn'),

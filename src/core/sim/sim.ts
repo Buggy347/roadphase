@@ -3,7 +3,7 @@ import { clamp, lerp } from '../units';
 import type { SimConfig } from './config';
 import { driverParams, rollDriver, type DriverParams, type DriverRolls } from './driver';
 import { idmAccel } from './idm';
-import { perceiveDistance, sightDistance, type LaneNetwork, type NetLane } from './laneNetwork';
+import { perceiveDistance, sightDistance, type BlockInterval, type LaneNetwork, type NetLane } from './laneNetwork';
 import { Metrics } from './metrics';
 import { Rng } from './rng';
 
@@ -33,14 +33,20 @@ export interface Vehicle extends DriverParams {
   /** When the vehicle arrived at the edge of the map (it may have waited to enter). */
   arrival: number;
   cooldown: number;
-  prevLane: number;
-  lcTime: number;
+  /** Its last lane change, for drawing: the sim itself moves cars across at once. */
+  laneSwitch: LaneSwitch | null;
   /** Knows its lane is closing ahead and is trying to merge out. */
   mandatory: boolean;
   mergeTarget: number;
   dEnd: number;
   /** A merging car this driver is easing off to let in. */
   yieldTo: Vehicle | null;
+  /** The car in the open lane this merging driver is lining up behind. */
+  lineUpWith: Vehicle | null;
+  /** The closure where this driver has already let a car in: one each, then it is their turn. */
+  gaveTurn: BlockInterval | null;
+  /** When a merge last left this driver closer to the car ahead than they like. */
+  squeezedAt: number;
   claims: number[];
   delay: number;
   removed: boolean;
@@ -50,6 +56,23 @@ export interface Vehicle extends DriverParams {
   stalled: boolean;
   stalledUntil: number;
 }
+
+/** The curved path a vehicle steers along from one lane to the next. It is a place on the road, so a stopped car stays put. */
+export interface LaneSwitch {
+  /** The lane it came from. */
+  from: number;
+  /** Where the path starts (travel coordinates) and how long it is (m). */
+  x: number;
+  length: number;
+  /** The change before, if the vehicle was not done with it yet. */
+  before: LaneSwitch | null;
+}
+
+/** Shortest path (m) into the next lane at a crawl, and where they have to turn in sharply. */
+const SWITCH_MIN = { car: 15, truck: 28 };
+const SWITCH_SHARP = 0.6;
+/** Share of that path after which the part of the vehicle there is clear of the old lane. */
+const SWITCH_CLEAR = 0.6;
 
 export interface Failure {
   record: IncidentRecord;
@@ -325,12 +348,14 @@ export class Simulation {
       acc: 0,
       arrival: p.time,
       cooldown: this.cfg.lcCooldown,
-      prevLane: -1,
-      lcTime: -Infinity,
+      laneSwitch: null,
       mandatory: false,
       mergeTarget: -1,
       dEnd: Infinity,
       yieldTo: null,
+      lineUpWith: null,
+      gaveTurn: null,
+      squeezedAt: -Infinity,
       claims: [],
       delay: 0,
       removed: false,
@@ -347,17 +372,23 @@ export class Simulation {
 
   private changeLanes(): void {
     const { net, cfg } = this;
-    for (const veh of this.vehicles) veh.yieldTo = null;
+    for (const veh of this.vehicles) {
+      veh.yieldTo = null;
+      veh.lineUpWith = null;
+    }
     for (const veh of this.vehicles) {
       if (veh.stalled) continue;
       const lane = net.lanes[veh.lane];
       const blk = net.nextBlock(lane, veh.x);
       veh.dEnd = blk ? blk.x0 - veh.x : Infinity;
-      const perceive = blk ? Math.max(cfg.minPerceive, perceiveDistance(cfg, blk.kind) * veh.eagerness * net.signBoost(lane, veh.x, blk)) : 0;
+      const boost = blk ? net.signBoost(lane, veh.x, blk) : 1;
+      let perceive = blk ? Math.max(cfg.minPerceive, perceiveDistance(cfg, blk.kind) * veh.eagerness * boost) : 0;
+      // Warned by cones or a sign, even a late merger looks for a gap before braking for the closure.
+      if (blk && (blk.kind !== 'work' || boost > 1)) perceive = Math.max(perceive, Math.min(sightDistance(cfg, blk.kind), this.brakingRange(veh, veh.T) * 1.25));
       veh.mandatory = blk !== null && veh.dEnd < perceive;
       veh.mergeTarget = -1;
       if (veh.failing && this.seekRefuge(veh, lane)) continue;
-      if (blk && veh.mandatory) this.tryMandatory(veh, lane, blk.x0, perceive);
+      if (blk && veh.mandatory) this.tryMandatory(veh, lane, blk, perceive);
       else if (veh.cooldown <= 0 && !veh.failing) this.tryDiscretionary(veh, lane);
     }
   }
@@ -382,7 +413,7 @@ export class Simulation {
   }
 
   /** The lane ends ahead and the driver knows it: take any safe-enough gap. */
-  private tryMandatory(veh: Vehicle, lane: NetLane, blockX0: number, perceive: number): void {
+  private tryMandatory(veh: Vehicle, lane: NetLane, blk: BlockInterval, perceive: number): void {
     const urgency = clamp(1 - veh.dEnd / Math.max(perceive, 1), 0, 1);
     const stuck = veh.dEnd < 8 && veh.v < 2;
     let bestT = -1;
@@ -391,32 +422,64 @@ export class Simulation {
       const t = side < 0 ? lane.left : lane.right;
       if (t < 0 || !this.canChangeHere(veh, lane, side)) continue;
       const tb = this.net.nextBlock(this.net.lanes[t], veh.x);
-      if (tb && tb.x0 <= blockX0 + 10) continue;
+      if (tb && tb.x0 <= blk.x0 + 10) continue;
       if (veh.mergeTarget < 0) veh.mergeTarget = t;
-      const gain = this.evaluate(veh, t, true, urgency, stuck);
+      const gain = this.evaluate(veh, t, true, urgency, stuck, true);
       if (gain !== null && gain > bestGain) {
         bestGain = gain;
         bestT = t;
       }
     }
     if (bestT >= 0) {
-      this.changeLane(veh, bestT);
+      this.changeLane(veh, bestT, blk);
       this.stats.forcedMerges++;
       return;
     }
-    if (veh.mergeTarget >= 0 && veh.dEnd < this.cfg.yieldRequestDistance) this.requestYield(veh, veh.mergeTarget);
+    const near = clamp(veh.v * 12, this.cfg.takeTurnsDistance, this.cfg.yieldRequestDistance);
+    if (veh.mergeTarget >= 0 && veh.dEnd < near) this.lineUp(veh, veh.mergeTarget, blk);
+  }
+
+  /**
+   * Pick a gap in the open lane to merge into: behind one car, and ahead of the
+   * first one after it that will make room. A driver who has already let someone
+   * in at this closure goes next, so the two lanes take turns.
+   */
+  private lineUp(veh: Vehicle, target: number, blk: BlockInterval): void {
+    const { cfg } = this;
+    const arr = this.laneVeh[target];
+    const rear = veh.x - veh.length;
+    let i = upperBound(arr, veh.x);
+    veh.lineUpWith = arr[i] ?? null;
+    for (i--; i >= 0; i--) {
+      const cand = arr[i];
+      const gap = rear - cand.x;
+      if (gap > Math.max(cfg.yieldRange, cand.v * 2)) return;
+      // Someone alongside only drops back for a car that is moving and mostly ahead of them.
+      const canDropBack = gap >= 1 || (veh.v > 3 && gap > -veh.length * 0.6);
+      const willing = cand.gaveTurn !== blk && (cand.cooperative || cand.v < cfg.takeTurnsSpeed);
+      if (canDropBack && willing && !cand.yieldTo && !cand.stalled) {
+        cand.yieldTo = veh;
+        return;
+      }
+      // They go first: aim for the gap behind them.
+      veh.lineUpWith = cand;
+    }
   }
 
   /** MOBIL: change lanes when it helps the driver more than it costs the others. */
   private tryDiscretionary(veh: Vehicle, lane: NetLane): void {
     const { cfg, net } = this;
+    // Finish one lane change before starting another.
+    const sw = veh.laneSwitch;
+    if (sw && veh.x - veh.length < sw.x + sw.length) return;
     let bestT = -1;
     let bestScore = 0;
     for (const side of SIDES) {
       const t = side < 0 ? lane.left : lane.right;
       if (t < 0 || !this.canChangeHere(veh, lane, side)) continue;
       const tb = net.nextBlock(net.lanes[t], veh.x);
-      if (tb && tb.x0 - veh.x < Math.max(cfg.minPerceive, perceiveDistance(cfg, tb.kind) * veh.eagerness * net.signBoost(net.lanes[t], veh.x, tb))) continue;
+      // Nobody moves into a lane they would soon have to leave again, truck drivers least of all.
+      if (tb && tb.x0 - veh.x < Math.max(cfg.minPerceive, perceiveDistance(cfg, tb.kind) * (veh.truck ? 1 : veh.eagerness) * net.signBoost(net.lanes[t], veh.x, tb)) + cfg.takeTurnsDistance) continue;
       const gain = this.evaluate(veh, t, false, 0, false);
       if (gain === null) continue;
       const score = gain + (side > 0 ? cfg.keepRightBias : -cfg.keepRightBias) - cfg.lcThreshold;
@@ -431,8 +494,8 @@ export class Simulation {
     }
   }
 
-  /** Returns the incentive for moving to lane `target`, or null if the move is unsafe. */
-  private evaluate(veh: Vehicle, target: number, mandatory: boolean, urgency: number, stuck: boolean): number | null {
+  /** Returns the incentive for moving to lane `target`, or null if the move is unsafe. `closing`: their own lane ends ahead. */
+  private evaluate(veh: Vehicle, target: number, mandatory: boolean, urgency: number, stuck: boolean, closing = false): number | null {
     const { cfg } = this;
     const arr = this.laneVeh[target];
     const ub = upperBound(arr, veh.x);
@@ -444,9 +507,11 @@ export class Simulation {
     if (frontGap < minGap || backGap < minGap) return null;
 
     const bSafe = stuck ? cfg.maxDecel * 0.9 : mandatory ? lerp(cfg.safeDecel, cfg.mandatorySafeDecel, urgency) : cfg.safeDecel;
-    const lagNew = lag ? this.accelWith(lag, target, backGap, veh.v) : 0;
+    // Merging drivers, and the ones they merge in front of, put up with a shorter gap for a while.
+    const ease = closing ? lerp(1, cfg.mergeHeadway, urgency) : 1;
+    const lagNew = lag ? this.accelWith(lag, target, backGap, veh.v, ease) : 0;
     if (lag && lagNew < -bSafe) return null;
-    const selfNew = this.accelWith(veh, target, frontGap, lead ? lead.v : 0);
+    const selfNew = this.accelWith(veh, target, frontGap, lead ? lead.v : 0, ease);
     if (mandatory) return selfNew < -bSafe && !stuck ? null : selfNew;
 
     const own = this.laneVeh[veh.lane];
@@ -492,19 +557,35 @@ export class Simulation {
     }
   }
 
-  private changeLane(veh: Vehicle, target: number): void {
+  /** `closure` is what the driver is merging away from, if that is why they change. */
+  private changeLane(veh: Vehicle, target: number, closure: BlockInterval | null = null): void {
     const from = this.laneVeh[veh.lane];
+    // Room to the end of the lane, or to the car ahead in it.
+    const room = Math.min(veh.dEnd, gapTo(from[veh.li + 1], veh.x));
     from.splice(veh.li, 1);
     this.reindex(veh.lane);
     const to = this.laneVeh[target];
     const at = upperBound(to, veh.x);
     const lag = at > 0 ? to[at - 1] : undefined;
+    if (closure) {
+      veh.squeezedAt = this.t;
+      if (lag) {
+        lag.squeezedAt = this.t;
+        if (veh.x - lag.x < this.cfg.yieldRange) lag.gaveTurn = closure;
+      }
+    }
     if (lag && this.accelWith(lag, target, veh.x - veh.length - lag.x, veh.v) < -this.cfg.mergeConflictDecel) this.metrics.onMergeConflict(veh.dir);
     to.splice(at, 0, veh);
-    veh.prevLane = veh.lane;
+    const shortest = veh.truck ? SWITCH_MIN.truck : SWITCH_MIN.car;
+    const last = veh.laneSwitch;
+    veh.laneSwitch = {
+      from: veh.lane,
+      x: veh.x,
+      length: Math.max(shortest * SWITCH_SHARP, Math.min(Math.max(shortest, veh.v * this.cfg.lcDuration), room / SWITCH_CLEAR)),
+      before: last && veh.x - veh.length < last.x + last.length ? last : null,
+    };
     veh.lane = target;
     this.reindex(target);
-    veh.lcTime = this.t;
     veh.cooldown = this.cfg.lcCooldown;
     if (veh.claims.length) {
       const zones = this.net.lanes[target].zones;
@@ -518,19 +599,29 @@ export class Simulation {
 
   // ---------- longitudinal ----------
 
-  /** IDM toward a leader at `gap`, also respecting the lane's next closure and speed caps. */
-  private accelWith(veh: Vehicle, laneIdx: number, gap: number, vLead: number): number {
+  /** How far from the end of its lane a driver has to start braking to stop comfortably. */
+  private brakingRange(veh: Vehicle, T: number): number {
+    return (veh.v * veh.v) / (2 * veh.b) + veh.s0 + veh.v * T;
+  }
+
+  /** Share of their usual time gap a driver keeps now: less just after a merge, then back to normal. */
+  private headwayShare(veh: Vehicle): number {
+    const u = (this.t - veh.squeezedAt) / this.cfg.mergeRelaxTime;
+    return u >= 1 ? 1 : lerp(this.cfg.mergeHeadway, 1, u);
+  }
+
+  /** IDM toward a leader at `gap`, also respecting the lane's next closure and speed caps. `ease` below 1 accepts a shorter time gap. */
+  private accelWith(veh: Vehicle, laneIdx: number, gap: number, vLead: number, ease = 1): number {
     const lane = this.net.lanes[laneIdx];
     const v0 = Math.min(veh.v0, this.net.capAt(lane, veh.x), veh.failing ? veh.failing.cap : Infinity);
-    const T = veh.T * this.net.headwayAt(lane, veh.x);
+    const T = veh.T * this.net.headwayAt(lane, veh.x) * Math.min(ease, this.headwayShare(veh));
     let a = idmAccel(veh.v, v0, T, veh.s0, veh.a, veh.b, gap, veh.v - vLead);
     const blk = this.net.nextBlock(lane, veh.x);
     if (blk) {
       // Drivers hold their speed toward a lane end (hoping to merge) and only
       // brake for it once they would need to in order to stop comfortably.
       const dist = blk.x0 - veh.x;
-      const brakingRange = (veh.v * veh.v) / (2 * veh.b) + veh.s0 + veh.v * T;
-      if (dist < Math.min(sightDistance(this.cfg, blk.kind), brakingRange)) {
+      if (dist < Math.min(sightDistance(this.cfg, blk.kind), this.brakingRange(veh, T))) {
         a = Math.min(a, idmAccel(veh.v, v0, T, veh.s0, veh.a, veh.b, dist - this.cfg.stopBuffer, veh.v));
       }
     }
@@ -552,22 +643,37 @@ export class Simulation {
         a = Math.min(a, this.zoneAccel(veh));
 
         const m = veh.yieldTo;
-        if (m && !m.removed && m.lane !== veh.lane) {
-          const gap = m.x - m.length - veh.x;
-          if (gap > 0) a = Math.min(a, Math.max(this.accelWith(veh, l, gap, m.v), -cfg.yieldMaxDecel));
-        }
-        // A merging driver near the end of its lane lines up behind the car beside it.
-        if (veh.mandatory && veh.mergeTarget >= 0 && veh.dEnd < cfg.syncDistance) {
-          const tArr = this.laneVeh[veh.mergeTarget];
-          const tLead = tArr[upperBound(tArr, veh.x)];
-          if (tLead) {
-            const gap = tLead.x - tLead.length - veh.x;
-            if (gap < cfg.syncGap) a = Math.min(a, Math.max(this.accelWith(veh, l, gap, tLead.v), -cfg.syncMaxDecel));
-          }
-        }
+        if (m && !m.removed && m.lane !== veh.lane) a = Math.min(a, this.dropBehind(veh, l, m, m.dEnd));
+        if (veh.lineUpWith && !veh.lineUpWith.removed) a = Math.min(a, this.dropBehind(veh, l, veh.lineUpWith, veh.dEnd));
         veh.acc = clamp(a, -cfg.maxDecel, veh.a);
       }
     }
+    this.waitForTails();
+  }
+
+  /** In slow traffic, nobody drives into the back end of a vehicle that is still leaving their lane. */
+  private waitForTails(): void {
+    const { cfg } = this;
+    for (const veh of this.vehicles) {
+      const sw = veh.laneSwitch;
+      const rear = veh.x - veh.length;
+      if (!sw || veh.v > cfg.takeTurnsSpeed || rear > sw.x + sw.length * SWITCH_CLEAR) continue;
+      const arr = this.laneVeh[sw.from];
+      const behind = arr[upperBound(arr, rear) - 1];
+      if (!behind || behind.stalled) continue;
+      const a = this.accelWith(behind, sw.from, rear - behind.x, veh.v, cfg.mergeHeadway);
+      behind.acc = Math.min(behind.acc, Math.max(a, -cfg.yieldMaxDecel));
+    }
+  }
+
+  /** Ease in behind a car in the lane beside: gently far from the closing lane's end (`dEnd`), harder close to it. */
+  private dropBehind(veh: Vehicle, laneIdx: number, front: Vehicle, dEnd: number): number {
+    const { cfg } = this;
+    const hardest = lerp(cfg.yieldMaxDecel, cfg.lineUpDecel, clamp(dEnd / cfg.yieldRequestDistance, 0, 1));
+    const gap = front.x - front.length - veh.x;
+    // Still alongside: run a little slower than them until they are clear.
+    if (gap <= 0) return veh.v > front.v - 2 ? -cfg.lineUpDecel : Infinity;
+    return Math.max(this.accelWith(veh, laneIdx, gap, front.v, cfg.mergeHeadway), -hardest);
   }
 
   /**

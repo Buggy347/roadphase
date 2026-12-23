@@ -26,7 +26,7 @@ import type { IncidentSpec } from '../sim/sim';
  * x what one car stuck in a lane costs (from a run with one in each direction).
  * The total cost
  * adds phase setup, temporary paving and safety events (hard braking, close following, forced merges) above today's road, priced per event in the level data. A phase fails if a direction gridlocks or
- * too little of its traffic gets through; a failed or incomplete plan earns no stars.
+ * too little of its traffic gets through; a failed or incomplete plan earns nothing.
  */
 
 /**
@@ -268,10 +268,11 @@ export interface PlanScore {
   days: number;
   /** Work zones not in any phase. */
   unassigned: number;
-  /** Everything that stops the plan earning stars. */
+  /** Everything that stops the plan being paid for. */
   problems: string[];
   passed: boolean;
-  stars: 0 | 1 | 2 | 3;
+  /** What is left of the job's pay after the plan's total cost: negative if it costs more. Only a plan that passed is paid. */
+  profit: number;
 }
 
 export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], baseline: Baseline): PlanScore {
@@ -287,8 +288,6 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   problems.push(...ruleProblems(level, plan, playablePhases(plan)));
   for (const o of outcomes) for (const p of o.problems) problems.push(`${plan.phases[o.phase].name}: ${p}.`);
   const passed = problems.length === 0;
-  const [one, two, three] = level.scoring.starCosts;
-  const stars = !passed ? 0 : total <= three ? 3 : total <= two ? 2 : total <= one ? 1 : 0;
   return {
     outcomes,
     baseline,
@@ -297,7 +296,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
     unassigned: cov.unassigned.length,
     problems,
     passed,
-    stars,
+    profit: level.scoring.pay - Math.round(total),
   };
 }
 

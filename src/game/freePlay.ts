@@ -63,6 +63,7 @@ export function versionWords(spec: JobSpec): string {
   const parts = [workLength(spec)];
   if (spec.kind === 'resurface') parts.push(`${spec.lane === 'in' ? 'inside' : 'outside'} lane`);
   if (spec.kind === 'widen') parts.push(spec.pipeAt === null ? 'no pipe' : 'with a pipe');
+  if (spec.wideShoulder) parts.push('wide shoulder');
   // Some kinds always have work on both sides.
   if (spec.kind !== 'widen' && spec.kind !== 'squeeze') parts.push(sidesWords(spec, EAST_WEST));
   return [...parts, `${Math.max(...spec.demand).toLocaleString()} vehicles an hour`, `${spec.mph} mph`].join(', ');

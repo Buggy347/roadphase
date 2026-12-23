@@ -85,8 +85,8 @@ export interface LevelCosts {
 }
 
 export interface LevelScoring {
-  /** Highest total cost that still earns 1, 2 and 3 stars. */
-  starCosts: [number, number, number];
+  /** What the job pays (dollars). The player keeps what the plan does not cost. */
+  pay: number;
   /** A phase fails if less than this share of arriving traffic gets through, in either direction. */
   minThroughput: number;
 }

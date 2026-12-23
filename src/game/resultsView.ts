@@ -5,7 +5,7 @@ import type { PlanScore } from '../core/scoring/score';
 import { phaseBackground } from '../render/phasePattern';
 import { el, tooltip } from '../ui/dom';
 import { ask, binderClip } from '../ui/paper';
-import { costTips, fmtLen, fmtMoney, fmtShare, plural, starsText } from './playView';
+import { costTips, fmtLen, fmtMoney, fmtShare, plural } from './playView';
 
 /** The results of a test, as papers on the desk: the bill, what to do next, and how each phase went. */
 
@@ -22,12 +22,10 @@ export function costLines(costs: PlanScore['costs']): { key: CostKey; amount: nu
 
 /** How the test went, in a couple of words and one sentence. */
 export function verdict(level: Level, score: PlanScore): { title: string; line: string } {
-  if (!score.passed) return { title: score.unassigned > 0 ? 'Not Finished' : 'Plan Failed', line: "A plan that doesn't work earns no stars. Here is why:" };
-  const { stars } = score;
-  const total = Math.round(score.costs.total);
-  const limit = level.scoring.starCosts[Math.min(3, stars + 1) - 1];
-  const gap = stars === 3 ? `${fmtMoney(limit - total)} under` : `${fmtMoney(Math.max(1, total - limit))} over`;
-  return { title: stars ? plural(stars, 'Star') : 'No Stars', line: `${gap} the ${Math.min(3, stars + 1)}-star limit of ${fmtMoney(limit)}.` };
+  if (!score.passed) return { title: score.unassigned > 0 ? 'Not Finished' : 'Plan Failed', line: "A plan that doesn't work earns nothing. Here is why:" };
+  const pay = fmtMoney(level.scoring.pay);
+  if (score.profit > 0) return { title: `You Make ${fmtMoney(score.profit)}`, line: `The job pays ${pay} and this plan costs ${fmtMoney(score.costs.total)}. Make it cheaper to keep more.` };
+  return { title: 'No Profit', line: `This plan costs ${fmtMoney(score.costs.total)}, and the job only pays ${pay}.` };
 }
 
 export interface ResultActions {
@@ -49,43 +47,31 @@ const bill = (...rows: Row[]): HTMLElement => el('table', { class: 'bill' }, el(
 /** What handing the contract in pays now, or why it doesn't pay yet. */
 function paidPart({ result: r }: ResultJob, score: PlanScore): HTMLElement[] {
   const head = el('h3', {}, 'What You Are Paid');
-  if (!r.best || !r.payout) {
-    return [head, el('p', {}, `Nothing yet. ${r.outcome === 'failed' ? 'A plan that fails' : 'A plan with no stars'} can't be handed in, but testing costs you nothing.`)];
-  }
   const p = r.payout;
+  if (!p) return [head, el('p', {}, `Nothing yet. ${r.outcome === 'failed' ? 'A plan that fails' : 'A plan that costs more than the job pays'} can't be handed in, but testing costs you nothing.`)];
   // The same plan tested again is not a new best, but it isn't worth less either.
-  const earlier = r.outcome !== 'newBest' && !(score.passed && r.best.stars === score.stars && r.best.cost === Math.round(score.costs.total));
+  const earlier = r.outcome !== 'newBest' && !(score.passed && p.cost === Math.round(score.costs.total));
   return [
     head,
-    ...(earlier ? [el('p', {}, 'Your best test still counts: ', el('b', {}, starsText(r.best.stars)), '. This is what that one pays.')] : []),
-    bill(
-      ['Contract Pays', fmtMoney(p.pay)],
-      [earlier ? 'Your Best Plan Cost' : 'Your Plan Cost', `− ${fmtMoney(p.cost)}`],
-      ...p.bonuses.map((b): Row => [`${b.stars}-Star Bonus`, `+ ${fmtMoney(b.amount)}`]),
-      ['You Get', fmtMoney(p.earned), 'grand'],
-    ),
+    ...(earlier ? [el('p', {}, 'Your cheapest test still counts. This is what that one pays.')] : []),
+    bill(['Contract Pays', fmtMoney(p.pay)], [earlier ? 'Your Cheapest Plan Cost' : 'Your Plan Cost', `− ${fmtMoney(p.cost)}`], ['You Get', fmtMoney(p.earned), 'grand']),
   ];
 }
 
 /** What to do now. One main button: hand it in if it pays, otherwise back to planning. */
-function nextPaper(score: PlanScore, best: { stars: number; total: number } | null, actions: ResultActions, job?: ResultJob): HTMLElement {
+function nextPaper(score: PlanScore, best: number | null, actions: ResultActions, job?: ResultJob): HTMLElement {
   const button = (label: string, cls: string, run: () => void): HTMLElement => {
     const b = el('button', { class: cls }, label);
     b.addEventListener('click', run);
     return b;
   };
-  const counts = job?.result.best?.stars ?? score.stars;
-  const aim = plural(Math.min(3, counts + 1), 'Star');
   let title: string;
   let about: string;
   if (actions.handIn) {
-    title = counts === 3 ? 'Hand It In' : `Hand It In, or Try for ${aim}`;
-    about = counts === 3 ? 'You have all 3 stars. A contract pays once.' : 'You can test as often as you like. Your best test counts, and a contract pays once.';
-  } else if (score.stars === 3) {
-    title = 'Top Score';
-    about = 'All 3 stars. You can still try to do it for less.';
+    title = 'Hand It In, or Make It Cheaper';
+    about = 'You can test as often as you like. Your cheapest test counts, and a contract pays once.';
   } else {
-    title = score.passed ? `Try for ${aim}` : 'Fix the Plan';
+    title = score.passed ? 'Make It Cheaper' : 'Fix the Plan';
     about = `Change the plan and test it again${job ? ', as often as you like. You lost nothing' : ''}.`;
   }
   return el(
@@ -96,7 +82,7 @@ function nextPaper(score: PlanScore, best: { stars: number; total: number } | nu
     ...(actions.handIn ? [button('Hand In and Get Paid', 'paper-btn main', actions.handIn)] : []),
     button('Back to Planning', `paper-btn${actions.handIn ? '' : ' main'}`, actions.back),
     button('Watch Again', 'text-btn', actions.again),
-    ...(!job && best ? [el('p', { class: 'result-best' }, 'Your best on this job: ', el('b', {}, starsText(best.stars)), `, ${fmtMoney(best.total)}`)] : []),
+    ...(!job && best !== null ? [el('p', { class: 'result-best' }, 'The most you have made on this job: ', el('b', {}, fmtMoney(best)))] : []),
   );
 }
 
@@ -174,7 +160,7 @@ function phasesPaper(level: Level, plan: Plan, score: PlanScore): HTMLElement {
   );
 }
 
-export function renderResults(level: Level, plan: Plan, score: PlanScore, best: { stars: number; total: number } | null, actions: ResultActions, job?: ResultJob): HTMLElement {
+export function renderResults(level: Level, plan: Plan, score: PlanScore, best: number | null, actions: ResultActions, job?: ResultJob): HTMLElement {
   const { title, line } = verdict(level, score);
   const tips = costTips(level);
   const label = (key: keyof PlanScore['costs'], text: string): HTMLElement => tooltip(el('span', { class: 'explained', tabindex: '0' }, text), tips[key].tip, 'left');
@@ -186,7 +172,7 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
       { class: 'paper result-bill', 'aria-label': 'Results' },
       binderClip(),
       el('div', { class: 'paper-head' }, el('span', {}, job ? 'Invoice' : 'Test Results'), el('span', { class: 'handwritten' }, job ? job.number : 'Free Play')),
-      el('div', { class: 'result-verdict' }, el('span', { class: 'result-stars', role: 'img', 'aria-label': `${score.stars} of 3 stars` }, starsText(score.stars)), el('div', {}, el('h2', {}, title), el('p', {}, line))),
+      el('div', { class: 'result-verdict' }, el('h2', {}, title), el('p', {}, line)),
       ...(score.problems.length ? [el('ul', { class: 'result-problems' }, ...score.problems.map((p) => el('li', {}, p)))] : []),
       el('h3', {}, 'What the Job Cost'),
       bill(

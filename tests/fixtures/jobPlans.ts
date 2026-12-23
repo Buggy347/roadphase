@@ -10,9 +10,9 @@ import { level01Example, level01Staged, level01TwoPhase } from './level01Plans';
 
 /**
  * Reference plans for the career's five kinds of job, fitted to any version of
- * them. scripts/makeJobs.ts simulates them to set each version's star limits and
- * required equipment (the 3-star plan's). They live with the tests so the game
- * does not ship its answers.
+ * them. scripts/makeJobs.ts simulates the good one to set what each version pays and
+ * the equipment it requires. The others are for comparing (npm run score -- --job).
+ * They live with the tests so the game does not ship its answers.
  */
 
 /**
@@ -43,6 +43,23 @@ const id = (dir: Dir): string => (dir > 0 ? 'eb' : 'wb');
 const closeLane = (dir: Dir, lane: 'in' | 'out', on: Stretch, taper: number): ConeLine[] => closure(dir, lane === 'in' ? 7.2 : 14.4, 10.8, on.sMin, on.sMax, taper);
 
 const wider = (on: Stretch, by: number): Stretch => ({ sMin: on.sMin - by, sMax: on.sMax + by });
+
+/** How far lanes move out to clear one-lane work (m). A wide shoulder has room for it. */
+const MOVE_OUT = 4.4;
+
+/** Lanes moved outward past the work over 150 m transitions: both of each direction's, or only the outside one. */
+function movedOut(level: Level, dirs: Dir[], lanes: 'both' | 'out', on: Stretch): LaneControl[] {
+  const [a, b, c, e] = [on.sMin - 190, on.sMin - 40, on.sMax + 40, on.sMax + 190];
+  return level.lanes
+    .filter((l) => dirs.includes(l.dir) && (lanes === 'both' || l.id.endsWith('out')))
+    .map((l) => {
+      const d = l.d + Math.sign(l.d) * MOVE_OUT;
+      return { laneId: l.id, handles: [{ s: 0, d: l.d }, { s: a, d: l.d }, { s: b, d }, { s: c, d }, { s: e, d: l.d }, { s: 2600, d: l.d }] };
+    });
+}
+
+/** Cones along the edge of the work, 30 m past each end. */
+const edgeCones = (dirs: Dir[], d: number, on: Stretch): ConeLine[] => dirs.map((dir) => ({ a: { s: on.sMin - 30, d: dir * d }, b: { s: on.sMax + 30, d: dir * d } }));
 
 // ---------- pipe repair ----------
 
@@ -88,6 +105,15 @@ function resurfaceTwo(levelId: string, spec: ResurfaceSpec): Plan {
   return { levelId, splits: [mid], phases: halves.map((h, i) => phase(i + 1, [`${id(dir)}-resurface@${i}`], closeLane(dir, spec.lane, wider(h, 30), 270), 'night')) };
 }
 
+/** By day with every lane open: lanes moved out past the work, the outside one onto a wide shoulder. */
+function resurfaceShoulder(level: Level, spec: ResurfaceSpec): Plan {
+  const inside = spec.lane === 'in';
+  const cones = inside ? edgeCones(spec.dirs, 11.35, spec) : [...edgeCones(spec.dirs, 10.35, spec), ...edgeCones(spec.dirs, 14.95, spec)];
+  const p = phase(1, spec.dirs.map((dir) => `${id(dir)}-resurface@0`), cones);
+  p.control.lanes = movedOut(level, spec.dirs, inside ? 'both' : 'out', spec);
+  return { levelId: level.id, splits: [], phases: [p] };
+}
+
 // ---------- rebuild inside lanes (tight squeeze) ----------
 
 const rebuildZones = (spec: SqueezeSpec): string[] => spec.dirs.map((dir) => `${id(dir)}-rebuild@0`);
@@ -100,21 +126,19 @@ const squeezeClose = (levelId: string, spec: SqueezeSpec, shift: ShiftKind): Pla
 });
 
 /**
- * Both lanes of each direction moved 4.4 m outward over 150 m transitions, onto temporary paving
- * laid under them ("Pave under"), with cones along the edge of the work.
+ * Both lanes of each direction moved out, with cones along the edge of the work: onto a wide shoulder,
+ * or else onto temporary paving laid under them ("Pave under").
  */
-function squeezePaved(level: Level, spec: SqueezeSpec): Plan {
-  const edge = (dir: Dir): ConeLine => ({ a: { s: spec.sMin - 30, d: dir * 11.4 }, b: { s: spec.sMax + 30, d: dir * 11.4 } });
-  const p: Plan = { levelId: level.id, splits: [], phases: [phase(1, rebuildZones(spec), spec.dirs.map(edge))] };
-  const [a, b, c, e] = [spec.sMin - 190, spec.sMin - 40, spec.sMax + 40, spec.sMax + 190];
-  const moved = level.lanes.filter((l) => spec.dirs.includes(l.dir));
-  const lanes: LaneControl[] = moved.map((l) => {
-    const d = l.d + Math.sign(l.d) * 4.4;
-    return { laneId: l.id, handles: [{ s: 0, d: l.d }, { s: a, d: l.d }, { s: b, d }, { s: c, d }, { s: e, d: l.d }, { s: 2600, d: l.d }] };
-  });
+function squeezeShift(level: Level, spec: SqueezeSpec): Plan {
+  const p: Plan = { levelId: level.id, splits: [], phases: [phase(1, rebuildZones(spec), edgeCones(spec.dirs, 11.4, spec))] };
+  const lanes = movedOut(level, spec.dirs, 'both', spec);
   p.phases[0].control.lanes = lanes;
+  if (spec.wideShoulder) return p;
   const ground = groundAt(level, p, 0);
-  moved.forEach((def, i) => p.phases[0].control.paving.push(...pavePolygonsUnderLane(ground, def.d, def.width, lanes[i].handles, 2600)));
+  for (const lc of lanes) {
+    const def = level.lanes.find((l) => l.id === lc.laneId)!;
+    p.phases[0].control.paving.push(...pavePolygonsUnderLane(ground, def.d, def.width, lc.handles, 2600));
+  }
   return p;
 }
 
@@ -143,10 +167,10 @@ const railClose = (levelId: string, spec: GuardrailSpec, shift: ShiftKind): Plan
 // ---------- all of them ----------
 
 /**
- * What a reference plan is for: `best` is what the job teaches and must earn 3 stars, `second` 2 stars,
- * `third` 1 star, and `bad` is the obvious plan that must earn none. Not every job has a third or a bad one.
+ * What a reference plan is for: `good` is what the job teaches, and sets its pay and equipment.
+ * `other` plans are what else a player might do, good or bad.
  */
-export type PlanRole = 'best' | 'second' | 'third' | 'bad';
+export type PlanRole = 'good' | 'other';
 
 export interface ReferencePlan {
   role: PlanRole;
@@ -154,41 +178,43 @@ export interface ReferencePlan {
   plan: Plan;
 }
 
-/** Every reference plan for one version of a job, the best first. */
+/** Every reference plan for one version of a job, the good one first. */
 export function referencePlans(level: Level, spec: JobSpec): ReferencePlan[] {
   const on = level.id;
   switch (spec.kind) {
     case 'pipes':
       return [
-        { role: 'best', name: 'inside halves then outside halves, behind cone tapers', plan: pipesTapers(on, spec) },
-        { role: 'second', name: 'the same with no cones', plan: pipesBare(on, spec) },
-        ...(spec.dirs.length === 2 ? [{ role: 'third' as const, name: 'one side at a time', plan: pipesFour(on, spec) }] : []),
+        { role: 'good', name: 'inside halves then outside halves, behind cone tapers', plan: pipesTapers(on, spec) },
+        { role: 'other', name: 'the same with no cones', plan: pipesBare(on, spec) },
+        ...(spec.dirs.length === 2 ? [{ role: 'other' as const, name: 'one side at a time', plan: pipesFour(on, spec) }] : []),
       ];
     case 'resurface':
       return [
-        { role: 'best', name: 'one night phase', plan: resurfaceOne(on, spec, 'night') },
-        { role: 'second', name: 'two night phases', plan: resurfaceTwo(on, spec) },
-        { role: 'bad', name: 'closed in the daytime', plan: resurfaceOne(on, spec, 'day') },
+        // With a wide shoulder, working by day with every lane open is the idea; the night phase costs about the same.
+        ...(spec.wideShoulder ? [{ role: 'good' as const, name: 'lanes shifted onto the shoulder, by day', plan: resurfaceShoulder(level, spec) }] : []),
+        { role: spec.wideShoulder ? 'other' : 'good', name: 'one night phase', plan: resurfaceOne(on, spec, 'night') },
+        { role: 'other', name: 'two night phases', plan: resurfaceTwo(on, spec) },
+        { role: 'other', name: 'closed in the daytime', plan: resurfaceOne(on, spec, 'day') },
       ];
     case 'widen': {
       const place: WidenPlace = { levelId: on, on: { sMin: spec.sMin, sMax: spec.sMax }, pipeAt: spec.pipeAt };
       return [
-        { role: 'best', name: 'lanes shifted for the tie-ins', plan: level01TwoPhase(place) },
-        { role: 'second', name: 'tie-ins in segments', plan: level01Staged(place) },
-        { role: 'third', name: 'lanes closed for the tie-ins', plan: level01Example(place) },
+        { role: 'good', name: 'lanes shifted for the tie-ins', plan: level01TwoPhase(place) },
+        { role: 'other', name: 'tie-ins in segments', plan: level01Staged(place) },
+        { role: 'other', name: 'lanes closed for the tie-ins', plan: level01Example(place) },
       ];
     }
     case 'squeeze':
       return [
-        { role: 'best', name: 'lanes shifted onto temporary paving', plan: squeezePaved(level, spec) },
-        { role: 'second', name: 'inside lanes closed at night', plan: squeezeClose(on, spec, 'night') },
-        { role: 'bad', name: 'inside lanes closed by day', plan: squeezeClose(on, spec, 'day') },
+        { role: 'good', name: `lanes shifted onto ${spec.wideShoulder ? 'the shoulder' : 'temporary paving'}`, plan: squeezeShift(level, spec) },
+        { role: 'other', name: 'inside lanes closed at night', plan: squeezeClose(on, spec, 'night') },
+        { role: 'other', name: 'inside lanes closed by day', plan: squeezeClose(on, spec, 'day') },
       ];
     case 'guardrail':
       return [
-        { role: 'best', name: 'concrete barrier beside the work', plan: railBarrier(on, spec) },
-        { role: 'second', name: 'outside lanes closed at night', plan: railClose(on, spec, 'night') },
-        { role: 'third', name: 'no protection', plan: railBare(on, spec) },
+        { role: 'good', name: 'concrete barrier beside the work', plan: railBarrier(on, spec) },
+        { role: 'other', name: 'outside lanes closed at night', plan: railClose(on, spec, 'night') },
+        { role: 'other', name: 'no protection', plan: railBare(on, spec) },
       ];
   }
 }

@@ -149,9 +149,13 @@ export class Metrics {
     return span > 0 ? (count / span) * 3600 : 0;
   }
 
+  /** No car has left the road for a while, and the first in line is not moving. On a quiet road at night, long gaps alone are normal. */
   isGridlocked(dir: Dir, sim: Simulation): boolean {
     const i = dirIndex(dir);
-    return this.onRoad[i] + sim.pending[i].length > 0 && sim.t - this.lastExit[i] > this.cfg.gridlockTime;
+    if (sim.t - this.lastExit[i] <= this.cfg.gridlockTime) return false;
+    let first: Vehicle | null = null;
+    for (const v of sim.vehicles) if (v.dir === dir && !v.stalled && (!first || v.x > first.x)) first = v;
+    return first ? first.v < this.cfg.queueSpeed : sim.pending[i].length > 0;
   }
 
   summary(t: number): PhaseSummary {

@@ -396,7 +396,7 @@ export function drawSignHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     const hot = (st.hover?.kind === 'sign' && st.hover.index === i) || st.selectedSign === i;
     if (!hot) return;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, (signRadius(view.scale) * 1.15 + 3) * px, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, (signRadius(view.scale, g.kind) * 1.15 + 3) * px, 0, Math.PI * 2);
     ctx.strokeStyle = COLORS.ink;
     ctx.lineWidth = 6 * px;
     ctx.stroke();
@@ -408,11 +408,15 @@ export function drawSignHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   const g = st.signGhost;
   if (g) {
     const p = cl.toWorld(g.at.s, g.at.d);
-    const r = signRadius(view.scale);
+    const kind = st.signKind ?? 'warning';
+    const r = signRadius(view.scale, kind);
+    // Like a new sign, it faces the traffic on its side of the road.
+    const ahead = cl.tangentAt(g.at.s);
+    const dir = g.at.d > 0 ? 1 : -1;
     ctx.translate(p.x, p.y);
     ctx.scale(px, px);
     ctx.globalAlpha = 0.55;
-    drawSign(ctx, st.signKind ?? 'warning', r, { mph: control.speedLimitMph ?? null, arrow: g.at.d > 0 ? -Math.PI / 2 : Math.PI / 2 });
+    drawSign(ctx, kind, r, { mph: control.speedLimitMph ?? null, arrow: g.at.d > 0 ? -Math.PI / 2 : Math.PI / 2, facing: Math.atan2(-ahead.y * dir, -ahead.x * dir) });
     ctx.globalAlpha = 1;
     ctx.strokeStyle = g.ok ? '#7cf2b0' : '#ff5a4f';
     ctx.lineWidth = g.ok ? 2 : 3;

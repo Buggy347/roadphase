@@ -13,10 +13,6 @@ export const fmtClock = (t: number): string => `${Math.floor(t / 60)}:${String(M
 export const fmtShare = (x: number): string => `${x < 0.995 ? Math.min(99, Math.round(x * 100)) : 100}%`;
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-export function starsText(stars: number): string {
-  return '★'.repeat(stars) + '☆'.repeat(3 - stars);
-}
-
 /** What each part of the score means and how it is worked out, from the level's prices. */
 export function costTips(level: Level): Record<keyof PlanScore['costs'], { label: string; tip: () => HTMLElement }> {
   const c = level.costs;
@@ -94,7 +90,7 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
     },
     total: {
       label: 'Total',
-      tip: () => tip('Total', ['All the costs above added up. This decides your stars.']),
+      tip: () => tip('Total', [`All the costs above added up. The job pays ${fmtMoney(level.scoring.pay)}, and you keep what is left.`]),
     },
   };
 }

@@ -37,18 +37,26 @@ export interface SimConfig {
   minLcGap: number;
   stuckMinGap: number;
   lcCooldown: number;
-  /** Seconds a lane change takes on screen (display only). */
+  /** Seconds a lane change takes at speed (display only). In slow traffic it takes a set distance instead. */
   lcDuration: number;
-  /** Share of drivers who slow down to let a merging car in. */
+  /** Share of drivers who slow down to let a merging car in at speed. In slow traffic nearly everyone takes turns. */
   cooperativeShare: number;
   /** Share of drivers who wait until late to merge out of a closing lane. */
   lateMergerShare: number;
+  /** m/s: slower than this, every driver in the open lane lets one car in, then goes (taking turns). */
+  takeTurnsSpeed: number;
   yieldRange: number;
+  /** m before the end of its lane that a driver starts lining up with a gap, and others make room. */
   yieldRequestDistance: number;
+  /** The same in crawling traffic, where everyone stays in lane until near the cones and then takes turns. */
+  takeTurnsDistance: number;
+  /** m/s^2: how hard drivers brake to line up or make room, far from the lane's end and close to it. */
+  lineUpDecel: number;
   yieldMaxDecel: number;
-  syncDistance: number;
-  syncGap: number;
-  syncMaxDecel: number;
+  /** Time gap drivers accept while merging, as a share of their usual one... */
+  mergeHeadway: number;
+  /** ...and the seconds they take to drop back to the usual one afterwards. */
+  mergeRelaxTime: number;
 
   // --- perception of lane closures ---
   /** Cone tapers come with warning: drivers know to merge from this far out. */
@@ -70,6 +78,8 @@ export interface SimConfig {
   shyDistance: number;
   zeroClearanceFactor: number;
   workZoneHeadwayFactor: number;
+  /** The same going single file past a closed lane, where drivers hang back the most. */
+  singleFileHeadwayFactor: number;
   workInfluence: number;
   opposingFactor: number;
   opposingShy: number;
@@ -154,12 +164,14 @@ export const DEFAULT_CONFIG: Readonly<SimConfig> = {
   lcDuration: 2.5,
   cooperativeShare: 0.6,
   lateMergerShare: 0.3,
+  takeTurnsSpeed: 15,
   yieldRange: 40,
-  yieldRequestDistance: 200,
+  yieldRequestDistance: 300,
+  takeTurnsDistance: 120,
+  lineUpDecel: 1.6,
   yieldMaxDecel: 3,
-  syncDistance: 120,
-  syncGap: 8,
-  syncMaxDecel: 2.5,
+  mergeHeadway: 0.6,
+  mergeRelaxTime: 10,
 
   conePerceive: 450,
   coneSight: 700,
@@ -176,6 +188,7 @@ export const DEFAULT_CONFIG: Readonly<SimConfig> = {
   shyDistance: 1.8,
   zeroClearanceFactor: 0.82,
   workZoneHeadwayFactor: 1.15,
+  singleFileHeadwayFactor: 1.45,
   workInfluence: 3.0,
   opposingFactor: 0.85,
   opposingShy: 1.2,

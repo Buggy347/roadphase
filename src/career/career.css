@@ -60,13 +60,13 @@
 }
 
 .board-top .bank {
-  /* Green money and gold stars stand out from the white tabs. */
+  /* Green money stands out from the white tabs. */
   color: #6fe08d;
   font: 700 25px/1 var(--hand-font);
   cursor: help;
 }
 
-.board-top .rep {
+.board-top .jobs-done {
   color: #ffd23f;
   cursor: help;
 }
@@ -579,7 +579,7 @@
 }
 
 .contract .form-boxes {
-  grid-template-columns: 1fr 1.6fr 2.1fr 1.3fr 1.1fr;
+  grid-template-columns: 0.85fr 1.5fr 1.95fr 1.1fr 0.95fr 1.65fr;
   margin-top: 12px;
 }
 
@@ -636,12 +636,6 @@
 .paper-table .handwritten {
   font-size: 19px;
   font-weight: 700;
-}
-
-.paper-stars {
-  font-size: 21px;
-  line-height: 1.2;
-  white-space: nowrap;
 }
 
 .contract tbody td:last-child {

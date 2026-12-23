@@ -8,7 +8,7 @@ import { pullOffAt } from '../src/core/sim/pullOff';
 import { PhaseRun, runPhase } from '../src/core/sim/runPhase';
 import { evaluatePlan, phaseNet, runBaseline, phaseOutcome, playablePhases, scorePlan, type Baseline } from '../src/core/scoring/score';
 import { level01 } from '../src/levels/level01';
-import { level01Crossover, level01Example, level01OpposingOverlap, level01PavedShift, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
+import { level01Crossover, level01Example, level01OpposingOverlap, level01PavedShift, level01TwoPhase } from './fixtures/level01Plans';
 
 const cfg = makeConfig();
 
@@ -57,7 +57,7 @@ describe('scoring arithmetic', () => {
     expect(o.problems).toEqual([]);
   });
 
-  it('fails phases that gridlock or let too little through, and gives no stars', () => {
+  it('fails phases that gridlock or let too little through', () => {
     const plan = newPlan(level01);
     level01.workItems.forEach((w) => assignZone(plan, zid(w.id, 0), 0));
     const jammed = phaseOutcome(level01, plan, 0, summary([30, 30], { gridlock: true }), base);
@@ -66,11 +66,10 @@ describe('scoring arithmetic', () => {
     expect(starved.problems[0]).toMatch(/only 50% of eastbound/);
     const s = scorePlan(level01, plan, [jammed], base);
     expect(s.passed).toBe(false);
-    expect(s.stars).toBe(0);
     expect(s.problems[0]).toMatch(/^Phase 1: eastbound traffic gridlocked/);
   });
 
-  it('an unfinished project earns no stars; empty phases are skipped and cost nothing', () => {
+  it('an unfinished project does not pass; empty phases are skipped and cost nothing', () => {
     const plan = newPlan(level01);
     assignZone(plan, zid('eb-widen', 0), 0);
     addPhase(plan);
@@ -78,34 +77,22 @@ describe('scoring arithmetic', () => {
     const s = scorePlan(level01, plan, [phaseOutcome(level01, plan, 0, summary([7, 6]), base)], base);
     expect(s.costs.setup).toBe(level01.costs.setupPerPhase);
     expect(s.unassigned).toBe(level01.workItems.length - 1);
-    expect(s.stars).toBe(0);
+    expect(s.passed).toBe(false);
     expect(s.problems[0]).toMatch(new RegExp(`${level01.workItems.length - 1} of ${level01.workItems.length} work zones`));
   });
 
-  it('awards stars by total cost', () => {
+  it('what the plan does not cost is profit', () => {
     const plan = newPlan(level01);
     level01.workItems.forEach((w) => assignZone(plan, zid(w.id, 0), 0));
-    const [one, two, three] = level01.scoring.starCosts;
-    // Setup is $40k; pick delays that land the total in each band.
-    const days = 25;
-    const total = (added: number): number => scorePlan(level01, plan, [phaseOutcome(level01, plan, 0, summary([7 + added, 6 + added]), base)], base).costs.total;
-    const dailyVehicles = (level01.demand[0] + level01.demand[1]) / level01.costs.designHourShare;
-    const addedFor = (target: number): number => ((target - level01.costs.setupPerPhase) / (dailyVehicles * days * level01.costs.valueOfTimePerVehHour)) * 3600;
-    for (const [target, stars] of [
-      [three - 1000, 3],
-      [two - 1000, 2],
-      [one - 1000, 1],
-      [one + 20000, 0],
-    ] as const) {
-      const added = addedFor(target);
-      const s = scorePlan(level01, plan, [phaseOutcome(level01, plan, 0, summary([7 + added, 6 + added]), base)], base);
-      expect(Math.abs(total(added) - target)).toBeLessThan(5);
-      expect(s.stars).toBe(stars);
-    }
+    const at = (added: number) => scorePlan(level01, plan, [phaseOutcome(level01, plan, 0, summary([7 + added, 6 + added]), base)], base);
+    expect(at(0)).toMatchObject({ passed: true, profit: level01.scoring.pay - level01.costs.setupPerPhase });
+    // More delay, less profit, dollar for dollar. It can go below zero.
+    for (const added of [10, 300]) expect(at(added).profit).toBe(level01.scoring.pay - Math.round(at(added).costs.total));
+    expect(at(300).profit).toBeLessThan(0);
   });
 });
 
-describe('level 1 star calibration', () => {
+describe('level 1', () => {
   let base: Baseline;
   beforeAll(() => {
     base = runBaseline(level01, cfg);
@@ -116,21 +103,15 @@ describe('level 1 star calibration', () => {
     expect(base.delay[0]).toBeLessThan(15);
   });
 
-  it('closing the outside lanes for the tie-ins passes but earns 1 star', () => {
-    const s = evaluatePlan(level01, level01Example(), cfg, base);
-    expect(s.passed).toBe(true);
-    expect(s.stars).toBe(1);
-    expect(s.outcomes[1].summary.dirs[0].maxQueue).toBeGreaterThan(300);
-  });
-
-  it('staging the tie-ins with segments earns 2 stars', () => {
-    expect(evaluatePlan(level01, level01Staged(), cfg, base).stars).toBe(2);
-  });
-
-  it('keeping both lanes open through the tie-ins earns 3 stars', () => {
-    const s = evaluatePlan(level01, level01TwoPhase(), cfg, base);
-    expect(s.stars).toBe(3);
-    for (const o of s.outcomes) for (const added of o.addedDelay) expect(added).toBeLessThan(25);
+  it('closing the outside lanes for the tie-ins makes money, and keeping both lanes open makes clearly more', () => {
+    const closed = evaluatePlan(level01, level01Example(), cfg, base);
+    const open = evaluatePlan(level01, level01TwoPhase(), cfg, base);
+    expect(closed.outcomes[1].summary.dirs[0].maxQueue).toBeGreaterThan(300);
+    for (const o of open.outcomes) for (const added of o.addedDelay) expect(added).toBeLessThan(25);
+    expect(closed).toMatchObject({ passed: true });
+    expect(closed.profit).toBeGreaterThan(50_000);
+    expect(open).toMatchObject({ passed: true });
+    expect(open.profit).toBeGreaterThan(closed.profit + 25_000);
   });
 });
 
@@ -168,7 +149,7 @@ describe('crossover plans, scored end to end', () => {
 
   it('runs without gridlock or collisions', () => {
     const s = evaluatePlan(level01, level01Crossover(), cfg, base);
-    console.log('crossover plan', s.passed, s.stars, s.costs, s.problems);
+    console.log('crossover plan', s.passed, s.costs, s.problems);
     for (const o of s.outcomes) {
       for (const d of o.summary.dirs) expect(d.gridlock).toBe(false);
     }
@@ -178,18 +159,15 @@ describe('crossover plans, scored end to end', () => {
     const s = evaluatePlan(level01, level01OpposingOverlap(), cfg, base);
     console.log('overlap plan', s.passed, s.problems, s.outcomes[0].summary.dirs.map((d) => d.throughput));
     expect(s.passed).toBe(false);
-    expect(s.stars).toBe(0);
     expect(s.problems.length).toBeGreaterThan(0);
   });
 });
 
 describe('plans that build temporary paving', () => {
-  it('pass, but paving the shift costs more than it saves, so the 3-star target holds', () => {
+  it('work, and what the paving costs is charged', () => {
     const base = runBaseline(level01, cfg);
     const s = evaluatePlan(level01, level01PavedShift(), cfg, base);
     expect(s.passed).toBe(true);
     expect(s.costs.paving).toBeGreaterThan(40_000);
-    expect(s.costs.total).toBeGreaterThan(level01.scoring.starCosts[2]);
-    expect(s.stars).toBeLessThan(3);
   });
 });

@@ -80,6 +80,64 @@ describe('traffic simulation', () => {
     expect(cones).toBeLessThan(bare);
   });
 
+  /** Watches cars leave the closing lane at a cone taper: how many stop first, and whether the lanes alternate past it. */
+  function watchMerge(demand: number): { stopped: number; alternating: number; longestWait: number } {
+    let merged = 0;
+    let stopped = 0;
+    let passed = 0;
+    let turns = 0;
+    let longestWait = 0;
+    for (const seed of [1, 2, 3]) {
+      const net = scenarioNet('closure-cones');
+      const closing = net.laneById('eb-out')!;
+      const x0 = closing.blocks[0].x0;
+      const sim = makeSim(net, cfg, [demand, 0], seed);
+      const from = new Map<number, { x: number; slowest: number; wait: number }>();
+      const done = new Set<number>();
+      let last: boolean | null = null;
+      runUntil(sim, 1200, (s) => {
+        if (s.t < 300) return;
+        for (const v of s.laneVeh[closing.idx]) {
+          if (v.x > x0 || v.x < x0 - 600) continue;
+          const f = from.get(v.id) ?? { x: v.x, slowest: Infinity, wait: 0 };
+          f.x = v.x;
+          f.slowest = Math.min(f.slowest, v.v);
+          if (v.v < 0.5 && v.x > x0 - 60) f.wait += cfg.dt;
+          from.set(v.id, f);
+        }
+        for (const v of s.vehicles) {
+          if (v.dir !== 1 || v.x <= x0 || v.x > x0 + 10 || done.has(v.id)) continue;
+          done.add(v.id);
+          const f = from.get(v.id);
+          if (f) {
+            merged++;
+            if (f.slowest < 0.5) stopped++;
+            longestWait = Math.max(longestWait, f.wait);
+          }
+          // Which lane it was in just before the cones.
+          const late = !!f && f.x > x0 - 150;
+          if (last !== null) {
+            passed++;
+            if (late !== last) turns++;
+          }
+          last = late;
+        }
+      });
+    }
+    return { stopped: stopped / merged, alternating: turns / passed, longestWait };
+  }
+
+  it('merges on the move at a cone taper when one lane can carry the traffic, with no sign up', () => {
+    const { stopped } = watchMerge(1300);
+    expect(stopped).toBeLessThan(0.06);
+  });
+
+  it('takes turns at the cones in a rush-hour queue, and nobody is left waiting there', () => {
+    const { alternating, longestWait } = watchMerge(1850);
+    expect(alternating).toBeGreaterThan(0.65);
+    expect(longestWait).toBeLessThan(30);
+  });
+
   it('starves one direction on shared two-way pavement', () => {
     const res = runPhase(scenarioNet('opposing-overlap'), cfg, { seed: 1, demand: [1850, 1800] });
     const worst = Math.min(res.dirs[0].throughput, res.dirs[1].throughput);

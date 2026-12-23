@@ -6,13 +6,14 @@ import { lineCost, lineMoveLength } from '../src/core/model/striping';
 import { makeConfig } from '../src/core/sim/config';
 import { headOnRisks } from '../src/core/sim/headOn';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
-import { Simulation } from '../src/core/sim/sim';
+import { Simulation, type Vehicle } from '../src/core/sim/sim';
 import { evaluatePlan, noBaseline } from '../src/core/scoring/score';
 import { mToFt } from '../src/core/units';
 import { level01 } from '../src/levels/level01';
 import { level01Example } from '../src/levels/level01Example';
-import { vehiclePose } from '../src/render/trafficRenderer';
+import { vehicleParts, vehiclePose } from '../src/render/trafficRenderer';
 import { level01Crossover, level01OpposingOverlap, level01PavedShift, level01Staged, level01TwoPhase } from './fixtures/level01Plans';
+import { makeSim, runUntil, scenarioNet } from './helpers';
 
 const cfg = makeConfig();
 
@@ -191,5 +192,36 @@ describe('drawing traffic between steps', () => {
     expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeGreaterThan(0.5);
     expect(mid.x).toBeCloseTo((before.x + after.x) / 2, 1);
     expect(mid.y).toBeCloseTo((before.y + after.y) / 2, 1);
+  });
+});
+
+describe('drawing lane changes', () => {
+  // Rush hour at a lane closure: plenty of slow and stopped cars and trucks changing lanes.
+  const sim = makeSim(scenarioNet('closure-cones'), cfg, [1850, 0], 2, 0.2);
+
+  it('nothing moves sideways without rolling forward, and trucks bend instead of spinning', () => {
+    runUntil(sim, 300);
+    const last = new Map<Vehicle, { d: number; x: number }[]>();
+    let stopped = 0;
+    let bent = 0;
+    runUntil(sim, 600, () => {
+      for (const v of sim.vehicles) {
+        const parts = vehicleParts(sim, v);
+        const ends = parts.map((p) => ({ d: p.pose.d, x: v.x }));
+        const before = last.get(v);
+        if (before) {
+          ends.forEach((e, i) => {
+            const rolled = e.x - before[i].x;
+            // At most the slope of the tightest turn.
+            expect(Math.abs(e.d - before[i].d)).toBeLessThanOrEqual(rolled * 0.75 + 1e-6);
+            if (rolled < 1e-6) stopped++;
+          });
+        }
+        if (v.truck && Math.abs(parts[0].pose.heading - parts[1].pose.heading) > 0.03) bent++;
+        last.set(v, ends);
+      }
+    });
+    expect(stopped).toBeGreaterThan(0);
+    expect(bent).toBeGreaterThan(0);
   });
 });

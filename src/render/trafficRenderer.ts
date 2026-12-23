@@ -1,5 +1,5 @@
-import { dirIndex } from '../core/model/level';
-import type { ParkedVehicle, Simulation, Vehicle } from '../core/sim/sim';
+import { dirIndex, type Dir } from '../core/model/level';
+import type { LaneSwitch, ParkedVehicle, Simulation, Vehicle } from '../core/sim/sim';
 import { smoothstep } from '../core/units';
 import type { Camera } from './camera';
 import { TAG_HEIGHT, drawTag, roadFont, tagWidth } from './annotations';
@@ -7,17 +7,17 @@ import { COLORS, carColor } from './colors';
 import type { RoadView } from './roadRenderer';
 
 /**
- * Where a vehicle sits sideways on the road. The simulation only knows its
- * lane; lane changes are eased across over `lcDuration` seconds here.
- * `t` is the moment drawn (defaults to the simulation's clock).
+ * Sideways position of the path a vehicle steers along, at travel distance x.
+ * The simulation only knows which lane it is in; here a lane change is a curve
+ * on the road that every part of the vehicle follows in turn.
  */
-export function lateralOffset(sim: Simulation, veh: Vehicle, s: number, t = sim.t): number {
-  const dNew = sim.net.lanes[veh.lane].path.dAt(s);
-  if (veh.prevLane < 0) return dNew;
-  const u = (t - veh.lcTime) / sim.cfg.lcDuration;
-  if (u >= 1) return dNew;
-  const dOld = sim.net.lanes[veh.prevLane].path.dAt(s);
-  return dOld + (dNew - dOld) * smoothstep(u);
+function pathD(sim: Simulation, dir: Dir, lane: number, change: LaneSwitch | null, x: number): number {
+  const d = sim.net.lanes[lane].path.dAt(sim.net.sOf(dir, x));
+  if (!change) return d;
+  const u = (x - change.x) / change.length;
+  if (u >= 1) return d;
+  const from = pathD(sim, dir, change.from, change.before, x);
+  return u <= 0 ? from : from + (d - from) * smoothstep(u);
 }
 
 /**
@@ -31,8 +31,6 @@ function drawnX(veh: Vehicle, alpha: number): number {
   return veh.px + (veh.x - veh.px) * alpha;
 }
 
-const MAX_YAW = 0.25;
-
 export interface VehiclePose {
   x: number;
   y: number;
@@ -41,31 +39,34 @@ export interface VehiclePose {
   d: number;
 }
 
+/** The part of a vehicle from `front` to `back` (travel coordinates): both ends sit on the path it steers along. */
+function partPose(sim: Simulation, veh: Vehicle, front: number, back: number): VehiclePose {
+  const { net } = sim;
+  const at = (x: number): { s: number; d: number } => ({ s: net.sOf(veh.dir, x), d: pathD(sim, veh.dir, veh.lane, veh.laneSwitch, x) });
+  const [f, b] = [at(front), at(back)];
+  const p = net.centerline.toWorld(f.s, f.d);
+  const q = net.centerline.toWorld(b.s, b.d);
+  return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, heading: Math.atan2(p.y - q.y, p.x - q.x), s: (f.s + b.s) / 2, d: (f.d + b.d) / 2 };
+}
+
 export function vehiclePose(sim: Simulation, veh: Vehicle, alpha = 1): VehiclePose {
-  const net = sim.net;
-  const now = sim.t - (1 - Math.min(1, Math.max(0, alpha))) * sim.cfg.dt;
-  const s = net.sOf(veh.dir, drawnX(veh, alpha) - veh.length / 2);
-  const d = lateralOffset(sim, veh, s, now);
-  const p = net.centerline.toWorld(s, d);
-  // Heading from the velocity: along the road, plus any sideways drift.
-  const lane = net.lanes[veh.lane];
-  const along = veh.dir * Math.max(veh.v, 2);
-  let lateral = lane.path.slopeAt(s) * along;
-  if (veh.prevLane >= 0) {
-    const u = (now - veh.lcTime) / sim.cfg.lcDuration;
-    if (u >= 0 && u < 1) {
-      const dOld = net.lanes[veh.prevLane].path.dAt(s);
-      lateral += ((lane.path.dAt(s) - dOld) * 6 * u * (1 - u)) / sim.cfg.lcDuration;
-    }
-  }
-  const t = net.centerline.tangentAt(s);
-  const n = net.centerline.normalAt(s);
-  // Angle off the road's direction, capped so slow lane changes read as a nudge, not a turn.
-  const base = Math.atan2(t.y * veh.dir, t.x * veh.dir);
-  let rel = Math.atan2(t.y * along + n.y * lateral, t.x * along + n.x * lateral) - base;
-  rel = Math.atan2(Math.sin(rel), Math.cos(rel));
-  const heading = base + Math.max(-MAX_YAW, Math.min(MAX_YAW, rel));
-  return { x: p.x, y: p.y, heading, s, d };
+  const x = drawnX(veh, alpha);
+  return partPose(sim, veh, x, x - veh.length);
+}
+
+/** Length of a tractor trailer's cab, and the space between it and the trailer (m). */
+const CAB = 4.6;
+const HITCH = 0.6;
+
+/** The boxes a vehicle is drawn as, front first: a car is one, a tractor trailer bends between cab and trailer. */
+export function vehicleParts(sim: Simulation, veh: Vehicle, alpha = 1): { pose: VehiclePose; length: number }[] {
+  const x = drawnX(veh, alpha);
+  if (!veh.truck) return [{ pose: partPose(sim, veh, x, x - veh.length), length: veh.length }];
+  const trailer = x - CAB - HITCH;
+  return [
+    { pose: partPose(sim, veh, x, x - CAB), length: CAB },
+    { pose: partPose(sim, veh, trailer, x - veh.length), length: veh.length - CAB - HITCH },
+  ];
 }
 
 const HAZARD = '#ff9a1f';
@@ -110,41 +111,63 @@ export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view
   for (const veh of sim.vehicles) {
     const sMid = sim.net.sOf(veh.dir, veh.x - veh.length / 2);
     if (sMid < view.s0 - 20 || sMid > view.s1 + 20) continue;
-    const pose = vehiclePose(sim, veh, alpha);
-    const L = veh.length;
+    const parts = vehicleParts(sim, veh, alpha);
     const W = veh.width;
-    ctx.save();
-    ctx.translate(pose.x, pose.y);
-    ctx.rotate(pose.heading);
-    ctx.fillStyle = carColor(veh.id);
-    ctx.fillRect(-L / 2, -W / 2, L, W);
+    /** Draw on one part, with its middle at 0, 0 and its front toward +x. */
+    const on = (part: (typeof parts)[number], draw: (L: number) => void): void => {
+      ctx.save();
+      ctx.translate(part.pose.x, part.pose.y);
+      ctx.rotate(part.pose.heading);
+      draw(part.length);
+      ctx.restore();
+    };
+    const [front] = parts;
+    const rear = parts[parts.length - 1];
+    if (veh.truck) {
+      // The coupling, under the cab and the trailer.
+      on(rear, (L) => {
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillRect(L / 2 - 1, -0.5, HITCH + 2, 1);
+      });
+    }
+    for (const part of parts) {
+      on(part, (L) => {
+        ctx.fillStyle = carColor(veh.id);
+        ctx.fillRect(-L / 2, -W / 2, L, W);
+        if (!detail) return;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 0.8 / view.scale;
+        ctx.strokeRect(-L / 2, -W / 2, L, W);
+      });
+    }
     if (detail) {
-      ctx.strokeStyle = COLORS.ink;
-      ctx.lineWidth = 0.8 / view.scale;
-      ctx.strokeRect(-L / 2, -W / 2, L, W);
-      ctx.fillStyle = COLORS.window;
-      if (veh.truck) ctx.fillRect(L / 2 - 3.2, -W / 2, 0.5, W);
-      else ctx.fillRect(L / 2 - 1.9, -W / 2 + 0.2, 0.7, W - 0.4);
+      on(front, (L) => {
+        ctx.fillStyle = COLORS.window;
+        if (veh.truck) ctx.fillRect(L / 2 - 1.6, -W / 2 + 0.2, 0.7, W - 0.4);
+        else ctx.fillRect(L / 2 - 1.9, -W / 2 + 0.2, 0.7, W - 0.4);
+      });
     }
     // Brake lights: slowing hard, or stopped in a queue.
     if (veh.acc < -1.5 || veh.v < 1) {
-      ctx.fillStyle = COLORS.brake;
-      ctx.fillRect(-L / 2 - 0.25, -W / 2, 0.6, 0.6);
-      ctx.fillRect(-L / 2 - 0.25, W / 2 - 0.6, 0.6, 0.6);
+      on(rear, (L) => {
+        ctx.fillStyle = COLORS.brake;
+        ctx.fillRect(-L / 2 - 0.25, -W / 2, 0.6, 0.6);
+        ctx.fillRect(-L / 2 - 0.25, W / 2 - 0.6, 0.6, 0.6);
+      });
     }
-    if (veh.failing) drawHazards(ctx, now, L, W, view.scale);
-    if (veh.stalled) {
-      // Stuck in its lane: an orange outline too.
-      ctx.strokeStyle = HAZARD;
-      ctx.lineWidth = Math.max(0.3, 2.5 / view.scale);
-      ctx.strokeRect(-L / 2 - 0.6, -W / 2 - 0.6, L + 1.2, W + 1.2);
-    }
-    if (veh.id === selectedId) {
-      ctx.strokeStyle = COLORS.select;
-      ctx.lineWidth = Math.max(0.3, 2 / view.scale);
-      ctx.strokeRect(-L / 2 - 0.8, -W / 2 - 0.8, L + 1.6, W + 1.6);
-    }
-    ctx.restore();
+    const outline = (color: string, room: number, width: number): void => {
+      for (const part of parts) {
+        on(part, (L) => {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.strokeRect(-L / 2 - room, -W / 2 - room, L + 2 * room, W + 2 * room);
+        });
+      }
+    };
+    if (veh.failing) for (const part of parts) on(part, (L) => drawHazards(ctx, now, L, W, view.scale));
+    // Stuck in its lane: an orange outline too.
+    if (veh.stalled) outline(HAZARD, 0.6, Math.max(0.3, 2.5 / view.scale));
+    if (veh.id === selectedId) outline(COLORS.select, 0.8, Math.max(0.3, 2 / view.scale));
   }
 }
 

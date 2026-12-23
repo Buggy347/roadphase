@@ -2,6 +2,16 @@
 
 Status 2026-12-21: **random contracts** replaced the fixed job list (see below). Steps 1–5 are built; step 6 (balance and a playthrough) is next.
 
+## No stars, and wide shoulders (2026-12-22)
+
+The user asked to drop the star system: a cheaper plan already means more money, it needs less testing of each job, and it leaves players freer. Where the rest of this page talks about stars, star limits, bonuses or reputation, this replaces it:
+- A contract pays a fixed amount, and you keep what your plan does not cost. No star limits, bonuses or reputation; the board counts jobs done instead.
+- The pay is twice what one known good plan costs (`PAY_FACTOR`), plus the client's 10 to 25%. Only that plan is simulated for each version, so no version is thrown out for its other plans' costs.
+- A plan that costs more than the pay can't be handed in, like a failed one.
+- Old careers keep their money, equipment, contracts and jobs done. Their stars are ignored.
+
+The user also asked that shoulders are sometimes wide enough to shift a lane onto, depending on the contract. About one in four pipe repairs, resurfacings and rebuilds has a 15 ft outside shoulder. "Add a lane" and guardrail jobs don't: their work takes the outside shoulder.
+
 ## Random contracts (2026-12-21)
 
 The user asked for replayability through random jobs instead of levels: no locked contracts, just ones you can or can't take, and random names. What they chose:
@@ -29,7 +39,7 @@ Step 5 as built (`src/levels/careerLevels.ts`, reference plans in `tests/fixture
 |---|---|---|---|---|---|
 | Pipe repair | 0 | level 1, 1000 veh/h, setup $10k a phase | 50 / 32 / 28 | two phases behind cone tapers ~$27k (no cones ~$30k, 2 stars) | 34 cones |
 | Resurface at night | 1 | 2100 veh/h, outside lanes over the whole project | 130 / 110 / 62 | one night phase ~$55k (by day ~$155k, no stars) | 368 cones, light towers |
-| Add a lane | 3 | level 1 | 275 / 246 / 200 | two-phase lane shift ~$195k | 600 cones, light towers, line truck |
+| Add a lane | 3 | level 1 | 275 / 241.5 / 200 | two-phase lane shift ~$194k | 600 cones, light towers, line truck |
 | Tight squeeze | 5 | 1900 veh/h, nights at 65% of rush hour, 0.6 m outside shoulder; inside lanes rebuilt over 800 m | 280 / 195 / 150 | lanes shifted 4.4 m out onto temporary paving ~$138k (night closure ~$180k, 2 stars) | 172 cones, paving machine, line truck |
 | Workers at risk | 7 | 70 mph, 1800 veh/h, nights at 40%; guardrail work 1 m off the outside lane for 20 days; exposure $5 per vehicle-km, barrier $8/ft | 135 / 95 / 71.5 | barrier on the shoulder ~$66k (night closure ~$73k, 2 stars) | 94 barrier sections |
 

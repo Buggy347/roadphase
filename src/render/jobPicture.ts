@@ -4,7 +4,7 @@ import { grassFill } from './grass';
 
 /** The road of a job from above, in daylight, with the places to work dug up. For the contract page. */
 
-/** Pixels per meter across the road. Along it, a long job is squeezed to fit. */
+/** Pixels per meter across the road, less if a low picture would cut off the shoulders. Along it, a long job is squeezed to fit. */
 const SCALE = 3.9;
 /** How far the bare dirt reaches past the pavement (m). */
 const VERGE_WIDTH = 3.6;
@@ -23,12 +23,15 @@ export function drawJobPicture(canvas: HTMLCanvasElement, level: Level, width: n
   const [from, to] = [Math.min(...work.map((r) => r.sMin)), Math.max(...work.map((r) => r.sMax))];
   const span = Math.max(width / SCALE, (to - from) * 1.35);
   const a = (from + to - span) / 2;
+  const paved = level.strips.filter((st) => st.surface !== 'grass');
+  const [top, bottom] = [Math.min(...paved.map((st) => st.dMin)), Math.max(...paved.map((st) => st.dMax))];
+  const across = Math.min(SCALE, height / (2 * (Math.max(-top, bottom) + 0.8)));
   const X = (s: number): number => ((s - a) / span) * width;
-  const Y = (d: number): number => height / 2 + d * SCALE;
+  const Y = (d: number): number => height / 2 + d * across;
   const band = (d0: number, d1: number, color: string): void => {
     ctx.fillStyle = color;
     // A hair of overlap, so no seam shows between two bands.
-    ctx.fillRect(0, Y(d0) - 0.3, width, (d1 - d0) * SCALE + 0.6);
+    ctx.fillRect(0, Y(d0) - 0.3, width, (d1 - d0) * across + 0.6);
   };
 
   ctx.save();
@@ -37,8 +40,6 @@ export function drawJobPicture(canvas: HTMLCanvasElement, level: Level, width: n
   ctx.fillRect(0, 0, width / SCALE, height / SCALE);
   ctx.restore();
 
-  const paved = level.strips.filter((st) => st.surface !== 'grass');
-  const [top, bottom] = [Math.min(...paved.map((st) => st.dMin)), Math.max(...paved.map((st) => st.dMax))];
   band(top - VERGE_WIDTH, top, COLORS.dirt);
   band(bottom, bottom + VERGE_WIDTH, COLORS.dirt);
   for (const st of paved) band(st.dMin, st.dMax, st.surface === 'shoulder' ? COLORS.shoulder : COLORS.pavement);
@@ -63,7 +64,7 @@ export function drawJobPicture(canvas: HTMLCanvasElement, level: Level, width: n
   ctx.setLineDash([]);
 
   const boxes = work.map((r) => {
-    const [w, h] = [Math.max(MIN_WORK, X(r.sMax) - X(r.sMin)), Math.max(MIN_WORK, (r.dMax - r.dMin) * SCALE)];
+    const [w, h] = [Math.max(MIN_WORK, X(r.sMax) - X(r.sMin)), Math.max(MIN_WORK, (r.dMax - r.dMin) * across)];
     return [X((r.sMin + r.sMax) / 2) - w / 2, Y((r.dMin + r.dMax) / 2) - h / 2, w, h] as const;
   });
   // Outlines first and fills on top: pieces that touch read as one shape.

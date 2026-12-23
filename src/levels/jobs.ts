@@ -8,18 +8,24 @@ import versions from './variants.json';
 
 /**
  * The jobs behind the career's contracts. A variant is one version of a kind of
- * job, with star limits and required equipment worked out by simulating known good
- * plans (scripts/makeJobs.ts). A contract on the board is a variant with a random
+ * job, with what a known good plan costs and the equipment it uses, worked out by
+ * simulating that plan (scripts/makeJobs.ts). A contract on the board is a variant with a random
  * road, town and pay (names.ts), so the same work rarely looks the same twice.
  */
 
 export interface Variant {
   id: string;
   spec: JobSpec;
-  starCosts: [number, number, number];
-  /** What the 3-star reference plan uses; the contract requires all of it. */
+  /** What the good plan costs in all. What the job pays is worked out from this. */
+  goodCost: number;
+  /** What the good plan uses; the contract requires all of it. */
   kit: Partial<Kit>;
 }
+
+/** A job pays this many times what a good plan costs. More forgives dearer plans; less makes every saving count for more. */
+export const PAY_FACTOR = 2;
+/** What a job pays, to the nearest $1,000. `margin` is this client's share on top. */
+export const payFor = (goodCost: number, margin = 0): number => Math.round((goodCost * PAY_FACTOR * (1 + margin)) / 1000) * 1000;
 
 export const VARIANTS = versions as unknown as Variant[];
 
@@ -32,8 +38,8 @@ export const CATALOGUE: Catalogue = {
   dress: (v, rng) => dressing((byId.get(v.id) as Variant).spec.mph, rng),
 };
 
-/** A version's level with no road name, for scripts and tests. */
-export const variantLevel = (v: Variant): Level => jobLevel(v.id, v.spec, v.starCosts);
+/** A version's level with no road name, for free play, scripts and tests. */
+export const variantLevel = (v: Variant): Level => jobLevel(v.id, v.spec, payFor(v.goodCost));
 
 /** A job as the game's screens use it: a contract, plus the level it is about. */
 export interface ContractJob extends Job {
@@ -51,8 +57,8 @@ export function contractJob(offer: Offer): ContractJob | undefined {
   if (!v) return undefined;
   const { title: work, teaser } = KIND_INFO[v.spec.kind];
   const title = `${offer.route}: ${work} near ${offer.place}`;
-  const level = jobLevel(v.id, v.spec, v.starCosts, title, offer.northSouth ? NORTH_SOUTH : EAST_WEST);
-  return { id: offer.id, title, kind: v.spec.kind, work, teaser, spec: v.spec, offer, level, payMargin: offer.margin, requiredKit: makeKit(v.kit) };
+  const level = jobLevel(v.id, v.spec, payFor(v.goodCost, offer.margin), title, offer.northSouth ? NORTH_SOUTH : EAST_WEST);
+  return { id: offer.id, title, kind: v.spec.kind, work, teaser, spec: v.spec, offer, level, requiredKit: makeKit(v.kit) };
 }
 
 /** The job for a contract id on this board. */

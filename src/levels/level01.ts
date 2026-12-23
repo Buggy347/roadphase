@@ -167,10 +167,10 @@ export const level01: Level = {
     lineMovePerFt: 0.25,
   },
   scoring: {
-    // Calibrated on reference plans (tests/fixtures/level01Plans.ts, checked in tests/score.test.ts). Each digs
-    // the inside pipe halves in a night phase and does the rest on the day shift: closing the outside lanes for
-    // the tie-ins ~$249k, tie-ins staged in segments ~$242k, outside lanes shifted onto the new pavement ~$195k.
-    starCosts: [275_000, 246_000, 200_000],
+    // About twice what a known good plan costs, like the career's jobs (see jobs.ts). Of the reference plans
+    // (tests/fixtures/level01Plans.ts), shifting the outside lanes onto the new pavement for the tie-ins costs
+    // ~$194k, staging the tie-ins in segments ~$240.5k, and closing the outside lanes for them ~$242.3k.
+    pay: 390_000,
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,

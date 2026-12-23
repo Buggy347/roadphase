@@ -5,8 +5,9 @@ import { newCareer } from '../src/core/career/money';
 import { ruleProblems } from '../src/core/model/rules';
 import { workZones } from '../src/core/model/plan';
 import { coverage, newPlan } from '../src/core/model/planEdit';
+import { SurfaceMap } from '../src/core/geometry/crossSection';
 import { Rng } from '../src/core/sim/rng';
-import { JOB_KINDS } from '../src/levels/careerLevels';
+import { JOB_KINDS, shoulderWidth } from '../src/levels/careerLevels';
 import { CATALOGUE, VARIANTS, contractJob, variantById, variantLevel, type Variant } from '../src/levels/jobs';
 import { referencePlans } from './fixtures/jobPlans';
 
@@ -31,15 +32,36 @@ describe('the versions of each job', () => {
     expect(new Set(VARIANTS.map((v) => JSON.stringify(v.spec))).size).toBe(VARIANTS.length);
   });
 
-  it('star limits are in order and well apart', () => {
-    for (const { id, starCosts } of VARIANTS) {
-      const [one, two, three] = starCosts;
-      expect(two, id).toBeGreaterThan(three * 1.04);
-      expect(one, id).toBeGreaterThan(two * 1.04);
+  it('some have a wide shoulder: enough to turn up now and then, on the kinds of work where it helps', () => {
+    for (const kind of JOB_KINDS) {
+      const all = VARIANTS.filter((v) => v.spec.kind === kind);
+      const wide = all.filter((v) => v.spec.wideShoulder);
+      if (!['pipes', 'resurface', 'squeeze'].includes(kind)) expect(wide, kind).toEqual([]);
+      else {
+        expect(wide.length / all.length, kind).toBeGreaterThan(0.15);
+        expect(wide.length / all.length, kind).toBeLessThan(0.4);
+      }
     }
   });
 
-  it.each(JOB_KINDS)('%s: the required kit is what the best plan uses; every plan can be built and finishes the job', (kind) => {
+  it('a lane fits on a wide shoulder, and nowhere else', () => {
+    for (const v of VARIANTS) {
+      const level = variantLevel(v);
+      const ground = new SurfaceMap(level.strips);
+      const outside = level.lanes.find((l) => l.id === 'eb-out')!;
+      const edge = outside.d + outside.width / 2;
+      expect(ground.surfaceAt(1300, edge + 0.1), v.id).toBe('shoulder');
+      expect(ground.surfaceAt(1300, edge + shoulderWidth(v.spec) + 0.1), v.id).toBe('grass');
+      expect(shoulderWidth(v.spec) > outside.width, v.id).toBe(!!v.spec.wideShoulder);
+      expect(level.brief.includes('room to move a lane onto it'), v.id).toBe(!!v.spec.wideShoulder);
+    }
+  });
+
+  it('rebuilding inside lanes needs no paving machine where the shoulder is wide', () => {
+    for (const v of VARIANTS.filter((x) => x.spec.kind === 'squeeze')) expect(makeKit(v.kit).paver, v.id).toBe(v.spec.wideShoulder ? 0 : 1);
+  });
+
+  it.each(JOB_KINDS)('%s: the required kit is what the good plan uses; every plan can be built and finishes the job', (kind) => {
     for (const v of VARIANTS.filter((x) => x.spec.kind === kind)) {
       const level = variantLevel(v);
       const plans = referencePlans(level, v.spec);
@@ -177,8 +199,8 @@ describe('the job board', () => {
   it('reads saved contracts back, and refuses damaged ones', () => {
     const [o] = start(1).board;
     expect(parseOffer(JSON.parse(JSON.stringify(o)))).toEqual(o);
-    const played: Offer = { ...o, taken: true, best: { stars: 2, cost: 30_000 } };
+    const played: Offer = { ...o, taken: true, best: { cost: 30_000 } };
     expect(parseOffer(JSON.parse(JSON.stringify(played)))).toEqual(played);
-    for (const bad of [null, 'x', { ...o, route: 5 }, { ...o, margin: 9 }, { ...o, taken: 'yes' }, { ...o, best: { stars: 4, cost: 1 } }]) expect(parseOffer(bad)).toBeNull();
+    for (const bad of [null, 'x', { ...o, route: 5 }, { ...o, margin: 9 }, { ...o, taken: 'yes' }, { ...o, best: { cost: 'free' } }]) expect(parseOffer(bad)).toBeNull();
   });
 });

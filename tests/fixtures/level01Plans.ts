@@ -5,12 +5,12 @@ import { level01 } from '../../src/levels/level01';
 import { LEVEL01_PLACE, level01Example, pipePhase, type WidenPlace } from '../../src/levels/level01Example';
 
 /**
- * Reference plans for level 1, used to calibrate and check the star
- * thresholds. They live with the tests so the game does not ship its answers.
+ * Reference plans for level 1, for comparing what different ideas cost. They
+ * live with the tests so the game does not ship its answers.
  *
- *   level01Example()   outside lanes closed for the tie-ins                  1 star
- *   level01Staged()    tie-ins in segments, ends done under closure          2 stars
- *   level01TwoPhase()  outside lane moved onto the new pavement for tie-ins  3 stars
+ *   level01Example()   outside lanes closed for the tie-ins                  the dearest
+ *   level01Staged()    tie-ins in segments, ends done under closure
+ *   level01TwoPhase()  outside lane moved onto the new pavement for tie-ins  the cheapest
  *
  * Each also puts the outside pipe halves and the lane lines in with the tie-ins
  * (that lane is closed anyway) and digs the inside pipe halves in a night phase.
@@ -139,8 +139,7 @@ export function level01OpposingOverlap(): Plan {
 /**
  * The two-phase plan, but phase 1 moves all four lanes 3.6 m toward the median onto
  * temporary paving (the "pave under lane" shape). Temporary pavement caps speed at 45 mph
- * and costs ~$67k, so it passes but earns 1 star (~$217k): paving does not beat the
- * plain shift, and the 3-star target stays where it is.
+ * and costs ~$67k, so it works but costs more than the plain shift (~$217k).
  */
 export function level01PavedShift(): Plan {
   const plan = level01TwoPhase();

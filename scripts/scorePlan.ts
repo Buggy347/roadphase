@@ -36,7 +36,7 @@ const references = job ? referencePlans(level, job.spec).map((r) => ({ name: `${
 const plans = files.length
   ? files.map((file) => ({ name: file, plan: parsePlan(readFileSync(file, 'utf8'), level) }))
   : references.filter((_, i) => only === null || only.split(',').includes(String(i + 1))).map((p) => ({ name: p.name, plan: p.plan() }));
-console.log(`${job ? `Job ${job.id} (${level.name})` : level.name}: stars at ${level.scoring.starCosts.map((c) => `$${c / 1000}k`).join(' / ')}`);
+console.log(`${job ? `Job ${job.id} (${level.name})` : level.name}: pays $${level.scoring.pay / 1000}k`);
 
 const money = (n: number): string => `$${Math.round(n).toLocaleString()}`;
 const ft = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
@@ -44,7 +44,7 @@ const ft = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
 for (const { name, plan } of plans) {
   const t0 = performance.now();
   const score = evaluatePlan(level, plan, cfg);
-  console.log(`\n== ${name}: ${score.passed ? `${score.stars} star(s)` : 'FAILED'}, total ${money(score.costs.total)} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+  console.log(`\n== ${name}: ${score.passed ? `${score.profit > 0 ? 'makes' : 'loses'} ${money(Math.abs(score.profit))}` : 'FAILED'}, total ${money(score.costs.total)} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
   console.log(`   baseline delay EB ${score.baseline.delay[0].toFixed(1)} s, WB ${score.baseline.delay[1].toFixed(1)} s`);
   for (const o of score.outcomes) {
     const d = o.summary.dirs;

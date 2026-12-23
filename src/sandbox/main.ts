@@ -184,6 +184,7 @@ function buildPanel(): void {
       cfgSlider('Cones Seen From', 'conePerceive', 100, 1000, 25, fmtFt, 'How far ahead drivers move out of a lane that cones close.'),
       cfgSlider('Bare Work Seen From', 'workPerceive', 30, 300, 5, fmtFt, 'How far ahead drivers notice a blocked lane with no cones.'),
       cfgSlider('Extra Following Time', 'workZoneHeadwayFactor', 1, 1.5, 0.01, (v) => `${Math.round((v - 1) * 100)}% more`, 'Drivers hang back more beside work and cones.'),
+      cfgSlider('Extra Following Time, Single File', 'singleFileHeadwayFactor', 1, 1.6, 0.01, (v) => `${Math.round((v - 1) * 100)}% more`, 'Drivers hang back the most going past a closed lane.'),
     ),
   );
 }

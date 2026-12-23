@@ -298,8 +298,8 @@ function mergeSide(net: LaneNetwork, sign: { s: number; dir: 1 | -1; d?: number 
 
 /** The signs of a phase on screen, as squares (px). */
 export function signBoxes(net: LaneNetwork, cam: Camera): { x: number; y: number; w: number; h: number }[] {
-  const r = signRadius(cam.scale) * 1.3;
   return (net.input.control.signs ?? []).map((g) => {
+    const r = signRadius(cam.scale, g.kind) * 1.3;
     const p = cam.toScreen(net.centerline.toWorld(g.s, signD(g)));
     return { x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r };
   });
@@ -308,9 +308,9 @@ export function signBoxes(net: LaneNetwork, cam: Camera): { x: number; y: number
 /** Signs stand beside the road, each with a small pointer toward the traffic it faces. */
 function drawSigns(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
   const cl = net.centerline;
-  const r = signRadius(view.scale);
   for (const g of net.input.control.signs ?? []) {
     if (g.s < view.s0 - 20 || g.s > view.s1 + 20) continue;
+    const r = signRadius(view.scale, g.kind);
     const p = cl.toWorld(g.s, signD(g));
     ctx.save();
     ctx.translate(p.x, p.y);
@@ -318,7 +318,7 @@ function drawSigns(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadVi
     const back = cl.tangentAt(g.s);
     const fx = -back.x * g.dir;
     const fy = -back.y * g.dir;
-    const near = r * (g.kind === 'warning' ? 1.15 : 0.9);
+    const near = r * 0.9;
     ctx.fillStyle = COLORS.ink;
     ctx.beginPath();
     ctx.moveTo(fx * (near + r * 0.55), fy * (near + r * 0.55));
@@ -331,6 +331,7 @@ function drawSigns(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadVi
     drawSign(ctx, g.kind, r, {
       mph: net.input.control.speedLimitMph ?? null,
       arrow: Math.atan2(across.y * side, across.x * side),
+      facing: Math.atan2(fy, fx),
     });
     ctx.restore();
   }

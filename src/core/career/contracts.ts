@@ -17,9 +17,8 @@ export const PER_KIND = 2;
 /** The last versions seen, which are not offered again until others have been. */
 export const RECENT = 30;
 
-/** The best finished play of a contract: handing in pays for this one. */
+/** The cheapest finished play of a contract: handing in pays for this one. */
 export interface BestPlay {
-  stars: 1 | 2 | 3;
   /** The plan's total cost. */
   cost: number;
 }
@@ -33,7 +32,7 @@ export interface Dressing {
   /** The nearest town. */
   place: string;
   mile: number;
-  /** Pay = the 1-star cost plus this share of it. */
+  /** This client pays this share more than the usual price of the work. */
   margin: number;
 }
 
@@ -162,6 +161,6 @@ export function parseOffer(v: unknown): Offer | null {
   if (typeof northSouth !== 'boolean' || typeof taken !== 'boolean' || !isNum(mile) || !isNum(age) || !isNum(margin) || margin < 0 || margin > 1) return null;
   const offer: Offer = { id, variant, route, northSouth, place, mile, margin, taken, age };
   if (best === undefined) return offer;
-  if (!isObj(best) || !isNum(best.cost) || (best.stars !== 1 && best.stars !== 2 && best.stars !== 3)) return null;
-  return { ...offer, best: { stars: best.stars, cost: best.cost } };
+  if (!isObj(best) || !isNum(best.cost)) return null;
+  return { ...offer, best: { cost: best.cost } };
 }

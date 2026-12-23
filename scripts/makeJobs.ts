@@ -5,21 +5,23 @@ import { fileURLToPath } from 'node:url';
 import { kitNeeded, type Kit } from '../src/core/career/kit';
 import type { Dir } from '../src/core/model/level';
 import { ruleProblems } from '../src/core/model/rules';
-import { evaluatePlan, runBaseline } from '../src/core/scoring/score';
+import { evaluatePlan } from '../src/core/scoring/score';
 import { makeConfig } from '../src/core/sim/config';
 import { Rng } from '../src/core/sim/rng';
 import { JOB_KINDS, jobLevel, type JobKind, type JobSpec } from '../src/levels/careerLevels';
-import { referencePlans, type PlanRole } from '../tests/fixtures/jobPlans';
+import { payFor } from '../src/levels/jobs';
+import { referencePlans } from '../tests/fixtures/jobPlans';
 
 /**
  * Makes the versions of each kind of job that the career's contracts are drawn
- * from (src/levels/variants.json): random settings, then star limits and required
- * equipment worked out by simulating the kind's reference plans on each one.
+ * from (src/levels/variants.json): random settings, then what a good plan costs and the
+ * equipment it uses, worked out by simulating the kind's good reference plan on each one.
+ * What a job pays follows from that cost (payFor in src/levels/jobs.ts).
  *
- *   npm run make-jobs                    re-price every version and top up to COUNT of each kind
+ *   npm run make-jobs                    re-price every version and top up to COUNT of each kind, and WIDE with a wide shoulder
  *   npm run make-jobs -- --kind pipes    just one kind
  *   npm run make-jobs -- --check         re-price without writing, and say what would change
- *   npm run make-jobs -- --count 30      a different number of versions per kind
+ *   npm run make-jobs -- --count 30      a different number of versions per kind (not counting wide shoulders)
  *   npm run make-jobs -- --fresh         throw the settings away and roll new ones
  *
  * Run it after changing how traffic behaves or what things cost. A version keeps its
@@ -30,18 +32,21 @@ const OUT = fileURLToPath(new URL('../src/levels/variants.json', import.meta.url
 const SELF = fileURLToPath(import.meta.url);
 const VITE_NODE = fileURLToPath(new URL('../node_modules/vite-node/vite-node.mjs', import.meta.url));
 const COUNT = 24;
+/** Versions with a wide shoulder, on top of those, for the kinds of work where moving a lane onto it helps. */
+const WIDE = 8;
+const WIDE_KINDS: JobKind[] = ['pipes', 'resurface', 'squeeze'];
 /** Give up on a kind after this many rolls. */
 const MAX_ROLLS = 90;
 
 interface Variant {
   id: string;
   spec: JobSpec;
-  starCosts: [number, number, number];
+  goodCost: number;
   kit: Partial<Kit>;
 }
-type Outcome = { variant: Variant; costs: Partial<Record<PlanRole, number>> } | { id: string; rejected: string; costs: Partial<Record<PlanRole, number>> };
+type Outcome = { variant: Variant } | { id: string; rejected: string };
 
-const variantId = (kind: JobKind, n: number): string => `${kind}-${String(n).padStart(2, '0')}`;
+const variantId = (kind: JobKind, n: number, wide: boolean): string => `${kind}-${wide ? 'wide-' : ''}${String(n).padStart(2, '0')}`;
 
 // ---------- random settings ----------
 
@@ -88,58 +93,19 @@ function rollSpec(kind: JobKind, n: number): JobSpec {
   }
 }
 
-// ---------- star limits ----------
+// ---------- pricing ----------
 
-/**
- * Star limits from what the reference plans cost, or why this version won't do. One rule for every kind:
- * 3 stars a little above the best plan, 2 a little above the next cheapest, 1 a little above the one after,
- * and the bad plan always too dear for any.
- */
-function starLimits(c: Partial<Record<PlanRole, number>>): [number, number, number] | string {
-  const best = c.best ?? Infinity;
-  // Which of the other plans is cheaper depends on the traffic: go by cost, not by name.
-  const [next, last] = [c.second, c.third].filter((n): n is number => n !== undefined).sort((a, b) => a - b);
-  const bad = c.bad ?? Infinity;
-  const three = Math.min(best * 1.08, next * 0.97);
-  // Where even the next plan costs nearly as much as the bad one, 2 stars sits halfway to it.
-  const two = Math.min(next * 1.06, bad === Infinity ? Infinity : best + (bad - best) * 0.55);
-  const one = Math.min(Math.max((last ?? 0) * 1.05, two * (last === undefined ? 1.35 : 1.15)), bad * 0.93);
-  if (two < three * 1.07 || one < two * 1.08) return 'the star limits are too close together';
-  const round = (n: number): number => Math.round(n / 500) * 500;
-  return [round(one), round(two), round(three)];
-}
-
-/** Why a plan costing this much rules the version out, whatever the others cost. */
-function tooCheap(role: PlanRole, cost: number, best: number): string | null {
-  if (role === 'bad') return cost < best * 1.6 ? 'the bad plan is not bad enough' : null;
-  return role !== 'best' && cost < best * 1.07 ? 'the best plan is not clearly the cheapest' : null;
-}
-
-/** Simulate one version's reference plans, stopping at the first that rules it out. */
+/** Simulate one version's good plan, for what it costs and uses. */
 function price(id: string, spec: JobSpec): Outcome {
-  const cfg = makeConfig();
-  const level = jobLevel(id, spec, [0, 0, 0]);
-  const plans = referencePlans(level, spec);
-  const costs: Partial<Record<PlanRole, number>> = {};
-  const no = (rejected: string): Outcome => ({ id, rejected, costs });
-  const broken = plans.flatMap((p) => ruleProblems(level, p.plan));
-  if (broken.length) return no(`breaks a rule: ${broken[0]}`);
-  const kit = Object.fromEntries(Object.entries(kitNeeded(level, plans[0].plan)).filter(([, n]) => n > 0)) as Partial<Kit>;
-  if (spec.kind === 'pipes' && (Object.keys(kit).some((k) => k !== 'cone') || (kit.cone ?? 0) > 150)) return no('needs more than the starting kit');
-  const base = runBaseline(level, cfg);
-  // The best plan first, then the bad one, which rules out the most versions.
-  const order: PlanRole[] = ['best', 'bad', 'second', 'third'];
-  for (const { role, plan } of [...plans].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role))) {
-    const s = evaluatePlan(level, plan, cfg, base);
-    // A bad plan may fail outright: it earns no stars either way.
-    if (!s.passed && role === 'bad') continue;
-    if (!s.passed) return no(`the ${role} plan fails: ${s.problems[0]}`);
-    costs[role] = Math.round(s.costs.total);
-    const why = tooCheap(role, s.costs.total, costs.best ?? Infinity);
-    if (why) return no(why);
-  }
-  const limits = starLimits(costs);
-  return typeof limits === 'string' ? no(limits) : { variant: { id, spec, starCosts: limits, kit }, costs };
+  const level = jobLevel(id, spec, 0);
+  const [{ plan }] = referencePlans(level, spec);
+  const [broken] = ruleProblems(level, plan);
+  if (broken) return { id, rejected: `breaks a rule: ${broken}` };
+  const kit = Object.fromEntries(Object.entries(kitNeeded(level, plan)).filter(([, n]) => n > 0)) as Partial<Kit>;
+  if (spec.kind === 'pipes' && (Object.keys(kit).some((k) => k !== 'cone') || (kit.cone ?? 0) > 150)) return { id, rejected: 'needs more than the starting kit' };
+  const s = evaluatePlan(level, plan, makeConfig());
+  if (!s.passed) return { id, rejected: `the good plan fails: ${s.problems[0]}` };
+  return { variant: { id, spec, goodCost: Math.round(s.costs.total / 500) * 500, kit } };
 }
 
 // ---------- running it ----------
@@ -178,8 +144,6 @@ async function slot<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-const money = (c: Outcome['costs']): string => Object.entries(c).map(([role, n]) => `${role} $${Math.round(n / 1000)}k`).join(', ');
-
 async function make(): Promise<void> {
   const only = flag('--kind') as JobKind | null;
   if (only && !JOB_KINDS.includes(only)) throw new Error(`No kind "${only}". Kinds: ${JOB_KINDS.join(', ')}`);
@@ -201,28 +165,33 @@ async function make(): Promise<void> {
       const r = await slot(() => priceApart(id, spec));
       if ('rejected' in r) {
         if (before) changed++;
-        console.log(`${id}  ${before ? 'NO LONGER WORKS' : 'thrown out'}: ${r.rejected} (${money(r.costs)})`);
+        console.log(`${id}  ${before ? 'NO LONGER WORKS' : 'thrown out'}: ${r.rejected}`);
         return;
       }
       done.push(r.variant);
-      const same = before && JSON.stringify([before.starCosts, before.kit]) === JSON.stringify([r.variant.starCosts, r.variant.kit]);
+      const same = before && JSON.stringify([before.goodCost, before.kit]) === JSON.stringify([r.variant.goodCost, r.variant.kit]);
       if (before && !same) changed++;
-      console.log(`${id}  ${same ? 'same' : before ? 'CHANGED' : 'new'}: stars at ${r.variant.starCosts.map((n) => `$${n / 1000}k`).join(' / ')} (${money(r.costs)})`);
+      console.log(`${id}  ${same ? 'same' : before ? 'CHANGED' : 'new'}: a good plan costs $${r.variant.goodCost / 1000}k, the job pays $${payFor(r.variant.goodCost) / 1000}k`);
     };
     await Promise.all(keep.map((v) => run(v.id, v.spec, v)));
     if (check) return done;
     // Top up with new rolls: as many at a time as are still missing.
     const used = new Set(keep.map((v) => v.id));
-    let n = 0;
-    while (done.length < want && n < MAX_ROLLS) {
-      const batch: Promise<void>[] = [];
-      while (batch.length < want - done.length && n < MAX_ROLLS) {
-        const id = variantId(kind, ++n);
-        if (!used.has(id)) batch.push(run(id, rollSpec(kind, n)));
+    for (const wide of [false, true]) {
+      const target = !wide ? want : WIDE_KINDS.includes(kind) ? WIDE : 0;
+      const missing = (): number => target - done.filter((v) => !!v.spec.wideShoulder === wide).length;
+      let n = 0;
+      while (missing() > 0 && n < MAX_ROLLS) {
+        const batch: Promise<void>[] = [];
+        while (batch.length < missing() && n < MAX_ROLLS) {
+          const id = variantId(kind, ++n, wide);
+          // Wide ones roll their own settings, so they aren't copies of the others.
+          if (!used.has(id)) batch.push(run(id, wide ? { ...rollSpec(kind, 500 + n), wideShoulder: true } : rollSpec(kind, n)));
+        }
+        await Promise.all(batch);
       }
-      await Promise.all(batch);
+      if (missing() > 0) console.log(`${kind}${wide ? ' (wide shoulder)' : ''}: only ${target - missing()} of ${target} versions found`);
     }
-    if (done.length < want) console.log(`${kind}: only ${done.length} of ${want} versions found`);
     return done;
   };
 

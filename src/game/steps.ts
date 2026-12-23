@@ -14,7 +14,7 @@ export type StepId = 'phases' | 'assign' | 'traffic' | 'play' | 'results';
 export interface Step {
   id: StepId;
   label: string;
-  /** What to know about it, in a few words: "1 Problem", "Best ★★☆". Often nothing. */
+  /** What to know about it, in a few words: "1 Problem", "Best $28,000". Often nothing. */
   detail: string;
   done: boolean;
 }
@@ -35,9 +35,9 @@ export interface PlayedSoFar {
   /** Rules the plan breaks: it can't be played until they are fixed. */
   problems: number;
   /** The last finished play, and whether the plan is still the one that was played. */
-  last: { stars: number; current: boolean } | null;
-  /** The most stars this job has earned. */
-  best: number;
+  last: { profit: number; passed: boolean; current: boolean } | null;
+  /** The most money a test of this job has made, or null if none has. */
+  best: number | null;
 }
 
 /** Does this phase have anything that guides traffic past its work? */
@@ -50,15 +50,16 @@ function trafficStatus(plan: Plan): { working: number[]; bare: number[] } {
 }
 
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
-const starsOf = (n: number): string => '★'.repeat(n) + '☆'.repeat(3 - n);
+const money = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
 
 export function planSteps(level: Level, plan: Plan, played: PlayedSoFar): Step[] {
   const cov = coverage(level, plan);
   const { working, bare } = trafficStatus(plan);
   const { last, best, problems } = played;
+  const paid = last !== null && last.passed && last.profit > 0;
   return [
-    // Every plan starts with one phase, which may be all it needs: that shows once all the work is in it.
-    { id: 'phases', label: 'Add Phase(s)', detail: '', done: plan.phases.length > 1 || cov.unassigned.length === 0 },
+    // One phase is enough, and every plan starts with one.
+    { id: 'phases', label: 'Add Phase(s)', detail: '', done: plan.phases.length > 0 },
     { id: 'assign', label: 'Assign Work', detail: '', done: cov.unassigned.length === 0 },
     {
       id: 'traffic',
@@ -67,7 +68,7 @@ export function planSteps(level: Level, plan: Plan, played: PlayedSoFar): Step[]
       done: working.length > 0 && bare.length === 0 && problems === 0,
     },
     { id: 'play', label: 'Test Your Plan', detail: last && !last.current ? 'Plan Changed' : '', done: last?.current ?? false },
-    { id: 'results', label: 'Review Results', detail: last?.current ? starsOf(last.stars) : best ? `Best ${starsOf(best)}` : '', done: !!last?.current && last.stars > 0 },
+    { id: 'results', label: 'Review Results', detail: last?.current ? (paid ? money(last.profit) : last.passed ? 'No Profit' : 'Failed') : best !== null ? `Best ${money(best)}` : '', done: paid && last.current },
   ];
 }
 

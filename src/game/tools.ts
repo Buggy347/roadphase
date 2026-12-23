@@ -331,9 +331,9 @@ export class Editor {
 
   private signAt(p: StationOffset): Target | null {
     const signs = this.phase.control.signs ?? [];
-    const tol = this.px(signRadius(this.host.cam.scale));
     for (let i = signs.length - 1; i >= 0; i--) {
       const g = signs[i];
+      const tol = this.px(signRadius(this.host.cam.scale, g.kind));
       if (Math.abs(g.s - p.s) < Math.max(tol, 2) && Math.abs(p.d - signD(g)) < Math.max(tol, 1.5)) return { kind: 'sign', index: i };
     }
     return null;

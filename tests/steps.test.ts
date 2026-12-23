@@ -5,7 +5,7 @@ import { hasControl, nextAction, planSteps, playGaps, stepOfTool, type PlayedSoF
 import { VARIANTS, variantById, variantLevel, type Variant } from '../src/levels/jobs';
 import { referencePlans } from './fixtures/jobPlans';
 
-const none: PlayedSoFar = { problems: 0, last: null, best: 0 };
+const none: PlayedSoFar = { problems: 0, last: null, best: null };
 const v = variantById('pipes-05') as Variant;
 const level = variantLevel(v);
 const steps = (plan: Parameters<typeof planSteps>[1], played = none): string => planSteps(level, plan, played).map((s) => `${s.done ? 'x' : '-'} ${s.detail}`).join('|');
@@ -14,15 +14,14 @@ describe('the steps of a job', () => {
   it('lead from an empty plan to playing it', () => {
     const plan = newPlan(level);
     const zones = workZones(level, plan).map((z) => z.id);
-    expect(steps(plan)).toBe('- |- |- |- |- ');
+    expect(steps(plan)).toBe('x |- |- |- |- ');
     expect(nextAction(level, plan, none, 'phases').label).toBe('Next: Assign Work');
     expect(nextAction(level, plan, none, 'traffic').label).toBe('Next: Assign Work');
     expect(nextAction(level, plan, none, 'assign')).toEqual({ kind: 'place', zone: zones[0], label: 'Next: Place 4 Pieces' });
 
     plan.phases[0].workZoneIds = zones.slice(0, 3);
-    expect(steps(plan)).toBe('- |- |- |- |- ');
+    expect(steps(plan)).toBe('x |- |- |- |- ');
     expect(nextAction(level, plan, none, 'assign')).toEqual({ kind: 'place', zone: zones[3], label: 'Next: Place 1 More Piece' });
-    // One phase with all the work in it is enough.
     plan.phases[0].workZoneIds = zones;
     expect(steps(plan)).toBe('x |x |- |- |- ');
     plan.phases[0].workZoneIds = zones.slice(0, 3);
@@ -41,12 +40,15 @@ describe('the steps of a job', () => {
     expect(nextAction(level, plan, broken, 'traffic').label).toBe('Next: Fix 1 Problem');
     expect(steps(plan, broken)).toContain('- 1 Problem|');
 
-    const played = { ...none, last: { stars: 2, current: true }, best: 2 };
-    expect(steps(plan, played)).toBe('x |x |x |x |x ★★☆');
+    const played = { ...none, last: { profit: 28_000, passed: true, current: true }, best: 28_000 };
+    expect(steps(plan, played)).toBe('x |x |x |x |x $28,000');
     expect(nextAction(level, plan, played, 'traffic').kind).toBe('results');
-    const changed = { ...none, last: { stars: 2, current: false }, best: 2 };
-    expect(steps(plan, changed)).toContain('- Plan Changed|- Best ★★☆');
+    const changed = { ...none, last: { profit: 28_000, passed: true, current: false }, best: 31_000 };
+    expect(steps(plan, changed)).toContain('- Plan Changed|- Best $31,000');
     expect(nextAction(level, plan, changed, 'traffic').kind).toBe('play');
+    // A test that makes nothing leaves the last step open.
+    expect(steps(plan, { ...none, last: { profit: -500, passed: true, current: true } })).toBe('x |x |x |x |- No Profit');
+    expect(steps(plan, { ...none, last: { profit: 28_000, passed: false, current: true } })).toBe('x |x |x |x |- Failed');
   });
 
   it('say what is unfinished before playing', () => {
@@ -63,8 +65,8 @@ describe('the steps of a job', () => {
     for (const kind of ['pipes', 'resurface', 'widen', 'squeeze', 'guardrail']) {
       const variant = VARIANTS.find((x) => x.spec.kind === kind) as Variant;
       const at = variantLevel(variant);
-      const best = referencePlans(at, variant.spec).find((r) => r.role === 'best');
-      expect(playGaps(at, best!.plan), kind).toEqual([]);
+      const [good] = referencePlans(at, variant.spec);
+      expect(playGaps(at, good.plan), kind).toEqual([]);
     }
   });
 

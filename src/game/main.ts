@@ -29,7 +29,7 @@ import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
 import { CATALOGUE, jobOnBoard } from '../levels/jobs';
 import { KIT, KIT_ITEMS, deviceItem, kitProblems, kitUse, machineMessage, phaseKit, signItem, type KitItemId, type MachineId } from '../core/career/kit';
-import { handIn, offerOf, payout, recordPlay, type CareerSave, type PlayResult } from '../core/career/money';
+import { handIn, handInPays, offerOf, recordPlay, type CareerSave, type PlayResult } from '../core/career/money';
 import { boardRng, loadCareer, planKey, saveCareer } from '../career/careerStore';
 import { openTextFile, saveTextFile } from '../platform/files';
 import { defaultStore } from '../platform/storage';
@@ -52,7 +52,7 @@ import { Drawer } from './drawer';
 import { controlWords, workWords } from './phaseWords';
 import { PlayRun } from './play';
 import { FREE_KINDS, freeLevel, freeLevelId, freeUrl, kindOf, randomLevelId, rememberFreeLevel, versionFor, versionWords, versionsOf, type FreeKind } from './freePlay';
-import { costTable, costTips, fmtShare, starsText } from './playView';
+import { costTable, costTips, fmtShare } from './playView';
 import { renderResults } from './resultsView';
 import { STEP_TOOLS, nextAction, planSteps, playGaps, stepOfTool, type PlayedSoFar, type StepId, type ToolStep } from './steps';
 import { PlanStore } from './store';
@@ -135,20 +135,14 @@ let baselineCache: { revision: number; value: Baseline } | null = null;
 /** The last finished play, and the plan it was for (so we can tell when it is out of date). */
 let lastResult: { plan: string; score: PlanScore; result?: PlayResult } | null = null;
 
-interface Best {
-  stars: number;
-  total: number;
-}
 const bestKey = `best:${level.id}`;
-/** The best result so far: in a career job the contract's best play, in free play the best on this level. */
-function loadBest(): Best | null {
-  if (job && career) {
-    const best = offerOf(career, job.id)?.best;
-    return best ? { stars: best.stars, total: best.cost } : null;
-  }
+/** The most money made so far, or null if no test has made any: in a career job on this contract, in free play on this level. */
+function loadBest(): number | null {
+  if (job && career) return handInPays(career, job)?.earned ?? null;
   try {
-    const b = JSON.parse(storage.get(bestKey) ?? 'null') as Best | null;
-    return b && Number.isFinite(b.stars) && Number.isFinite(b.total) ? b : null;
+    const b = JSON.parse(storage.get(bestKey) ?? 'null') as { total?: unknown } | null;
+    const profit = typeof b?.total === 'number' ? level.scoring.pay - Math.round(b.total) : 0;
+    return profit > 0 ? profit : null;
   } catch {
     return null;
   }
@@ -612,21 +606,13 @@ function finishPlay(p: PlayRun): void {
     saveCareer(storage, career);
     result = r.result;
     refreshBank();
-  } else {
-    const best = loadBest();
-    if (score.passed && (!best || score.stars > best.stars || (score.stars === best.stars && score.costs.total < best.total))) {
-      storage.set(bestKey, JSON.stringify({ stars: score.stars, total: score.costs.total }));
-    }
-  }
+  } else if (score.passed && score.profit > (loadBest() ?? 0)) storage.set(bestKey, JSON.stringify({ total: score.costs.total }));
   lastResult = { plan: planJson, score, ...(result ? { result } : {}) };
   showResults(score, p.plan, result);
 }
 
-/** What handing the contract in would pay now, or null when it can't be (free play, or no play has earned a star). */
-function handInPays(): number | null {
-  const best = job && career ? offerOf(career, job.id)?.best : undefined;
-  return job && best ? payout(job, best).earned : null;
-}
+/** What handing the contract in would pay now, or null when it can't be (free play, or no test makes money yet). */
+const handInWorth = (): number | null => (job && career ? (handInPays(career, job)?.earned ?? null) : null);
 
 /** Hand the contract in: get paid for its best play, and go back to the job board. */
 function handInJob(): void {
@@ -645,7 +631,7 @@ function showResults(score: PlanScore, plan: Plan, result?: PlayResult): void {
     renderResults(level, plan, score, loadBest(), {
       back: stopPlay,
       again: () => startPlay(false),
-      ...(handInPays() !== null ? { handIn: handInJob } : {}),
+      ...(handInWorth() !== null ? { handIn: handInJob } : {}),
     }, job && result ? { number: formNumber(job.offer), result } : undefined),
   );
   resultsHost.scrollTop = 0;
@@ -701,8 +687,8 @@ function refreshPanel(): void {
 function playedSoFar(): PlayedSoFar {
   return {
     problems: buildProblems().length,
-    last: lastResult ? { stars: lastResult.score.stars, current: lastResult.plan === JSON.stringify(store.plan) } : null,
-    best: loadBest()?.stars ?? 0,
+    last: lastResult ? { profit: lastResult.score.profit, passed: lastResult.score.passed, current: lastResult.plan === JSON.stringify(store.plan) } : null,
+    best: loadBest(),
   };
 }
 
@@ -717,7 +703,7 @@ function refreshSteps(): void {
     }),
   );
   nextBtn.textContent = nextAction(level, store.plan, played, state.step).label;
-  const pays = handInPays();
+  const pays = handInWorth();
   handInBtn.hidden = pays === null;
   handInBtn.textContent = `Hand In, Get ${fmtMoney(pays ?? 0)}`;
 }
@@ -726,8 +712,8 @@ const STEP_ABOUT: Record<StepId, string> = {
   phases: 'Add a phase for each stage of the job. The phases are built one after another.',
   assign: 'Put every piece of work into a phase.',
   traffic: 'In each phase, guide traffic past the work with cones, signs and moved lanes. You can also split the road here, to build one stretch at a time.',
-  play: 'Run every phase with traffic, then score the whole plan.',
-  results: 'What the plan cost and how many stars it earned.',
+  play: 'Run every phase with traffic, then add up what the whole plan costs.',
+  results: 'What the plan cost and how much money you make.',
 };
 
 /** Go to a step from the list. Any step can be opened at any time. */
@@ -1112,23 +1098,18 @@ function refreshWorkBox(): void {
 
 // ---------- costs ----------
 
-/** The cost so far on the clipboard, against the most each number of stars allows. */
+/** The cost so far on the clipboard, and what it leaves of the job's pay. */
 function refreshCostNow(): void {
   const { setup, paving, devices, signs, lines } = fixedCosts(level, store.plan);
   const total = setup + paving + devices + signs + lines;
   const details = el('button', { class: 'text-btn' }, 'More Details');
   details.addEventListener('click', () => drawer.toggle('costs'));
-  const limits = el(
-    'ul',
-    {},
-    ...[3, 2, 1].map((stars) => {
-      const max = level.scoring.starCosts[stars - 1];
-      const missed = total > max;
-      return el('li', { class: `handwritten${missed ? ' missed' : ''}`, 'aria-label': `${plural(stars, 'star')}: under ${fmtMoney(max)}${missed ? ', but the plan is already over' : ''}` }, el('span', {}, starsText(stars)), ` ${missed ? 'Over' : 'Under'} ${fmtMoney(max)}`);
-    }),
-  );
-  tooltip(limits, () => tip('Star Limits', ['The most the whole job can cost for each number of stars.', 'Driver delay, safety and breakdowns are added to the cost when you test the plan.']), 'left');
-  costNow.replaceChildren(el('div', { class: 'cost-title' }, el('b', {}, 'Cost Before Delay'), details), el('div', { class: 'cost-total handwritten' }, fmtMoney(total)), limits);
+  const { pay } = level.scoring;
+  const left = pay - total;
+  const row = (label: string, amount: number, cls = ''): HTMLElement => el('tr', { class: cls }, el('th', { scope: 'row' }, label), el('td', { class: 'handwritten' }, fmtMoney(amount)));
+  const leaves = el('table', {}, el('tbody', {}, row('Job Pays', pay), left > 0 ? row('Left for You', left) : row('Over by', -left, 'over')));
+  tooltip(leaves, () => tip('Left for You', ['You keep what the plan does not cost.', 'Driver delay, safety and breakdowns still come out of this. They are added up when you test the plan.']), 'left');
+  costNow.replaceChildren(el('div', { class: 'cost-title' }, el('b', {}, 'Cost Before Delay'), details), el('div', { class: 'cost-total handwritten' }, fmtMoney(total)), leaves);
 }
 
 function refreshCostBox(): void {
@@ -1155,14 +1136,14 @@ function refreshCostBox(): void {
       ),
     );
   const best = loadBest();
-  const bestLine = best ? [el('p', {}, `Best on this ${job ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`)] : [];
+  const bestLine = best !== null ? [el('p', {}, `The most you have made on this job: ${fmtMoney(best)}`)] : [];
   const s = lastResult?.score;
   const current = lastResult?.plan === JSON.stringify(plan);
   costBox.replaceChildren(
     table,
     el('p', { class: 'muted' }, 'Delay, safety and breakdowns are worked out when you test the plan.'),
     s
-      ? section('Last Test', el('p', {}, `${starsText(s.stars)} ${s.passed ? '' : 'Failed. '}${current ? 'From the last test of this plan.' : 'The plan has changed since then.'}`), costTable(level, s.costs, true), ...bestLine)
+      ? section('Last Test', el('p', {}, `${!s.passed ? 'Failed.' : s.profit > 0 ? `Makes ${fmtMoney(s.profit)}.` : 'No profit.'} ${current ? 'From the last test of this plan.' : 'The plan has changed since then.'}`), costTable(level, s.costs, true), ...bestLine)
       : section('Last Test', el('p', { class: 'muted' }, 'Nothing tested yet. Test your plan to see the full cost.'), ...bestLine),
   );
 }
