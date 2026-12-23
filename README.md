@@ -7,12 +7,12 @@ You plan the work and the traffic control, then run simulated traffic through it
 
 ```
 npm install
-npm run dev        # start screen: http://localhost:5173/   job board: /?career=1   free play: /?free=1   sandbox: /sandbox.html
+npm run dev        # title page: http://localhost:5173/   job board: /?career=1   free play: /?free=1   sandbox: /sandbox.html
 npm test           # geometry, plan model and editing, editor tools, lane network, traffic calibration
 npm run sim        # headless runs of every sandbox scenario
 npm run sim -- closure-cones --eb 2600 --seed 3
 npm run inspect -- crossover --t 400
-npm run score      # score the reference plans exactly as the Play button does
+npm run score      # score the reference plans exactly as "Test Your Plan" does
 npm run score -- my-plan.json   # ...or a plan saved from the game
 npm run score -- --job pipes-05   # a career job's reference plans (add a file name for your own plan of that job)
 npm run make-jobs  # re-price the versions career contracts are drawn from (see Contractor career)
@@ -23,8 +23,9 @@ Requires Node 18 or newer (Vite 6). Vite 7 and the latest Vitest need Node 20+.
 
 ## Contractor career
 
-The game opens on a **start screen** (`/`) where you pick **Career** (start or continue) or **Free play**, with a link
-to the traffic sandbox. The career design is in `docs/career-plan.md`. Steps 1–5 and random contracts are built.
+The game opens on a **title page** (`/`) where you pick **Career Mode** (start or continue) or **Free Play**. The name on
+its orange sign is `CREDIT` in `src/career/titleScene.ts`. The traffic sandbox is in free play's Plan Menu. The career
+design is in `docs/career-plan.md`. Steps 1–5 and random contracts are built.
 
 Contracts are random and none is locked. You can take any contract you own the equipment for. There are five kinds of
 work, each with many versions (`src/levels/variants.json`). Every contract gives its version a random road
@@ -54,102 +55,119 @@ quickly.
 ### Job board (`/?career=1`)
 
 - Shows your bank balance, your reputation (the stars of every contract handed in) and five random contracts.
-- Each card says whether you can take the contract, or what is missing and what that costs.
+- Your current contract is the large paper on the left. If you have not taken one, it is a job you can take. The other
+  contracts are on smaller papers, each a different color, which say whether you can take them or what equipment is
+  missing.
 - There is always at least one you can take, and at most two of a kind.
-- It also has the yard, "← Menu" back to the start screen, and "Start a new career".
+- It also has the yard, "← Menu" back to the title page, and "Start a New Career".
 
 ### Contract screen (`/?contract=<id>`, from the board)
 
-- Shows the brief, the pay, the three star limits with their bonuses, and the required equipment. Each equipment line
-  is green if you own enough and red if you don't.
-- "Take the job" works once every line is green.
+- One large paper: the brief, a picture of the road, the pay, the three star limits with their bonuses, and the
+  equipment you need. Each equipment line says "Enough", or how many to buy and what that costs.
+- The main button is "Take the Job" once you own it all, and "Go to the Yard" until then.
 - A contract you have taken stays on the board until you hand it in.
 
 ### Yard (`/?yard=1`)
 
 - Buy equipment, or sell it back for half price. You can't go into debt, and you can own one of each machine.
 - What you started with can't be sold, so a career can't get stuck.
+- When you come from a contract, a bill lists what that job still needs. "Buy What This Job Needs" buys it all at once,
+  at the same prices, or nothing if you can't afford it (`src/career/buyKit.ts`).
 
 ### Planning a career job (`/?job=<id>`, once taken)
 
 - You can only use what you own. For each item, a plan needs the most that any one phase with work uses.
 - Cones and drums count one per 10 m of line, barrier one 6 m section per 6 m, and signs and arrow boards one each.
-- The Cones and Signs options bars show "This phase: Cones 324 / 150", in red when over. The Phases tab lists what the
-  whole plan needs.
-- You can draw with more than you own, but Play is refused until you own it.
+- The Cones and Signs tools show "34 of 150 Cones", or "✗ 324 of 150 Cones, Too Many" in red. Click it for the equipment list, which
+  shows what the whole plan needs.
+- You can draw with more than you own, but the plan can't be tested until you own it.
 - Night and round-the-clock work need light towers. The Lanes tool needs the line painting truck. The Pave tool and
-  "Pave under" need the paving machine. Without them, these are greyed out and say what to buy.
+  "Pave Under" need the paving machine. Without them, these are greyed out and say what to buy.
 
 ### Getting paid
 
-- Play as often as you like. The contract remembers your best play.
-- **Hand in** (on the results card and in the Phases tab) pays for that play. A contract pays once.
+- Test as often as you like. The contract remembers your best test.
+- **Hand In and Get Paid** (on the results page, and on the clipboard) pays for that test. A contract pays once.
 - You get the pay (the 1-star cost limit plus 10 to 25%, depending on the client) minus the plan's total cost, plus a
   bonus for stars (+10% of pay at 2 stars, another +25% at 3).
 - The contract then leaves the board, one or two contracts you have not taken expire, and new ones come in.
-- A play that fails, or costs too much for a star, costs nothing.
+- A test that fails, or costs too much for a star, costs you nothing.
 
 ### Free play (`/?free=1`)
 
 - Everything is unlocked and there is no money.
 - Two lists in the top bar pick the job: the kind of work (or level 1), then which version of it. These are the same
   versions career contracts use. `/?free=1&level=pipes-05` opens one directly.
-- The 🎲 button beside the lists picks one at random. Free play opens on the last one used.
+- The dice button beside the lists picks one at random. Free play opens on the last one used.
 - Each version keeps its own plan and best result, apart from the career's (`src/game/freePlay.ts`).
-- "← Menu" goes back to the start screen. In a career job, "← Jobs" goes to the job board.
+- "← Menu" goes back to the title page. In a career job, "← Jobs" goes to the job board.
 - Any of the editor's URL options below (for example `/?tool=pave&example=1&play=1`) also open free play, on level 1
   unless they name another.
 
 ### Where the numbers are
 
 Prices are in `src/core/career/kit.ts`, pay and bonuses in `src/core/career/money.ts`, and the board rules in
-`src/core/career/contracts.ts`. `tests/career.test.ts` checks that 2-star plays can pay their way to every kind of job.
+`src/core/career/contracts.ts`. `tests/career.test.ts` checks that 2-star tests can pay their way to every kind of job.
 
 ## The editor (game page)
 
-The screen has four parts:
+The screen has these parts:
 
-- **Tool strip** (left): one button per tool, with its key. Hover a tool for what it does and how to use it.
-- **Options bar** (above the road): changes with the tool. Cones: what new lines are made of, and the selected
-  line's material (click a line to select it). Signs: which sign goes up next, and Flip / Delete for the selected sign. Lanes: "Pave under",
-  "Remove paving" and "Reset" for each shifted lane. Work: the phase you are adding to and how much work still needs a phase. Pave: the paving
-  cost so far, and Delete for the selected patch.
-- **Side panel tabs** (right): *Phases* (the job, the last score, the phase list, saving), *Phase* (work hours,
-  speed limit and a summary of the selected phase's traffic control), *Work* (which phase each piece of work is in),
-  *Costs* (building costs now, the full score from the last play) and *Traffic* (live numbers). The chosen tab is remembered.
+- **Clipboard** (down the right side): the To Do list (add phases, add traffic control, test your plan, review
+  results), what is done, and one green button that goes to whatever the plan needs next. The steps never lock: any can
+  be opened at any time. They are worked out from the plan in `src/game/steps.ts`. Under them is the cost before delay,
+  against the most the job can cost for each number of stars. A limit the plan is already over is crossed out.
+- **Tools** (paper strip above the road): Look, and the tools of the step you are on (Split is with the traffic control tools).
+  Pressing a tool's key goes to its step. Point at a tool for what it does, how to use it and its key.
+- **Beside the tools**: one sentence that says what to do (point at it for more), and the tool's options. Cones: what new lines are made of,
+  and the selected line's material (click a line to select it). Signs: which sign goes up next, and Flip / Delete for
+  the selected sign. Lanes: "Pave Under", "Remove Paving" and "Reset" for the moved lane you pick. Work: the list of the work. Pave: Delete for
+  the selected patch.
+- **Traffic buttons** (bottom right of the road): live traffic on or off, pause, speed, and the traffic numbers.
+- **The road**: seen from above in daylight, the same while planning and testing. Work has the pattern of its phase, and
+  a paper tag beside the road names it: solid outline for the phase you are on, dashed for later ones, dotted once
+  built, white for work in no phase. Traffic queues have a red bar and a red tag with their length.
+- **Strip map** (above the road): the whole project. Each dot is a car: green at full speed, through yellow, to red when stopped. Click it to go there.
+- **Plan Menu** (top bar): save to a file, open a file, start over, and in free play the traffic sandbox.
+- **Phase cards** (bottom left): a small paper for each phase, in the order they are built, with its pattern, how long it
+  takes and its work. Point at one for its hours, speed limit and traffic control. Click it to work on that phase, or
+  "More Details" to change it. "Add a Phase" puts an empty one after it.
+- **Details papers**: open over the right side of the road, and close with "Close" or Esc. One at a time: a phase's
+  details (also copy, clear, move and delete), the list of the work, cost details, live traffic numbers, "About This
+  Job", the equipment list, and what must be fixed before testing (`src/game/drawer.ts`).
 - **Tooltips**: hover a choice for its price and effect, or a cost or number for how it is worked out.
+
+Testing a plan with work in no phase, or a phase with no traffic control, shows a warning first. "Test Anyway" tests it as it is.
 
 | Tool | Key | What it does |
 | --- | --- | --- |
 | Look | V | Pan and zoom only |
 | Split | S | Click inside the project to split it into segments; drag to move; right-click/Delete removes |
 | Work | W | Click or drag across work zones to put them in the selected phase (click again to take out) |
-| Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping). A shift steeper than 1 ft sideways per 20 ft along the road is unbuildable. It shows red, a pin let go there goes back, and Play is refused while one exists |
-| Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust; click a line to select it and change its material in the options bar |
-| Signs | G | Click anywhere except a lane traffic is using (shoulder, median, closed lane, temporary paving, roadside) to put up the sign chosen in the options bar. It faces the traffic on that side, and Flip turns it round. Drag to move it. Right-click or Delete removes it |
-| Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes, Esc cancels). Drag corners to reshape. Right-click removes a corner or patch. The Lanes tool's "Pave under" paves where a shifted lane leaves pavement, and "Remove paving" takes it away |
+| Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping). A shift steeper than 1 ft sideways per 20 ft along the road is unbuildable. It shows red, a pin let go there goes back, and the plan can't be tested while one exists |
+| Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust; click a line to select it and change its material beside the tools |
+| Signs | G | Click anywhere except a lane traffic is using (shoulder, median, closed lane, temporary paving, roadside) to put up the sign chosen beside the tools. It faces the traffic on that side, and Flip turns it round. Drag to move it. Right-click or Delete removes it |
+| Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes, Esc cancels). Drag corners to reshape. Right-click removes a corner or patch. The Lanes tool's "Pave Under" paves where a shifted lane leaves pavement, and "Remove Paving" takes it away |
 
 Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+Y undo and redo,
 Escape cancels a drag. Live traffic restarts (same random seed) after each edit and runs the selected phase.
 The plan autosaves to browser storage (`src/platform/storage.ts`) and can be saved to and opened from a JSON file.
 
-### Phone view
+## Testing and scoring
 
-"Phone view" in the top bar switches to a layout for phones and tablets ("Desktop view" switches back; the choice is
-remembered, and a small or touch screen starts in phone view). The tools sit along the bottom, the side panel slides up
-from "Panel", and buttons are bigger. Pinch to zoom and drag with two fingers to move around (in either view); a second
-finger calls off a drag in progress. Buttons over the road stand in for the mouse and keyboard: Delete for whatever was
-last tapped (split, pin, cone line, sign, paving patch or corner, or a zone's phase), Finish shape / Undo corner / Cancel
-while outlining paving, and switches for Shift ("Keep station" with Lanes, "Straight" with Cones) and Alt ("Snap").
-
-## Playing and scoring
-
-**Play plan** (P) measures today's road once for comparison, then runs every phase that has work in it. Each phase gets
+**Test Your Plan** (P) measures today's road once for comparison, then runs every phase that has work in it. Each phase gets
 a 5-minute warm-up (fast-forwarded) and a measured 15-minute design hour, watched at 1×/4×/16× or skipped. Watching and
 skipping give the same result, which matches `npm run score`. Cars are drawn between simulation steps, so slow speeds
 look smooth.
 
-While a phase plays, the work goes through its real steps, each with its own machine and label, and the ground changes
+- While testing, Pause (Space), the speeds and Stop (Esc) are in the top bar. Three papers under the road show what is
+  running, the cost so far with the stars still in reach, and the list of phases with "Skip Phase" and "Skip to Results"
+  (`src/game/testPanel.ts`).
+- The results fill the page (`src/game/resultsView.ts`): the stars and what they missed by, what the job cost, what a
+  contract pays, what to do next, and how each phase went. "More Details" has every number of every phase.
+
+While a phase is tested, the work goes through its real steps, each with its own machine and label, and the ground changes
 behind each crew. This is for show only (`src/render/workSteps.ts`).
 
 - Resurfacing is milled, swept and tarred, paved and rolled.
@@ -177,24 +195,24 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 ### Time of day
 
 - Rush hour is the design hour. Daytime traffic is 50% of it, evening 25% and overnight 5%.
-- Each phase has a "Work hours" choice in the Phase tab:
+- Each phase has a "Work Hours" choice (in the phase's details):
   - Day shift: 7 am to 5 pm.
   - Night shift: 9 pm to 5 am. Crews are 25% slower and setup costs 25% more.
-  - Round the clock: 1.75x the work per day, with the night premium.
+  - 24 hours: 1.75x the work per day, with the night premium.
 - Lane closures and work zones exist only while the crew works.
-- Play runs every period of the day the crew works in, and charges delay, safety events and worker exposure for those
+- A test runs every period of the day the crew works in, and charges delay, safety events and worker exposure for those
   hours. The existing road is measured at every traffic level for comparison.
 
 ### Speed limit
 
-- Each phase has a limit box in the Phase tab (normal, or 55 down to 25 mph). It applies over the stretch the phase's
+- Each phase has a speed limit (in the phase's details: normal, or 55 down to 25 mph). It applies over the stretch the phase's
   work zones cover. Drivers run about 8% over the sign.
 - Lower limits add delay but reduce close following.
 
 ### Lines, paving and lane markings
 
 - Cone lines can be cones (free), drums ($2/ft, a little more worker protection and room) or concrete barrier ($20/ft,
-  shields workers almost fully). Pick the material in the Cones tool's options bar.
+  shields workers almost fully). Pick the material beside the Cones tool.
 - Each distinct line is bought once, even if several phases keep it.
 - Temporary paving is charged per m² over bare ground. Each spot is built once, and paving over pavement is free.
 - Whenever a lane moves, its temporary lines are painted and the old ones ground off, at $0.25 per foot of lane line in
@@ -204,7 +222,7 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 
 - Concrete barrier is required where a phase shifts lanes so that open lanes going opposite ways are less than 15 ft
   apart (edge to edge) and either direction is posted at 45 mph or more. Cones and drums do not count.
-- Where it is missing the road shows red, the Phases tab says where and how to fix it, and Play is refused.
+- Where it is missing the road shows red, the plan can't be tested, and "Fix Before Testing" says where and how to fix it.
 - A limit of 40 mph or less also satisfies the rule, but only over the stretch it covers.
 - The rule is in `src/core/sim/headOn.ts`.
 
@@ -216,6 +234,8 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 - A reduced-speed sign ($300) starts the phase's reduced limit at the sign instead of at the work, for the traffic it
   faces.
 - Identical signs in several phases are bought once.
+- To use your own sign pictures, put files named `warning`, `arrow` or `speed` (`.svg` or `.png`, square, with a clear
+  background) in `src/render/sign-art/`. The arrow board's arrow should point up: the game turns it toward the open lane.
 
 ### Breakdowns
 
@@ -230,7 +250,7 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
   - The share of cars that can't get off the road, worked out from the layout (`src/core/sim/refuge.ts`).
   - What a stuck car costs: $150 for the tow, police and crash risk, plus the delay and near misses it causes, from a
     run with one stuck in each direction.
-- When you watch a play, each period also has a run with a typical breakdown in each direction. It is only for show, and
+- When you watch a test, each period also has a run with a typical breakdown in each direction. It is only for show, and
   is dropped when you skip.
 
 ### Emergency pull-offs
@@ -259,16 +279,25 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
   `tests/fixtures/level01Plans.ts` (1 star ≈ $249k, 2 stars ≈ $242k, 3 stars ≈ $195k) and are checked in
   `tests/score.test.ts`. Each reference plan digs the inside pipe halves in a night phase.
 
+## Traffic sandbox (`/sandbox.html`)
+
+A page for watching how traffic behaves, opened from the Plan Menu in free play. Nothing on it is scored.
+
+- Pick one of eight ready-made work zones in the top bar. "Restart" runs the same traffic again, "New Traffic" different
+  cars and drivers.
+- The clipboard shows live numbers for each direction. Click a car to see what its driver is doing, and to follow it.
+- "Measure This Setup" fills the road for 5 minutes, then measures 15.
+- Sliders change the traffic, the drivers, how they change lanes, and what they do near the work.
+
 ## URL options
 
 `sandbox.html?scenario=crossover&warm=600&s=700&zoom=6&speed=16&paused=1`
-`index.html?tool=lanes&phase=2&s=700&zoom=4&warm=300&paused=1&tab=costs` (dev builds also take `example=1`, which loads the example plan; `tab` opens a side panel tab: phases, phase, work, costs or traffic)
-`index.html?play=1&watch=600` starts playing and plays 600 watched seconds; `index.html?results=1` plays to the end at once
+`index.html?tool=lanes&phase=2&s=700&zoom=4&warm=300&paused=1&tab=costs` (dev builds also take `example=1`, which loads the example plan; `tab` opens a details paper: phase, work, costs, traffic, job, kit or fix)
+`index.html?play=1&watch=600` starts a test and runs 600 watched seconds; `index.html?results=1` tests to the end at once
 
 - `warm`: seconds to simulate before showing
 - `s`: station (m along the road) to centre on
 - `zoom`: pixels per meter
-- `layout`: `phone` or `desktop`, for this visit only; `panel=1` opens the panel sheet in phone view
 
 ## Layout
 
@@ -280,10 +309,11 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 | `src/core/scoring` | Turning phase runs into costs, pass/fail and stars |
 | `src/levels` | Level data and the sandbox scenarios |
 | `src/render` | Canvas drawing: road, traffic, planned work and stationing, overview strip, pan/zoom viewport |
-| `src/game` | The game page: plan store with undo, editor tools, editor overlay, play controller and results |
+| `src/game` | The game page: plan store with undo, editor tools, editor overlay, the test and its results |
+| `src/career` | The title page, job board, contract and yard |
 | `src/platform` | Storage and file open/save, the parts a desktop build replaces |
 | `src/sandbox` | The traffic-tuning sandbox page |
-| `src/ui` | Shared page styles and DOM helpers |
+| `src/ui` | The look every page shares: paper styles, lettering, buttons, tooltips |
 | `scripts` | Headless runner and inspector |
 
 `src/core` never touches the DOM (`tsconfig.core.json` enforces it), so the simulation runs the same in

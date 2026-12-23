@@ -1,4 +1,6 @@
-/** Tiny DOM helpers for the side panels. */
+import { titleCase } from './words';
+
+/** Tiny DOM helpers. */
 
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -22,29 +24,21 @@ export interface SliderSpec {
   get: () => number;
   set: (v: number) => void;
   format: (v: number) => string;
-  hint?: string;
+  /** What it changes, for its tooltip. */
+  help: string;
 }
 
-export interface Slider {
-  root: HTMLElement;
-  refresh: () => void;
-}
-
-export function slider(spec: SliderSpec): Slider {
+export function slider(spec: SliderSpec): HTMLElement {
   const input = el('input', { type: 'range', min: String(spec.min), max: String(spec.max), step: String(spec.step) });
   const value = el('span', { class: 'value' });
   const label = el('label', { class: 'slider' }, el('span', { class: 'name' }, spec.label), value, input);
-  if (spec.hint) label.title = spec.hint;
-  const refresh = (): void => {
-    input.value = String(spec.get());
-    value.textContent = spec.format(spec.get());
-  };
+  input.value = String(spec.get());
+  value.textContent = spec.format(spec.get());
   input.addEventListener('input', () => {
     spec.set(Number(input.value));
     value.textContent = spec.format(spec.get());
   });
-  refresh();
-  return { root: label, refresh };
+  return tooltip(label, () => tip(spec.label, [spec.help]), 'left');
 }
 
 export function section(title: string, ...children: Node[]): HTMLElement {
@@ -59,6 +53,9 @@ export function icon(svg: string): HTMLSpanElement {
   span.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>`;
   return span;
 }
+
+export const LOCK_ICON = '<rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 8 0v4M12 15v2.5"/>';
+export const DICE_ICON = '<rect x="4" y="4" width="16" height="16"/><path d="M8.5 8.5v.01M15.5 8.5v.01M12 12v.01M8.5 15.5v.01M15.5 15.5v.01" stroke-width="2.8"/>';
 
 // ---------- tooltips ----------
 
@@ -80,7 +77,7 @@ function closeTip(): void {
 function openTip(target: HTMLElement, content: TipContent, side: TipSide): void {
   if (!target.isConnected) return;
   if (!tipEl) {
-    tipEl = el('div', { class: 'tip', role: 'tooltip' });
+    tipEl = el('div', { class: 'tip on-paper', role: 'tooltip' });
     document.body.append(tipEl);
   }
   const body = typeof content === 'function' ? content() : content;
@@ -151,7 +148,7 @@ export function tooltip<T extends HTMLElement>(target: T, content: TipContent, s
 
 /** The usual tooltip layout: a bold heading (with an optional key), then lines or bullet lists. */
 export function tip(heading: string, body: (string | string[] | Node | null | false)[] = [], key?: string): HTMLElement {
-  const head = el('div', { class: 'tip-head' }, el('b', {}, heading));
+  const head = el('div', { class: 'tip-head' }, el('b', {}, titleCase(heading)));
   if (key) head.append(el('kbd', {}, key));
   const parts: Node[] = [head];
   for (const b of body) {
@@ -160,64 +157,4 @@ export function tip(heading: string, body: (string | string[] | Node | null | fa
     else parts.push(typeof b === 'string' ? el('p', {}, b) : b);
   }
   return el('div', {}, ...parts);
-}
-
-// ---------- tabs ----------
-
-export interface TabSpec {
-  id: string;
-  label: string;
-  body: HTMLElement;
-  tip?: TipContent;
-}
-
-export interface Tabs {
-  root: HTMLElement;
-  current: string;
-  select(id: string): void;
-  /** A small note on the tab button (empty string hides it). */
-  badge(id: string, text: string): void;
-}
-
-export function tabs(specs: TabSpec[], initial: string, onChange: (id: string) => void = () => {}): Tabs {
-  const buttons = new Map<string, HTMLButtonElement>();
-  const badges = new Map<string, HTMLSpanElement>();
-  const nav = el('nav', { class: 'tabs', role: 'tablist' });
-  const bodies = el('div', { class: 'tab-bodies' });
-  const t: Tabs = {
-    root: el('div', { class: 'tabbed' }, nav, bodies),
-    current: '',
-    select(id) {
-      if (!buttons.has(id)) id = specs[0].id;
-      t.current = id;
-      for (const s of specs) {
-        const on = s.id === id;
-        buttons.get(s.id)!.classList.toggle('active', on);
-        buttons.get(s.id)!.setAttribute('aria-selected', String(on));
-        s.body.hidden = !on;
-      }
-      onChange(id);
-    },
-    badge(id, text) {
-      const b = badges.get(id);
-      if (b) {
-        b.textContent = text;
-        b.hidden = text === '';
-      }
-    },
-  };
-  for (const s of specs) {
-    const badge = el('span', { class: 'badge' });
-    badge.hidden = true;
-    const b = el('button', { class: 'tab', role: 'tab' }, s.label, badge);
-    b.addEventListener('click', () => t.select(s.id));
-    if (s.tip) tooltip(b, s.tip);
-    buttons.set(s.id, b);
-    badges.set(s.id, badge);
-    nav.append(b);
-    s.body.classList.add('tab-body');
-    bodies.append(s.body);
-  }
-  t.select(initial);
-  return t;
 }

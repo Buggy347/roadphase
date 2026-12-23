@@ -136,7 +136,7 @@ export class PlayRun {
     return this.stage === 'phase' ? this.order[this.index] : null;
   }
 
-  /** The period of the day running now (a name for the banner), if any. */
+  /** The period of the day running now (a name to show), if any. */
   get periodLabel(): string {
     if (this.stage === 'baseline') return this.level.periods[this.step]?.label ?? '';
     if (this.stage === 'phase') return this.level.periods[this.periods[this.step]?.period]?.label ?? '';

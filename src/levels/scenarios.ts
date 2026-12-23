@@ -35,7 +35,7 @@ export const SCENARIOS: Scenario[] = [
     id: 'closure-cones',
     name: 'Lane closure, cone taper',
     description:
-      'Eastbound outside lane closed for 700 m behind a 240 m cone taper. Drivers see the cones early and merge ahead of the closure.',
+      'The eastbound outside lane is closed for 2,300 ft, behind an 800 ft line of cones that closes it bit by bit. Drivers see the cones early and merge before the closure.',
     level: level01,
     input: {
       activeZones: [ebOutsideClosed],
@@ -49,7 +49,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: 'closure-bare',
     name: 'Lane closure, no cones',
-    description: 'The same closed lane with no taper. Drivers only notice the work zone up close, then merge late and brake hard.',
+    description: 'The same closed lane with no cones. Drivers only notice the work up close, then merge late and brake hard.',
     level: level01,
     input: { activeZones: [ebOutsideClosed], builtPatches: [], control: emptyControl() },
   },
@@ -57,7 +57,7 @@ export const SCENARIOS: Scenario[] = [
     id: 'widen-noshift',
     name: 'Widening, traffic not shifted',
     description:
-      'Both new outside lanes under construction. Traffic stays put, so the outside lanes run squeezed against the work.',
+      'Both new outside lanes are being built. Traffic stays where it is, so the outside lanes are squeezed against the work.',
     level: level01,
     input: { activeZones: [ebWidening, wbWidening], builtPatches: [], control: emptyControl() },
   },
@@ -65,7 +65,7 @@ export const SCENARIOS: Scenario[] = [
     id: 'widen-shift',
     name: 'Widening, traffic shifted to the median',
     description:
-      'Both new outside lanes under construction. Both directions shift 1.2 m toward the median onto the inside shoulder, behind a line of cones.',
+      'Both new outside lanes are being built. Both directions shift 4 ft toward the median, onto the inside shoulder, behind a line of cones.',
     level: level01,
     input: {
       activeZones: [ebWidening, wbWidening],
@@ -93,7 +93,7 @@ export const SCENARIOS: Scenario[] = [
     id: 'crossover',
     name: 'Crossover, two lanes and one',
     description:
-      'Eastbound closed entirely for work. Both eastbound lanes cross the median and share the westbound side, ' +
+      'The whole eastbound side is closed for work. Both eastbound lanes cross the median and share the westbound side, ' +
       'which drops to one lane on its outside edge.',
     level: level01,
     input: {

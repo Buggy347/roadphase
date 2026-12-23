@@ -9,17 +9,17 @@ import { mToFt } from '../core/units';
 import type { HeadOnRisk } from '../core/sim/headOn';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
 import type { PullOffSpot } from '../core/sim/pullOff';
-import { formatStation } from '../render/annotations';
+import { TAG_HEIGHT, drawTag, formatStation, roadFont, tagWidth } from '../render/annotations';
 import type { Camera } from '../render/camera';
-import { phaseColor, workItemColor } from '../render/colors';
-import { fillBand, type RoadView } from '../render/roadRenderer';
-import { signD } from '../core/model/devices';
+import { COLORS, phaseColor } from '../render/colors';
+import type { RoadView } from '../render/roadRenderer';
+import { drawSign, signRadius } from '../render/signs';
+import { signD, type SignKind } from '../core/model/devices';
 import type { Readout, Target, ToolId } from './tools';
 
 /** Drawing for the editor: what is assigned where, and handles for the active tool. */
 
 const SPLIT_HALF = 23;
-const ACCENT = '#ff8a1f';
 
 export interface EditorDrawState {
   level: Level;
@@ -38,6 +38,8 @@ export interface EditorDrawState {
   selectedPave?: number | null;
   /** Where a new sign would go, and whether it may (Signs tool). */
   signGhost?: { at: StationOffset; ok: boolean } | null;
+  /** What that sign would be. */
+  signKind?: SignKind;
   /** Pull-offs are being placed (Pave tool): show where cars can already pull off, and where a new one would go. */
   bays?: { ghost: PullOffSpot | null } | null;
   /** Where the phase needs concrete barrier between opposing lanes and has none. */
@@ -53,55 +55,17 @@ function strokeBox(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: 
   ctx.stroke();
 }
 
-/** Every work zone: coloured by its phase, dashed if not yet in any phase. */
-export function drawZoneCells(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
-  const items = new Map(st.level.workItems.map((w, i) => [w.id, i]));
+/** Work still to come while a plan plays, in a dashed outline of its phase's color. */
+export function drawWaitingWork(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
   const px = 1 / view.scale;
   ctx.save();
-  for (const z of workZones(st.level, st.plan)) {
-    const r = z.rect;
-    const a = Math.max(r.sMin, view.s0);
-    const b = Math.min(r.sMax, view.s1);
-    if (b <= a) continue;
-    const p = phaseOfZone(st.plan, z.id);
-    const hovered = st.hover?.kind === 'zone' && st.hover.id === z.id;
-    // Inset so neighbouring cells read as separate.
-    const sa = r.sMin + 1.2 * px * 2;
-    const sb = r.sMax - 1.2 * px * 2;
-    if (p === st.active) {
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = phaseColor(p);
-      ctx.lineWidth = 2.5 * px;
-      ctx.setLineDash([]);
-      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
-    } else if (p >= 0 && p < st.active) {
-      // Finished in an earlier phase: already drawn as built pavement, just mark whose it was.
-      ctx.globalAlpha = 0.45;
-      ctx.strokeStyle = phaseColor(p);
-      ctx.lineWidth = 1 * px;
-      ctx.setLineDash([2 * px, 5 * px]);
-      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
-    } else if (p >= 0) {
-      ctx.globalAlpha = 0.22;
-      ctx.fillStyle = phaseColor(p);
-      fillBand(ctx, cl, a, b, r.dMin, r.dMax);
-      ctx.globalAlpha = 0.75;
-      ctx.strokeStyle = phaseColor(p);
-      ctx.lineWidth = 1.5 * px;
-      ctx.setLineDash([6 * px, 4 * px]);
-      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
-    } else {
-      ctx.globalAlpha = st.tool === 'work' ? 0.85 : 0.4;
-      ctx.strokeStyle = workItemColor(items.get(z.itemId) ?? 0);
-      ctx.lineWidth = 1.4 * px;
-      ctx.setLineDash([3 * px, 3 * px]);
-      strokeBox(ctx, cl, sa, sb, r.dMin, r.dMax);
-    }
-    if (hovered) {
-      ctx.globalAlpha = 0.18;
-      ctx.fillStyle = '#ffffff';
-      fillBand(ctx, cl, a, b, r.dMin, r.dMax);
-    }
+  ctx.lineWidth = 1.6 * px;
+  ctx.setLineDash([5 * px, 5 * px]);
+  for (const { id, rect: r } of workZones(st.level, st.plan)) {
+    const phase = phaseOfZone(st.plan, id);
+    if (r.sMin > view.s1 || r.sMax < view.s0 || phase <= st.active) continue;
+    ctx.strokeStyle = phaseColor(phase);
+    strokeBox(ctx, cl, r.sMin, r.sMax, r.dMin, r.dMax);
   }
   ctx.restore();
 }
@@ -114,17 +78,20 @@ export function drawSplits(ctx: CanvasRenderingContext2D, cl: Centerline, st: Ed
     const p = cl.toWorld(s, -SPLIT_HALF);
     const q = cl.toWorld(s, SPLIT_HALF);
     ctx.globalAlpha = alpha;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width * px;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(q.x, q.y);
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = (width + 2) * px;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * px;
     ctx.stroke();
   };
   ctx.setLineDash([5 * px, 4 * px]);
   st.plan.splits.forEach((s, i) => {
     const hot = st.hover?.kind === 'split' && st.hover.index === i;
-    line(s, hot ? ACCENT : '#ffffff', hot ? 3 : 1.8, hot ? 1 : 0.85);
+    line(s, hot ? COLORS.picked : COLORS.white, hot ? 3 : 1.8, hot ? 1 : 0.85);
   });
   if (st.hover?.kind === 'newSplit') line(st.hover.s, '#ffffff', 1.5, 0.45);
   ctx.restore();
@@ -177,10 +144,10 @@ export function drawLaneGuides(ctx: CanvasRenderingContext2D, net: LaneNetwork, 
       const p = cl.toWorld(h.s, h.d);
       ctx.beginPath();
       ctx.arc(p.x, p.y, (hot ? 7 : 5) * px, 0, Math.PI * 2);
-      ctx.fillStyle = hot ? ACCENT : '#ffffff';
+      ctx.fillStyle = hot ? COLORS.picked : '#ffffff';
       ctx.fill();
       ctx.lineWidth = 1.5 * px;
-      ctx.strokeStyle = '#1b1f24';
+      ctx.strokeStyle = COLORS.ink;
       ctx.stroke();
     });
   }
@@ -261,14 +228,14 @@ export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     const q = cl.toWorld(c.b.s, c.b.d);
     if (picked) {
       // A soft halo under the selected line.
-      ctx.strokeStyle = 'rgba(255,138,31,0.35)';
+      ctx.strokeStyle = 'rgba(32, 36, 43, 0.75)';
       ctx.lineWidth = 9 * px;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(q.x, q.y);
       ctx.stroke();
     }
-    ctx.strokeStyle = hot || picked ? ACCENT : 'rgba(255,255,255,0.6)';
+    ctx.strokeStyle = hot || picked ? COLORS.picked : 'rgba(255,255,255,0.6)';
     ctx.lineWidth = (hot ? 3 : picked ? 2 : 1) * px;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
@@ -280,9 +247,9 @@ export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     ] as const) {
       const hotEnd = hot && st.hover?.kind === 'cone' && st.hover.end === end;
       const r = (hotEnd ? 6 : 4.5) * px;
-      ctx.fillStyle = hotEnd ? ACCENT : '#ffffff';
+      ctx.fillStyle = hotEnd ? COLORS.picked : '#ffffff';
       ctx.fillRect(pt.x - r, pt.y - r, 2 * r, 2 * r);
-      ctx.strokeStyle = '#1b1f24';
+      ctx.strokeStyle = COLORS.ink;
       ctx.lineWidth = 1.2 * px;
       ctx.strokeRect(pt.x - r, pt.y - r, 2 * r, 2 * r);
     }
@@ -305,9 +272,9 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   const corner = (c: { s: number; d: number }, hot: boolean): void => {
     const w = cl.toWorld(c.s, c.d);
     const r = (hot ? 5 : 3.5) * px;
-    ctx.fillStyle = hot ? ACCENT : '#ffffff';
+    ctx.fillStyle = hot ? COLORS.picked : '#ffffff';
     ctx.fillRect(w.x - r, w.y - r, 2 * r, 2 * r);
-    ctx.strokeStyle = '#1b1f24';
+    ctx.strokeStyle = COLORS.ink;
     ctx.lineWidth = 1.2 * px;
     ctx.strokeRect(w.x - r, w.y - r, 2 * r, 2 * r);
   };
@@ -316,11 +283,11 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     const hot = st.hover?.kind === 'pave' && st.hover.index === i;
     const selected = st.selectedPave === i;
     if (selected) {
-      ctx.fillStyle = 'rgba(255, 138, 31, 0.18)';
+      ctx.fillStyle = 'rgba(255, 225, 77, 0.3)';
       trace(patch.points, true);
       ctx.fill();
     }
-    ctx.strokeStyle = hot || selected ? ACCENT : 'rgba(255,255,255,0.7)';
+    ctx.strokeStyle = hot || selected ? COLORS.picked : 'rgba(255,255,255,0.7)';
     ctx.lineWidth = (selected ? 2.5 : 1.5) * px;
     ctx.setLineDash(selected ? [] : [4 * px, 3 * px]);
     trace(patch.points, true);
@@ -332,7 +299,7 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   });
   if (st.draft) {
     const { points, cursor } = st.draft;
-    ctx.strokeStyle = ACCENT;
+    ctx.strokeStyle = COLORS.picked;
     ctx.lineWidth = 2 * px;
     ctx.setLineDash([]);
     trace(cursor ? [...points, cursor] : points, false);
@@ -395,89 +362,73 @@ export function drawPullOffs(ctx: CanvasRenderingContext2D, net: LaneNetwork, st
   ctx.restore();
 }
 
-/** A highlight ring on the sign under the pointer (Signs tool). */
+/** A ring on the sign picked or under the pointer, and a preview of a new one (Signs tool). */
 export function drawSignHandles(ctx: CanvasRenderingContext2D, cl: Centerline, control: PhaseControl, st: EditorDrawState, view: RoadView): void {
   const px = 1 / view.scale;
   ctx.save();
   (control.signs ?? []).forEach((g, i) => {
     const p = cl.toWorld(g.s, signD(g));
     const hot = (st.hover?.kind === 'sign' && st.hover.index === i) || st.selectedSign === i;
-    ctx.strokeStyle = hot ? ACCENT : 'rgba(255,255,255,0.6)';
-    ctx.lineWidth = (hot ? 3 : 1.5) * px;
+    if (!hot) return;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 9 * px, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, (signRadius(view.scale) * 1.15 + 3) * px, 0, Math.PI * 2);
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 6 * px;
+    ctx.stroke();
+    ctx.strokeStyle = COLORS.picked;
+    ctx.lineWidth = 3 * px;
     ctx.stroke();
   });
-  // Where a new sign would go: green if it may stand there, red with a cross if not.
+  // Where a new sign would go: a faint one if it may stand there, crossed out in red if not.
   const g = st.signGhost;
   if (g) {
     const p = cl.toWorld(g.at.s, g.at.d);
-    ctx.globalAlpha = 0.85;
-    ctx.strokeStyle = g.ok ? '#7cf2b0' : '#ff4d4d';
-    ctx.lineWidth = 2 * px;
-    ctx.setLineDash(g.ok ? [3 * px, 3 * px] : []);
+    const r = signRadius(view.scale);
+    ctx.translate(p.x, p.y);
+    ctx.scale(px, px);
+    ctx.globalAlpha = 0.55;
+    drawSign(ctx, st.signKind ?? 'warning', r, { mph: control.speedLimitMph ?? null, arrow: g.at.d > 0 ? -Math.PI / 2 : Math.PI / 2 });
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = g.ok ? '#7cf2b0' : '#ff5a4f';
+    ctx.lineWidth = g.ok ? 2 : 3;
+    ctx.setLineDash(g.ok ? [4, 4] : []);
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 8 * px, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(0, 0, r * 1.15 + 3, 0, Math.PI * 2);
     if (!g.ok) {
-      ctx.beginPath();
-      ctx.moveTo(p.x - 5 * px, p.y - 5 * px);
-      ctx.lineTo(p.x + 5 * px, p.y + 5 * px);
-      ctx.moveTo(p.x + 5 * px, p.y - 5 * px);
-      ctx.lineTo(p.x - 5 * px, p.y + 5 * px);
-      ctx.stroke();
+      ctx.moveTo(-r * 0.8, -r * 0.8);
+      ctx.lineTo(r * 0.8, r * 0.8);
     }
+    ctx.stroke();
   }
   ctx.restore();
 }
 
-/** Screen-space text: phase tags on zones, split stations, and the drag readout. */
+/** Screen-space text: split stations, what is wrong, and the drag readout. */
 export function drawEditorLabels(ctx: CanvasRenderingContext2D, cam: Camera, cl: Centerline, st: EditorDrawState, view: RoadView): void {
   ctx.save();
   cam.applyScreen(ctx);
   ctx.textBaseline = 'middle';
-  const pill = (text: string, x: number, y: number, fg: string, bg = 'rgba(15,18,22,0.82)', center = true): void => {
-    const w = ctx.measureText(text).width + 10;
-    const left = center ? x - w / 2 : x;
-    ctx.fillStyle = bg;
-    ctx.fillRect(left, y - 9, w, 18);
-    ctx.fillStyle = fg;
-    ctx.fillText(text, left + 5, y);
+  const red = (text: string, x: number, y: number): void => {
+    const w = tagWidth(ctx, text);
+    // Stays on the screen when its spot is at the edge.
+    drawTag(ctx, text, Math.max(10, Math.min(cam.width - w - 10, x - w / 2)), y - TAG_HEIGHT / 2, { paper: '#b3261e', ink: '#ffffff' });
   };
-
-  // Phase tags on assigned zones that are wide enough on screen. The selected
-  // phase's tags go first so they win when tags would collide.
-  ctx.font = '600 11px system-ui, sans-serif';
-  const placed: { x: number; y: number }[] = [];
-  const zones = workZones(st.level, st.plan)
-    .map((z) => ({ z, p: phaseOfZone(st.plan, z.id) }))
-    .filter(({ p }) => p >= 0)
-    .sort((u, v) => Number(v.p === st.active) - Number(u.p === st.active));
-  for (const { z, p } of zones) {
-    const a = Math.max(z.rect.sMin, view.s0 + 30 / view.scale);
-    const b = Math.min(z.rect.sMax, view.s1 - 30 / view.scale);
-    if ((b - a) * view.scale < 60) continue;
-    const at = cam.toScreen(cl.toWorld((a + b) / 2, (z.rect.dMin + z.rect.dMax) / 2));
-    if (placed.some((q) => Math.abs(q.x - at.x) < 34 && Math.abs(q.y - at.y) < 20)) continue;
-    placed.push(at);
-    pill(p < st.active ? `P${p + 1} done` : `P${p + 1}`, at.x, at.y, '#111', phaseColor(p));
-  }
+  ctx.font = roadFont(15);
 
   // Split stations along the top edge of the road.
-  ctx.font = '11px system-ui, sans-serif';
   for (const s of st.plan.splits) {
     if (s < view.s0 || s > view.s1) continue;
     const at = cam.toScreen(cl.toWorld(s, -SPLIT_HALF - 2));
-    pill(formatStation(s), at.x, at.y, '#ffffff');
+    const text = `Split ${formatStation(s)}`;
+    drawTag(ctx, text, at.x - tagWidth(ctx, text) / 2, at.y - TAG_HEIGHT);
   }
 
   // "Unbuildable" tags on lane shifts that are too sharp.
-  ctx.font = '600 11px system-ui, sans-serif';
   for (const t of sharpStretches(st)) {
     const s = (t.s0 + t.s1) / 2;
     if (s < view.s0 || s > view.s1) continue;
     const at = cam.toScreen(cl.toWorld(s, t.path.dAt(s)));
-    pill(`Unbuildable: too sharp, needs ${Math.ceil(mToFt(t.needed))} ft`, at.x, at.y - 16, '#ffffff', '#c62828');
+    red(`Can't Be Built: Too Sharp, Needs ${Math.ceil(mToFt(t.needed))} ft`, at.x, at.y - 20);
   }
 
   // Tags where fast opposing lanes have no barrier between them, kept on the part of the stretch in view.
@@ -488,24 +439,24 @@ export function drawEditorLabels(ctx: CanvasRenderingContext2D, cam: Camera, cl:
     const mid = (a + b) / 2;
     const p = r.strip.reduce((best, q) => (Math.abs(q.s - mid) < Math.abs(best.s - mid) ? q : best));
     const at = cam.toScreen(cl.toWorld(p.s, (p.dMin + p.dMax) / 2));
-    pill(r.overlap ? 'Unsafe: opposite directions share a lane' : 'Unsafe: needs concrete barrier here', at.x, at.y - 18, '#ffffff', '#c62828');
+    red(r.overlap ? 'Unsafe: Opposite Directions Share a Lane' : 'Unsafe: Needs Concrete Barrier Here', at.x, at.y - 22);
   }
 
   if (st.readout) {
     const at = cam.toScreen(cl.toWorld(st.readout.at.s, st.readout.at.d));
-    ctx.font = '12px system-ui, sans-serif';
-    const w = Math.max(...st.readout.lines.map((l) => ctx.measureText(l).width)) + 14;
-    const h = st.readout.lines.length * 16 + 8;
+    ctx.textBaseline = 'middle';
+    const w = Math.max(...st.readout.lines.map((l) => ctx.measureText(l).width)) + 20;
+    const h = st.readout.lines.length * 20 + 10;
     const x = Math.min(cam.width - w - 6, at.x + 16);
     const y = Math.max(6, Math.min(cam.height - h - 6, at.y - h - 12));
-    ctx.fillStyle = 'rgba(15,18,22,0.9)';
+    ctx.fillStyle = COLORS.paper;
     ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = ACCENT;
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
     st.readout.lines.forEach((l, i) => {
-      ctx.fillStyle = i === 0 ? '#ffffff' : '#c9d1da';
-      ctx.fillText(l, x + 7, y + 12 + i * 16);
+      ctx.fillStyle = i === 0 ? COLORS.ink : '#4b515a';
+      ctx.fillText(l, x + 10, y + 15 + i * 20);
     });
   }
   ctx.restore();

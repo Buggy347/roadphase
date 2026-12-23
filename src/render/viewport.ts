@@ -16,7 +16,7 @@ export interface PointerTool {
 }
 
 /**
- * A canvas with a camera: drag to pan, wheel or pinch to zoom, click to pick, and an
+ * A canvas with a camera: drag to pan, wheel to zoom, click to pick, and an
  * optional tool that can claim presses. Shared by the sandbox and the game.
  * The middle button always pans, whatever the tool.
  */
@@ -31,14 +31,7 @@ export class Viewport {
   onManualPan: (() => void) | null = null;
   onResize: (() => void) | null = null;
 
-  /** Called when a second finger turns a press into a pinch: the tool should drop what that press started. */
-  onGestureStart: (() => void) | null = null;
-
   private drag: { x: number; y: number; moved: boolean; tool: boolean; pointerId: number } | null = null;
-  /** Fingers on the canvas, by pointer id. */
-  private touches = new Map<number, { x: number; y: number }>();
-  /** Two-finger pinch/pan in progress: lasts until every finger has lifted. */
-  private pinch: { dist: number; mx: number; my: number } | null = null;
 
   constructor(readonly container: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -52,33 +45,20 @@ export class Viewport {
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') {
-        this.touches.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
-        if (this.touches.size >= 2) {
-          this.startPinch();
-          this.canvas.setPointerCapture(e.pointerId);
-          return;
-        }
-      }
-      if (this.pinch || this.drag) return;
+      if (this.drag) return;
       const toolTook = e.button !== 1 && !!this.tool?.down?.(world(e), e);
       if (!toolTook && e.button === 2) return;
       this.drag = { x: e.offsetX, y: e.offsetY, moved: false, tool: toolTook, pointerId: e.pointerId };
       this.canvas.setPointerCapture(e.pointerId);
     });
     this.canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
-        this.touches.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
-        if (this.pinch) {
-          this.movePinch();
-          return;
-        }
-      }
       const d = this.drag;
       if (!d) {
         this.tool?.hover?.(world(e), e);
         return;
       }
+      // On a touch screen a second finger must not drag what the first one holds.
+      if (e.pointerId !== d.pointerId) return;
       if (d.tool) {
         this.tool?.drag?.(world(e), e);
         return;
@@ -93,12 +73,6 @@ export class Viewport {
       d.y = e.offsetY;
     });
     const finish = (e: PointerEvent, cancelled: boolean): void => {
-      this.touches.delete(e.pointerId);
-      if (this.pinch) {
-        if (this.touches.size === 0) this.pinch = null;
-        else this.pinch = this.pinchState();
-        return;
-      }
       const d = this.drag;
       if (!d || d.pointerId !== e.pointerId) return;
       this.drag = null;
@@ -108,9 +82,7 @@ export class Viewport {
     };
     this.canvas.addEventListener('pointerup', (e) => finish(e, false));
     this.canvas.addEventListener('pointercancel', (e) => finish(e, true));
-    this.canvas.addEventListener('pointerleave', (e) => {
-      // A lifted finger "leaves" too; keep what it touched highlighted, so the Delete button knows what to remove.
-      if (e.pointerType === 'touch') return;
+    this.canvas.addEventListener('pointerleave', () => {
       if (!this.drag) this.tool?.hover?.(null, null);
     });
     this.canvas.addEventListener(
@@ -125,36 +97,9 @@ export class Viewport {
     this.resize();
   }
 
-  private pinchState(): { dist: number; mx: number; my: number } | null {
-    const [a, b] = [...this.touches.values()];
-    if (!a) return null;
-    if (!b) return { dist: 0, mx: a.x, my: a.y };
-    return { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-  }
-
-  private startPinch(): void {
-    const d = this.drag;
-    if (d) {
-      this.drag = null;
-      if (d.tool) this.onGestureStart?.();
-    }
-    if (!this.pinch) this.onManualPan?.();
-    this.pinch = this.pinchState();
-  }
-
-  /** Two fingers: zoom by how far apart they move, pan by how their midpoint moves. One finger left: pan. */
-  private movePinch(): void {
-    const before = this.pinch;
-    const now = this.pinchState();
-    if (!before || !now) return;
-    this.cam.panPixels(now.mx - before.mx, now.my - before.my);
-    if (before.dist > 0 && now.dist > 0) this.cam.zoomAt(now.mx, now.my, now.dist / before.dist);
-    this.pinch = now;
-  }
-
   /** True while a press is in progress (panning or a tool drag). */
   get busy(): boolean {
-    return this.drag !== null || this.pinch !== null;
+    return this.drag !== null;
   }
 
   resize(): void {

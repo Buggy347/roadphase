@@ -1,27 +1,27 @@
-import { deviceOf, signD } from '../core/model/devices';
+import { SIGN_REACH, deviceOf, signD } from '../core/model/devices';
 import type { Centerline } from '../core/geometry/centerline';
 import type { Rect, WorkItem } from '../core/model/level';
 import type { LaneNetwork, NetLane } from '../core/sim/laneNetwork';
 import type { Camera } from './camera';
 import { COLORS, stripColor, surfaceColor } from './colors';
+import { grassFill } from './grass';
+import { drawSign, signRadius } from './signs';
 
 /** The part of the road on screen, as a range of s. */
 export interface RoadView {
   s0: number;
   s1: number;
+  /** All the ground on screen (world meters). */
+  box: { x: number; y: number; w: number; h: number };
   /** pixels per meter */
   scale: number;
 }
 
 export function visibleRange(net: LaneNetwork, cam: Camera, pad = 60): RoadView {
-  let s0 = Infinity;
-  let s1 = -Infinity;
-  for (const c of cam.corners()) {
-    const { s } = net.centerline.project(c);
-    s0 = Math.min(s0, s);
-    s1 = Math.max(s1, s);
-  }
-  return { s0: s0 - pad, s1: s1 + pad, scale: cam.scale };
+  const corners = cam.corners();
+  const ss = corners.map((c) => net.centerline.project(c).s);
+  const [from, , to] = corners;
+  return { s0: Math.min(...ss) - pad, s1: Math.max(...ss) + pad, box: { ...from, w: to.x - from.x, h: to.y - from.y }, scale: cam.scale };
 }
 
 /** Fill the band dMin..dMax between stations a and b (follows the centerline, so bends work). */
@@ -47,16 +47,21 @@ export function fillBand(ctx: CanvasRenderingContext2D, cl: Centerline, a: numbe
 }
 
 /**
- * Draw the road for one phase. While a plan plays, `opts.work` draws the work in
- * progress, under the lane lines, cones and signs. Without it, work zones are shown
- * as dug-up ground with parked machines.
+ * Draw the road for one phase. `opts.work` draws the work under the lane lines,
+ * cones and signs: hatching while planning, crews while a plan plays. Without it,
+ * work zones are shown as dug-up ground with parked machines. `opts.outline` puts
+ * an orange line around them.
  */
-export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView, opts: { work?: () => void } = {}): void {
+export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView, opts: { work?: () => void; outline?: boolean } = {}): void {
   const cl = net.centerline;
   const a = Math.max(-200, view.s0);
   const b = Math.min(net.length + 200, view.s1);
 
+  ctx.fillStyle = grassFill(ctx, view.scale);
+  ctx.fillRect(view.box.x, view.box.y, view.box.w, view.box.h);
+
   for (const st of net.level.strips) {
+    if (st.surface === 'grass' && st.role !== 'unbuilt') continue;
     ctx.fillStyle = stripColor(st.role, st.surface);
     fillBand(ctx, cl, a, b, st.dMin, st.dMax);
   }
@@ -78,7 +83,7 @@ export function drawRoad(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: 
   }
   if (opts.work) {
     opts.work();
-    for (const z of net.input.activeZones) drawZoneEdge(ctx, cl, z, view);
+    if (opts.outline) for (const z of net.input.activeZones) drawZoneEdge(ctx, cl, z, view);
   } else for (const z of net.input.activeZones) drawWorkZone(ctx, cl, z, view);
   drawStandingRails(ctx, net, view);
   drawMarkings(ctx, net, view);
@@ -151,7 +156,7 @@ function drawWorkZone(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, vi
 
 function drawZoneEdge(ctx: CanvasRenderingContext2D, cl: Centerline, z: Rect, view: RoadView): void {
   ctx.strokeStyle = COLORS.workEdge;
-  ctx.lineWidth = Math.max(0.2, 1.2 / view.scale);
+  ctx.lineWidth = Math.max(0.2, 1.8 / view.scale);
   outlineRect(ctx, cl, z, view);
 }
 
@@ -167,7 +172,7 @@ export function drawRail(ctx: CanvasRenderingContext2D, cl: Centerline, a: numbe
   const p = cl.toWorld(a, d);
   const q = cl.toWorld(b, d);
   ctx.save();
-  ctx.strokeStyle = age === 'old' ? '#8b7a68' : '#e8ecef';
+  ctx.strokeStyle = age === 'old' ? COLORS.railOld : COLORS.railNew;
   ctx.lineWidth = Math.max(0.25, 1.4 / view.scale);
   ctx.beginPath();
   ctx.moveTo(p.x, p.y);
@@ -204,7 +209,7 @@ function drawMarkings(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: Roa
   const k1 = net.kOfS(view.s1);
   const ds = net.ds;
   ctx.save();
-  ctx.lineWidth = Math.max(0.15, 1.4 / view.scale);
+  ctx.lineWidth = Math.max(0.15, 2 / view.scale);
   const adjacent = (lane: NetLane, other: NetLane | null, k: number, d: number): boolean =>
     !!other && other.open[k] === 1 && Math.abs(d - other.path.dAt(k * ds)) <= lane.width * 1.6;
 
@@ -261,7 +266,7 @@ function drawPullOffPaint(ctx: CanvasRenderingContext2D, net: LaneNetwork, view:
       ctx.translate(mid.x, mid.y);
       ctx.rotate(cl.headingAt((sMin + sMax) / 2));
       ctx.fillStyle = 'rgba(236, 236, 236, 0.75)';
-      ctx.font = '700 2.2px system-ui, sans-serif';
+      ctx.font = '700 2.2px Overpass, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('EMERGENCY PULL-OFF', 0, 0.1);
@@ -289,59 +294,74 @@ function strokeRuns(ctx: CanvasRenderingContext2D, net: LaneNetwork, k0: number,
   ctx.stroke();
 }
 
-/** Signs stand beside the road, facing their traffic: a yellow diamond, an arrow board, a speed circle. */
+/** Which way across the road (+1 or -1 in d) an arrow board sends its traffic: off the first lane that closes past it. */
+function mergeSide(net: LaneNetwork, sign: { s: number; dir: 1 | -1; d?: number }): 1 | -1 {
+  const x = net.xOf(sign.dir, sign.s);
+  let nearest = SIGN_REACH;
+  // With no closure ahead, away from the side it stands on.
+  let side: 1 | -1 = signD(sign) > 0 ? -1 : 1;
+  for (const lane of net.lanes) {
+    if (lane.dir !== sign.dir) continue;
+    const block = net.nextBlock(lane, x);
+    if (!block || block.x0 - x >= nearest) continue;
+    const s = net.sOf(lane.dir, Math.max(x, block.x0));
+    const k = net.kOfS(s);
+    const to = [lane.left, lane.right].map((i) => net.lanes[i]).find((l) => l?.open[k]);
+    if (!to) continue;
+    nearest = block.x0 - x;
+    side = to.path.dAt(s) > lane.path.dAt(s) ? 1 : -1;
+  }
+  return side;
+}
+
+/** The signs of a phase on screen, as squares (px). */
+export function signBoxes(net: LaneNetwork, cam: Camera): { x: number; y: number; w: number; h: number }[] {
+  const r = signRadius(cam.scale) * 1.3;
+  return (net.input.control.signs ?? []).map((g) => {
+    const p = cam.toScreen(net.centerline.toWorld(g.s, signD(g)));
+    return { x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r };
+  });
+}
+
+/** Signs stand beside the road, each with a small pointer toward the traffic it faces. */
 function drawSigns(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
   const cl = net.centerline;
-  const r = Math.max(1.4, 6 / view.scale);
+  const r = signRadius(view.scale);
   for (const g of net.input.control.signs ?? []) {
     if (g.s < view.s0 - 20 || g.s > view.s1 + 20) continue;
     const p = cl.toWorld(g.s, signD(g));
     ctx.save();
     ctx.translate(p.x, p.y);
-    // A small pointer on the side the sign faces: toward the traffic coming at it.
+    ctx.scale(1 / view.scale, 1 / view.scale);
     const back = cl.tangentAt(g.s);
     const fx = -back.x * g.dir;
     const fy = -back.y * g.dir;
-    ctx.fillStyle = '#ffffff';
+    const near = r * (g.kind === 'warning' ? 1.15 : 0.9);
+    ctx.fillStyle = COLORS.ink;
     ctx.beginPath();
-    ctx.moveTo(fx * r * 2.1, fy * r * 2.1);
-    ctx.lineTo(fx * r * 1.4 - fy * r * 0.45, fy * r * 1.4 + fx * r * 0.45);
-    ctx.lineTo(fx * r * 1.4 + fy * r * 0.45, fy * r * 1.4 - fx * r * 0.45);
+    ctx.moveTo(fx * (near + r * 0.55), fy * (near + r * 0.55));
+    ctx.lineTo(fx * near - fy * r * 0.36, fy * near + fx * r * 0.36);
+    ctx.lineTo(fx * near + fy * r * 0.36, fy * near - fx * r * 0.36);
     ctx.closePath();
     ctx.fill();
-    if (g.kind === 'warning') {
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = '#f5b800';
-      ctx.fillRect(-r * 0.75, -r * 0.75, r * 1.5, r * 1.5);
-    } else if (g.kind === 'arrow') {
-      ctx.fillStyle = '#15181c';
-      ctx.fillRect(-r * 1.3, -r * 0.7, r * 2.6, r * 1.4);
-      ctx.fillStyle = '#ffb400';
-      for (let i = -1; i <= 1; i++) {
-        ctx.beginPath();
-        ctx.arc(i * r * 0.7, 0, r * 0.22, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#d6322c';
-      ctx.lineWidth = r * 0.28;
-      ctx.stroke();
-    }
+    const across = cl.normalAt(g.s);
+    const side = g.kind === 'arrow' ? mergeSide(net, g) : 1;
+    drawSign(ctx, g.kind, r, {
+      mph: net.input.control.speedLimitMph ?? null,
+      arrow: Math.atan2(across.y * side, across.x * side),
+    });
     ctx.restore();
   }
 }
 
-
 function drawCones(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadView): void {
   const cl = net.centerline;
-  const r = Math.max(0.3, 1.8 / view.scale);
-  const spacing = Math.max(6, 9 / view.scale);
+  const near = view.scale >= 2;
+  const r = Math.max(0.3, (near ? 3.8 : 2.4) / view.scale);
+  const spacing = Math.max(6, (near ? 20 : 9) / view.scale);
   ctx.fillStyle = COLORS.cone;
   ctx.beginPath();
+  const spots: { x: number; y: number; drum: boolean }[] = [];
   for (const c of net.input.control.cones) {
     const dev = deviceOf(c);
     if (dev === 'barrier') continue;
@@ -355,20 +375,40 @@ function drawCones(ctx: CanvasRenderingContext2D, net: LaneNetwork, view: RoadVi
       const p = cl.toWorld(s, c.a.d + (c.b.d - c.a.d) * t);
       ctx.moveTo(p.x + rr, p.y);
       ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+      spots.push({ ...p, drum: dev === 'drum' });
     }
   }
   ctx.fill();
-  // Concrete barrier: a solid grey wall.
-  ctx.strokeStyle = '#b9bcc2';
-  ctx.lineCap = 'butt';
-  ctx.lineWidth = Math.max(0.5, 2.2 / view.scale);
-  for (const c of net.input.control.cones) {
-    if (deviceOf(c) !== 'barrier') continue;
-    const p = cl.toWorld(c.a.s, c.a.d);
-    const q = cl.toWorld(c.b.s, c.b.d);
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(q.x, q.y);
+  if (near) {
+    ctx.strokeStyle = COLORS.coneEdge;
+    ctx.lineWidth = 1 / view.scale;
     ctx.stroke();
+    // A cone from above has a white tip; a drum is bigger, with a white band.
+    ctx.fillStyle = COLORS.white;
+    for (const p of spots) {
+      if (p.drum) ctx.fillRect(p.x - r * 1.3, p.y - r * 0.4, r * 2.6, r * 0.8);
+      else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
+  // Concrete barrier: a solid wall.
+  ctx.lineCap = 'butt';
+  const walls = (color: string, width: number): void => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    for (const c of net.input.control.cones) {
+      if (deviceOf(c) !== 'barrier') continue;
+      const p = cl.toWorld(c.a.s, c.a.d);
+      const q = cl.toWorld(c.b.s, c.b.d);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
+  };
+  walls(COLORS.ink, Math.max(0.7, 6 / view.scale));
+  walls(COLORS.barrier, Math.max(0.5, 3.4 / view.scale));
 }

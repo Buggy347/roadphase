@@ -1,0 +1,200 @@
+import type { PlayResult } from '../core/career/money';
+import type { Level } from '../core/model/level';
+import type { Plan } from '../core/model/plan';
+import type { PlanScore } from '../core/scoring/score';
+import { phaseBackground } from '../render/phasePattern';
+import { el, tooltip } from '../ui/dom';
+import { ask, binderClip } from '../ui/paper';
+import { costTips, fmtLen, fmtMoney, fmtShare, plural, starsText } from './playView';
+
+/** The results of a test, as papers on the desk: the bill, what to do next, and how each phase went. */
+
+type CostKey = Exclude<keyof PlanScore['costs'], 'total'>;
+
+/** What the job was charged for: setting up first, then the biggest first. What cost nothing is left out. */
+export function costLines(costs: PlanScore['costs']): { key: CostKey; amount: number }[] {
+  const keys: CostKey[] = ['setup', 'paving', 'devices', 'signs', 'lines', 'delay', 'safety', 'incidents'];
+  return keys
+    .map((key) => ({ key, amount: Math.round(costs[key]) }))
+    .filter((c) => c.amount > 0)
+    .sort((a, b) => Number(b.key === 'setup') - Number(a.key === 'setup') || b.amount - a.amount);
+}
+
+/** How the test went, in a couple of words and one sentence. */
+export function verdict(level: Level, score: PlanScore): { title: string; line: string } {
+  if (!score.passed) return { title: score.unassigned > 0 ? 'Not Finished' : 'Plan Failed', line: "A plan that doesn't work earns no stars. Here is why:" };
+  const { stars } = score;
+  const total = Math.round(score.costs.total);
+  const limit = level.scoring.starCosts[Math.min(3, stars + 1) - 1];
+  const gap = stars === 3 ? `${fmtMoney(limit - total)} under` : `${fmtMoney(Math.max(1, total - limit))} over`;
+  return { title: stars ? plural(stars, 'Star') : 'No Stars', line: `${gap} the ${Math.min(3, stars + 1)}-star limit of ${fmtMoney(limit)}.` };
+}
+
+export interface ResultActions {
+  back: () => void;
+  again: () => void;
+  /** Career jobs with a test worth handing in. */
+  handIn?: () => void;
+}
+
+/** The career job a result is for: the number on its form, and what the test means for the contract. */
+export interface ResultJob {
+  number: string;
+  result: PlayResult;
+}
+
+type Row = [label: HTMLElement | string, amount: string, cls?: string];
+const bill = (...rows: Row[]): HTMLElement => el('table', { class: 'bill' }, el('tbody', {}, ...rows.map(([label, amount, cls]) => el('tr', { class: cls ?? '' }, el('th', { scope: 'row' }, label), el('td', { class: 'typed' }, amount)))));
+
+/** What handing the contract in pays now, or why it doesn't pay yet. */
+function paidPart({ result: r }: ResultJob, score: PlanScore): HTMLElement[] {
+  const head = el('h3', {}, 'What You Are Paid');
+  if (!r.best || !r.payout) {
+    return [head, el('p', {}, `Nothing yet. ${r.outcome === 'failed' ? 'A plan that fails' : 'A plan with no stars'} can't be handed in, but testing costs you nothing.`)];
+  }
+  const p = r.payout;
+  // The same plan tested again is not a new best, but it isn't worth less either.
+  const earlier = r.outcome !== 'newBest' && !(score.passed && r.best.stars === score.stars && r.best.cost === Math.round(score.costs.total));
+  return [
+    head,
+    ...(earlier ? [el('p', {}, 'Your best test still counts: ', el('b', {}, starsText(r.best.stars)), '. This is what that one pays.')] : []),
+    bill(
+      ['Contract Pays', fmtMoney(p.pay)],
+      [earlier ? 'Your Best Plan Cost' : 'Your Plan Cost', `− ${fmtMoney(p.cost)}`],
+      ...p.bonuses.map((b): Row => [`${b.stars}-Star Bonus`, `+ ${fmtMoney(b.amount)}`]),
+      ['You Get', fmtMoney(p.earned), 'grand'],
+    ),
+  ];
+}
+
+/** What to do now. One main button: hand it in if it pays, otherwise back to planning. */
+function nextPaper(score: PlanScore, best: { stars: number; total: number } | null, actions: ResultActions, job?: ResultJob): HTMLElement {
+  const button = (label: string, cls: string, run: () => void): HTMLElement => {
+    const b = el('button', { class: cls }, label);
+    b.addEventListener('click', run);
+    return b;
+  };
+  const counts = job?.result.best?.stars ?? score.stars;
+  const aim = plural(Math.min(3, counts + 1), 'Star');
+  let title: string;
+  let about: string;
+  if (actions.handIn) {
+    title = counts === 3 ? 'Hand It In' : `Hand It In, or Try for ${aim}`;
+    about = counts === 3 ? 'You have all 3 stars. A contract pays once.' : 'You can test as often as you like. Your best test counts, and a contract pays once.';
+  } else if (score.stars === 3) {
+    title = 'Top Score';
+    about = 'All 3 stars. You can still try to do it for less.';
+  } else {
+    title = score.passed ? `Try for ${aim}` : 'Fix the Plan';
+    about = `Change the plan and test it again${job ? ', as often as you like. You lost nothing' : ''}.`;
+  }
+  return el(
+    'section',
+    { class: 'paper yellow result-next' },
+    el('h2', {}, title),
+    el('p', {}, about),
+    ...(actions.handIn ? [button('Hand In and Get Paid', 'paper-btn main', actions.handIn)] : []),
+    button('Back to Planning', `paper-btn${actions.handIn ? '' : ' main'}`, actions.back),
+    button('Watch Again', 'text-btn', actions.again),
+    ...(!job && best ? [el('p', { class: 'result-best' }, 'Your best on this job: ', el('b', {}, starsText(best.stars)), `, ${fmtMoney(best.total)}`)] : []),
+  );
+}
+
+/** Every number of every phase, for those who want them. */
+function phaseTable(level: Level, plan: Plan, score: PlanScore): HTMLElement {
+  const both = (f: (i: 0 | 1) => string, bad?: (i: 0 | 1) => boolean): HTMLElement[] => ([0, 1] as const).map((i) => el('td', { class: `typed${bad?.(i) ? ' bad' : ''}` }, f(i)));
+  const heads = (...labels: string[]): HTMLElement[] => labels.map((l) => el('th', { scope: 'col' }, l));
+  const short = level.directionNames.map((n) => `${n.slice(0, 1)}B`);
+  return el(
+    'table',
+    { class: 'phase-table' },
+    el('thead', {}, el('tr', {}, ...heads('Phase', 'Days', ...short.map((d) => `Delay ${d}`), ...short.map((d) => `Queue ${d}`), ...short.map((d) => `Through ${d}`), 'Delay Cost', ...short.map((d) => `Off Road ${d}`)))),
+    el(
+      'tbody',
+      {},
+      ...score.outcomes.map((o) => {
+        const d = o.summary.dirs;
+        return el(
+          'tr',
+          {},
+          el('th', { scope: 'row' }, el('span', { class: 'swatch', style: `background:${phaseBackground(o.phase)}` }), plan.phases[o.phase].name),
+          el('td', { class: 'typed' }, `${o.days}`),
+          ...both((i) => `+${Math.round(o.addedDelay[i])} s`),
+          ...both((i) => fmtLen(d[i].maxQueue)),
+          ...both(
+            (i) => (d[i].gridlock ? 'Stuck' : `${Math.floor(d[i].throughput * 100)}%`),
+            (i) => d[i].gridlock || d[i].throughput < level.scoring.minThroughput,
+          ),
+          el('td', { class: 'typed' }, fmtMoney(o.delayCost)),
+          ...both((i) => fmtShare(o.refuge[i])),
+        );
+      }),
+    ),
+  );
+}
+
+function phasesPaper(level: Level, plan: Plan, score: PlanScore): HTMLElement {
+  const [biggest] = costLines(score.costs).filter((c) => c.key !== 'setup');
+  const more = el('button', { class: 'text-btn' }, 'More Details');
+  more.addEventListener('click', () =>
+    ask(
+      'Every Phase in Numbers',
+      [
+        phaseTable(level, plan, score),
+        el('ul', {}, el('li', {}, 'Delay is added to each car, above today\'s road. Queue is the longest line of cars at the busiest time.'), el('li', {}, 'Through is the share of traffic that got past.'), el('li', {}, 'Off Road is the share of broken-down cars that reach a shoulder or a pull-off.')),
+      ],
+      { label: 'Close', run: () => {} },
+      undefined,
+      'wide',
+    ),
+  );
+  return el(
+    'section',
+    { class: 'paper result-phases' },
+    el('div', { class: 'result-head' }, el('h2', {}, 'How the Phases Went'), more),
+    el(
+      'table',
+      {},
+      el('thead', {}, el('tr', {}, ...['Phase', 'Added Delay per Car', 'Longest Queue'].map((h) => el('th', { scope: 'col' }, h)))),
+      el(
+        'tbody',
+        {},
+        ...score.outcomes.map((o) =>
+          el(
+            'tr',
+            { class: o.problems.length ? 'bad' : '' },
+            el('th', { scope: 'row' }, el('span', { class: 'swatch', style: `background:${phaseBackground(o.phase)}` }), `${o.phase + 1}${o.problems.length ? ' ✗ Failed' : ''}`),
+            el('td', { class: 'typed' }, `${Math.round(Math.max(...o.addedDelay))} s`),
+            el('td', { class: 'typed' }, Math.max(...o.summary.dirs.map((d) => d.maxQueue)) > 0 ? fmtLen(Math.max(...o.summary.dirs.map((d) => d.maxQueue))) : 'None'),
+          ),
+        ),
+      ),
+    ),
+    ...(biggest ? [el('p', {}, 'Biggest cost after setup: ', el('b', {}, `${costTips(level)[biggest.key].label.toLowerCase()}, ${fmtMoney(biggest.amount)}`), '.')] : []),
+  );
+}
+
+export function renderResults(level: Level, plan: Plan, score: PlanScore, best: { stars: number; total: number } | null, actions: ResultActions, job?: ResultJob): HTMLElement {
+  const { title, line } = verdict(level, score);
+  const tips = costTips(level);
+  const label = (key: keyof PlanScore['costs'], text: string): HTMLElement => tooltip(el('span', { class: 'explained', tabindex: '0' }, text), tips[key].tip, 'left');
+  return el(
+    'div',
+    { class: `results on-paper${job ? '' : ' short'}` },
+    el(
+      'section',
+      { class: 'paper result-bill', 'aria-label': 'Results' },
+      binderClip(),
+      el('div', { class: 'paper-head' }, el('span', {}, job ? 'Invoice' : 'Test Results'), el('span', { class: 'typed' }, job ? job.number : 'Free Play')),
+      el('div', { class: 'result-verdict' }, el('span', { class: 'result-stars', role: 'img', 'aria-label': `${score.stars} of 3 stars` }, starsText(score.stars)), el('div', {}, el('h2', {}, title), el('p', {}, line))),
+      ...(score.problems.length ? [el('ul', { class: 'result-problems' }, ...score.problems.map((p) => el('li', {}, p)))] : []),
+      el('h3', {}, 'What the Job Cost'),
+      bill(
+        ...costLines(score.costs).map((c): Row => [label(c.key, c.key === 'setup' ? `Setting Up ${plural(score.outcomes.length, 'Phase')}` : tips[c.key].label), fmtMoney(c.amount)]),
+        [label('total', `Total, ${plural(score.days, 'Working Day')}`), fmtMoney(score.costs.total), 'total'],
+      ),
+      ...(job ? paidPart(job, score) : []),
+    ),
+    el('div', { class: 'result-side' }, nextPaper(score, best, actions, job), ...(score.outcomes.length ? [phasesPaper(level, plan, score)] : [])),
+  );
+}

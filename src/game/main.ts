@@ -1,4 +1,4 @@
-import { DIRS, dirIndex, type Level } from '../core/model/level';
+import { DIRS, dirIndex, type Level, type Rect } from '../core/model/level';
 import { buildPhaseInput, planSegments, workZoneId, workZones, type Plan } from '../core/model/plan';
 import {
   addPhase,
@@ -28,30 +28,38 @@ import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
 import { CATALOGUE, jobOnBoard } from '../levels/jobs';
-import { KIT, KIT_ITEMS, kitProblems, kitUse, machineMessage, phaseKit, type KitItemId, type MachineId } from '../core/career/kit';
+import { KIT, KIT_ITEMS, deviceItem, kitProblems, kitUse, machineMessage, phaseKit, signItem, type KitItemId, type MachineId } from '../core/career/kit';
 import { handIn, offerOf, payout, recordPlay, type CareerSave, type PlayResult } from '../core/career/money';
 import { boardRng, loadCareer, planKey, saveCareer } from '../career/careerStore';
 import { openTextFile, saveTextFile } from '../platform/files';
 import { defaultStore } from '../platform/storage';
-import { initialLayout, rememberLayout, type Layout } from '../ui/layout';
 import { drawLabels, drawStationing, formatStation } from '../render/annotations';
-import { phaseColor, workItemColor } from '../render/colors';
 import { Overview } from '../render/overview';
-import { drawRoad, visibleRange } from '../render/roadRenderer';
+import { phaseBackground } from '../render/phasePattern';
+import { drawRoad, signBoxes, visibleRange } from '../render/roadRenderer';
 import { drawConstruction, drawCrewLabels } from '../render/construction';
 import { workState } from '../render/workSteps';
-import { drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRenderer';
+import { drawQueueLengths, drawQueues, drawSpillLabels, drawTraffic } from '../render/trafficRenderer';
 import { Viewport } from '../render/viewport';
-import { el, icon, section, tabs, tip, tooltip, type Tabs } from '../ui/dom';
+import { DICE_ICON, LOCK_ICON, el, icon, section, tip, tooltip } from '../ui/dom';
+import { ask, binderClip, checkBox, formNumber } from '../ui/paper';
+import { titleCase } from '../ui/words';
 import { PULL_OFF } from '../core/sim/pullOff';
 import { refugeChance, type Baseline, type PlanScore } from '../core/scoring/score';
-import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawPullOffs, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawZoneCells, type EditorDrawState } from './overlay';
+import { cellColor, drawCallouts, drawPlanCells } from './planWork';
+import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawPullOffs, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawWaitingWork, type EditorDrawState } from './overlay';
+import { Drawer } from './drawer';
+import { controlWords, workWords } from './phaseWords';
 import { PlayRun } from './play';
 import { FREE_KINDS, freeLevel, freeLevelId, freeUrl, kindOf, randomLevelId, rememberFreeLevel, versionFor, versionWords, versionsOf, type FreeKind } from './freePlay';
-import { bannerText, costTable, costTips, fmtShare, renderPlayProgress, renderResults, starsText } from './playView';
+import { costTable, costTips, fmtShare, starsText } from './playView';
+import { renderResults } from './resultsView';
+import { STEP_TOOLS, nextAction, planSteps, playGaps, stepOfTool, type PlayedSoFar, type StepId, type ToolStep } from './steps';
 import { PlanStore } from './store';
+import { TestPanel } from './testPanel';
 import { Editor, TOOL_INFO, pullOffProblem, type PaveMode, type Target, type ToolId } from './tools';
 import '../ui/app.css';
+import '../ui/paper.css';
 import './game.css';
 
 /**
@@ -64,7 +72,7 @@ const QUEUE_EDGE = 22.5;
 const STATION_EDGE = 26;
 const SPEEDS = [1, 4, 16];
 const WARM_UP = 60;
-const TOOLS: ToolId[] = ['look', 'split', 'work', 'lanes', 'cones', 'pave', 'signs'];
+const TOOLS: ToolId[] = ['look', ...Object.values(STEP_TOOLS).flat()];
 
 const fmtFt = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
 const fmtLen = (m: number): string => (mToFt(m) >= 2640 ? `${(mToFt(m) / 5280).toFixed(2)} mi` : fmtFt(m));
@@ -114,6 +122,10 @@ const state = {
   speed: 4,
   paused: false,
   traffic: true,
+  /** The planning step whose tools are out. */
+  step: 'phases' as ToolStep,
+  /** The traffic tool used last, for coming back to that step. */
+  trafficTool: 'cones' as ToolId,
 };
 
 /** The plan being played, if any. While set, the page is in play mode and editing is off. */
@@ -160,57 +172,49 @@ function newSim(): Simulation {
 // ---------- DOM ----------
 
 const app = document.getElementById('app') as HTMLDivElement;
-app.classList.add('game');
+app.classList.add('game', 'desk');
 const overviewCanvas = el('canvas', { id: 'overview' });
 const overviewWrap = el('div', { id: 'overviewWrap' }, overviewCanvas);
-const statusEl = el('div', { class: 'hint' });
-const toastEl = el('div', { class: 'toast' });
-const bannerEl = el('div', { class: 'banner play-only' });
+const statusEl = el('div', { class: 'hint on-paper' });
+const toastEl = el('div', { class: 'toast on-paper', role: 'status' });
 const resultsHost = el('div', { class: 'results-host' });
-/** Phone layout: buttons over the road for what a mouse or keyboard does on a computer. */
-const phoneBar = el('div', { id: 'phoneBar', class: 'phone-only edit-only' });
-const stage = el('div', { id: 'stage' }, statusEl, toastEl, bannerEl, resultsHost, phoneBar);
-const panel = el('aside', { id: 'panel' });
+/** Buttons for the traffic on the road, in its bottom right corner. */
+const liveBar = el('div', { id: 'live', class: 'on-paper', role: 'group', 'aria-label': 'Traffic on the road' });
+const stage = el('div', { id: 'stage' }, statusEl, liveBar, toastEl);
 const clock = el('span', { class: 'clock' }, '0:00');
 const pauseBtn = el('button', { class: 'btn' }, 'Pause');
 const trafficBtn = el('button', { class: 'btn edit-only' }, 'Traffic');
-const playBtn = el('button', { class: 'btn primary edit-only' }, '▶ Play plan');
-const skipPhaseBtn = el('button', { class: 'btn play-only' }, 'Skip phase');
-const skipAllBtn = el('button', { class: 'btn play-only' }, 'Skip to results');
-const stopBtn = el('button', { class: 'btn play-only' }, '■ Stop');
+const skipPhaseBtn = el('button', { class: 'paper-btn' }, 'Skip Phase');
+const skipAllBtn = el('button', { class: 'paper-btn main' }, 'Skip to Results');
+const stopBtn = el('button', { class: 'btn' }, 'Stop');
 const speedBtns = SPEEDS.map((s) => el('button', { class: 'btn speed' }, `${s}×`));
-const undoBtn = el('button', { class: 'btn' }, 'Undo');
-const redoBtn = el('button', { class: 'btn' }, 'Redo');
-const saveBtn = el('button', { class: 'btn' }, 'Save');
-const openBtn = el('button', { class: 'btn' }, 'Open');
-const startOverBtn = el('button', { class: 'btn' }, 'Start over');
+const undoBtn = el('button', { class: 'bar-btn edit-only' }, 'Undo');
+const redoBtn = el('button', { class: 'bar-btn edit-only' }, 'Redo');
+/** A line of the Plan Menu: what it does in bold, and a plain explanation under it. */
+const menuItem = <K extends 'button' | 'a'>(tag: K, label: string, about: string, attrs: Record<string, string> = {}): HTMLElementTagNameMap[K] =>
+  el(tag, { class: 'menu-item', ...attrs }, el('b', {}, label), el('span', {}, about));
+const saveBtn = menuItem('button', 'Save to File', 'Keep a copy to open later or share. Your plan also saves itself here as you work.');
+const openBtn = menuItem('button', 'Open File', 'Load a plan you saved to a file.');
+const startOverBtn = menuItem('button', 'Start Over', 'Clear this plan. Undo brings it back.');
 saveBtn.addEventListener('click', () => saveTextFile(`${level.id}-plan.json`, serializePlan(store.plan)));
 openBtn.addEventListener('click', () => void openPlan());
 startOverBtn.addEventListener('click', () => {
   if (window.confirm('Start a new plan? Your current plan is replaced (Undo brings it back).')) store.replace(newPlan(level));
 });
-const sandboxLink = el('a', { class: 'btn', href: './sandbox.html' }, 'Sandbox');
-const layoutBtn = el('button', { class: 'btn layout-btn' }, 'Phone view');
-const panelBtn = el('button', { class: 'btn phone-only panel-btn', 'aria-expanded': 'false' }, 'Panel');
-tooltip(playBtn, () => tip('Play the plan', ['Runs every phase with traffic, then scores the whole plan.'], 'P'));
-tooltip(trafficBtn, () => tip('Live traffic', ['Turns the traffic running through the selected phase on or off while you plan. It does not affect the score.'], 'T'));
+const sandboxLink = menuItem('a', 'Traffic Sandbox', "Watch how traffic reacts to a lane closure. There's no job and no score.", { href: './sandbox.html' });
+tooltip(trafficBtn, () => tip('Live Traffic', ['Turns the traffic running through the selected phase on or off while you plan. It does not affect the score.'], 'T'));
 tooltip(pauseBtn, () => tip('Pause', ['Freezes the traffic.'], 'Space'));
-tooltip(skipPhaseBtn, () => tip('Skip phase', ['Jumps to the end of the phase being played.']));
-tooltip(skipAllBtn, () => tip('Skip to results', ['Runs the rest without showing it and goes straight to the score.']));
-tooltip(stopBtn, () => tip('Stop', ['Stops playing and goes back to planning.'], 'Esc'));
-speedBtns.forEach((b, i) => tooltip(b, () => tip(`${SPEEDS[i]}× speed`, ['How fast traffic runs on screen. It does not change the result.'])));
+tooltip(skipPhaseBtn, () => tip('Skip Phase', ['Jumps to the end of the phase being tested.']));
+tooltip(skipAllBtn, () => tip('Skip to Results', ['Runs the rest without showing it and goes straight to the score.']));
+tooltip(stopBtn, () => tip('Stop', ['Stops the test and goes back to planning.'], 'Esc'));
+speedBtns.forEach((b, i) => tooltip(b, () => tip(`${SPEEDS[i]}× Speed`, ['How fast traffic runs on screen. It does not change the result.'])));
 tooltip(undoBtn, () => tip('Undo', ['Takes back the last change.'], 'Ctrl+Z'));
 tooltip(redoBtn, () => tip('Redo', ['Puts back a change you undid.'], 'Ctrl+Y'));
-tooltip(saveBtn, () => tip('Save to file', ['Download this plan as a file you can open again later or share.', 'Your plan also saves itself in this browser as you work.']));
-tooltip(openBtn, () => tip('Open file', ['Load a plan file you saved before.']));
-tooltip(startOverBtn, () => tip('Start over', ['Clear everything and start a new plan. Undo brings the old one back.']));
-tooltip(clock, () => tip('Traffic clock', ['Minutes of simulated traffic so far.']));
-tooltip(sandboxLink, () => tip('Traffic sandbox', ['A separate page for trying lane closures and traffic settings without a plan.']));
-tooltip(layoutBtn, () => tip(layout === 'phone' ? 'Desktop view' : 'Phone view', [layout === 'phone' ? 'Switch to the layout for a computer with a mouse and keyboard.' : 'Switch to a layout for a phone or tablet, with bigger buttons and the tools along the bottom.']));
+tooltip(clock, () => tip('Traffic Clock', ['Minutes of simulated traffic so far.']));
 /** Back out: a career job goes back to the job board, free play to the start screen. */
-const jobsLink = el('a', { class: 'btn edit-only', href: job ? boardUrl : menuUrl }, job ? '← Jobs' : '← Menu');
+const jobsLink = el('a', { class: 'bar-btn edit-only', href: job ? boardUrl : menuUrl }, job ? '← Jobs' : '← Menu');
 tooltip(jobsLink, () =>
-  tip(job ? 'Back to the job board' : 'Back to the menu', [
+  tip(job ? 'Back to the Job Board' : 'Back to the Menu', [
     'Your plan is saved.',
     job ? '' : 'The menu is where you pick career or free play.',
   ].filter(Boolean)),
@@ -226,7 +230,7 @@ function refreshBank(): void {
 function levelPickers(): HTMLElement[] {
   const kind = kindOf(freeId);
   const picker = (label: string, options: { id: string; label: string }[], current: string, open: (id: string) => string): HTMLSelectElement => {
-    const s = el('select', { class: 'level-pick edit-only', 'aria-label': label }, ...options.map((o) => el('option', { value: o.id }, o.label)));
+    const s = el('select', { class: 'level-pick edit-only', 'aria-label': label }, ...options.map((o) => el('option', { value: o.id }, titleCase(o.label))));
     s.value = current;
     s.addEventListener('change', () => {
       const id = open(s.value);
@@ -237,10 +241,10 @@ function levelPickers(): HTMLElement[] {
     return s;
   };
   const kinds = picker('Kind of job', FREE_KINDS, kind, (k) => versionFor(k as FreeKind, storage));
-  tooltip(kinds, () => tip('Pick a job', ['The kind of road work to plan. Each job keeps its own plan.']));
-  const random = el('button', { class: 'btn edit-only', 'aria-label': 'Random job' }, '🎲');
+  tooltip(kinds, () => tip('Pick a Job', ['The kind of road work to plan. Each job keeps its own plan.']));
+  const random = el('button', { class: 'bar-btn icon-btn edit-only', 'aria-label': 'Random job' }, icon(DICE_ICON));
   random.addEventListener('click', () => location.assign(freeUrl(randomLevelId(freeId), location.pathname)));
-  tooltip(random, () => tip('Random job', ['Opens a random job. Your plan here is kept.']));
+  tooltip(random, () => tip('Random Job', ['Opens a random job. Your plan here is kept.']));
   const versions = versionsOf(kind);
   if (versions.length === 0) return [kinds, random];
   const version = picker('Version of the job', versions.map((v, i) => ({ id: v.id, label: `#${i + 1}: ${versionWords(v.spec)}` })), freeId, (id) => id);
@@ -248,88 +252,128 @@ function levelPickers(): HTMLElement[] {
   return [kinds, version, random];
 }
 
+/** Things you do with the whole plan, under one button in the top bar. */
+const menuBtn = el('button', { class: 'bar-btn', 'aria-expanded': 'false', 'aria-haspopup': 'true' }, 'Plan Menu');
+// The sandbox is only in free play: in a career it could be taken for part of the job.
+const planMenu = el('div', { class: 'paper plan-menu' }, saveBtn, openBtn, startOverBtn, ...(job ? [] : [sandboxLink]));
+planMenu.hidden = true;
+function toggleMenu(open: boolean): void {
+  planMenu.hidden = !open;
+  menuBtn.setAttribute('aria-expanded', String(open));
+  if (open) saveBtn.focus();
+}
+menuBtn.addEventListener('click', () => toggleMenu(planMenu.hidden));
+planMenu.addEventListener('click', () => toggleMenu(false));
+document.addEventListener('pointerdown', (e) => {
+  if (!planMenu.hidden && !(e.target as HTMLElement).closest('.menu-wrap')) toggleMenu(false);
+});
+
+/** What the job asks for, and in a career the equipment the plan needs. */
+const aboutBtn = el('button', { class: 'bar-btn edit-only' }, 'About This Job');
+aboutBtn.addEventListener('click', () => drawer.toggle('job'));
+
+/** Pause, speed and stop, in the top bar while a plan is tested. */
+const testControls = el('span', { class: 'test-controls play-only' });
+
 const topbar = el(
   'header',
   { id: 'topbar' },
-  panelBtn,
   jobsLink,
   // In free play the lists say which job it is; while a plan plays they are hidden and the name stands in.
-  el('strong', { class: `level-name${job ? '' : ' play-only'}`, title: job ? job.title : level.name }, job ? `${job.offer.route}: ${job.work}` : `Free play: ${level.name}`),
+  el('strong', { class: `level-name${job ? '' : ' play-only'}`, title: titleCase(job ? job.title : level.name) }, titleCase(job ? `${job.offer.route}: ${job.work}` : `Free play: ${level.name}`)),
   ...(job ? [] : levelPickers()),
-  bankEl,
-  el('span', { class: 'group edit-only' }, undoBtn, redoBtn),
-  el('span', { class: 'group edit-only' }, saveBtn, openBtn, startOverBtn),
+  aboutBtn,
+  testControls,
   el('span', { class: 'spacer' }),
-  playBtn,
-  skipPhaseBtn,
-  skipAllBtn,
-  stopBtn,
-  trafficBtn,
-  pauseBtn,
-  el('span', { class: 'group' }, ...speedBtns),
-  clock,
-  layoutBtn,
-  sandboxLink,
+  undoBtn,
+  redoBtn,
+  el('span', { class: 'menu-wrap edit-only' }, menuBtn, planMenu),
+  bankEl,
+);
+/** Opens the live traffic numbers. */
+const numbersBtn = el('button', { class: 'btn edit-only' }, 'Numbers');
+numbersBtn.addEventListener('click', () => drawer.toggle('traffic'));
+tooltip(numbersBtn, () => tip('Traffic Numbers', ['How many vehicles get through, how long the lines of cars are, and the delay per driver.']));
+const speedGroup = el('span', { class: 'group' }, ...speedBtns);
+
+/** Pause and speed are the same buttons in both places: on the road while planning, in the top bar while testing. */
+function placeControls(testing: boolean): void {
+  if (testing) testControls.append(pauseBtn, speedGroup, stopBtn);
+  else liveBar.append(trafficBtn, pauseBtn, speedGroup, clock, numbersBtn);
+}
+placeControls(false);
+
+// The tools, on a paper strip above the road: Look, and those of the step you are on.
+const toolStrip = el('nav', { id: 'tools', 'aria-label': 'Tools' });
+const toolBtns = new Map<ToolId, HTMLButtonElement>();
+for (const t of TOOLS) {
+  const info = TOOL_INFO[t];
+  const b = el('button', { class: 'tool-btn', 'aria-label': `${info.label} (${info.key})` }, icon(info.icon), el('span', { class: 'tool-label' }, info.label));
+  tooltip(b, () => toolTip(t));
+  b.addEventListener('click', () => setTool(t));
+  toolBtns.set(t, b);
+  toolStrip.append(b);
+}
+
+/** What to do with the selected tool, and its options, beside the tools. */
+const toolbar = el('div', { id: 'toolbar' });
+
+/** The steps of the job on a clipboard, with what the plan costs so far and the one button that always says what comes next. */
+const stepList = el('ol', { class: 'steps' });
+const costNow = el('div', { class: 'cost-now' });
+const nextBtn = el('button', { class: 'paper-btn main' });
+const handInBtn = el('button', { class: 'paper-btn' });
+const clipboard = el(
+  'section',
+  { class: 'clipboard edit-only', 'aria-label': 'To do' },
+  binderClip(),
+  el('div', { class: 'paper' }, el('h2', {}, 'To Do'), stepList, costNow, nextBtn, handInBtn),
 );
 
-// The tool strip down the left, grouped: looking, laying out the work, traffic control.
-const TOOL_GROUPS: ToolId[][] = [['look'], ['split', 'work'], ['lanes', 'cones', 'pave', 'signs']];
-const toolStrip = el('nav', { id: 'tools', class: 'edit-only', 'aria-label': 'Tools' });
-const toolBtns = new Map<ToolId, HTMLButtonElement>();
-TOOL_GROUPS.forEach((group, gi) => {
-  if (gi > 0) toolStrip.append(el('div', { class: 'tool-sep' }));
-  for (const t of group) {
-    const info = TOOL_INFO[t];
-    const b = el(
-      'button',
-      { class: 'tool-btn', 'aria-label': `${info.label} (${info.key})` },
-      icon(info.icon),
-      el('span', { class: 'tool-label' }, info.label),
-      el('kbd', {}, info.key),
-      el('span', { class: 'lock', 'aria-hidden': 'true' }, '🔒'),
-    );
-    tooltip(b, () => toolTip(t), 'right');
-    b.addEventListener('click', () => setTool(t));
-    toolBtns.set(t, b);
-    toolStrip.append(b);
-  }
-});
+/** The phases side by side, in the order they are built. */
+const phaseRow = el('section', { id: 'phases', class: 'edit-only', 'aria-label': 'Phases' });
+const testPanel = new TestPanel(skipPhaseBtn, skipAllBtn);
 
-/** The bar over the road with the selected tool's options. */
-const toolbar = el('div', { id: 'toolbar', class: 'edit-only' });
+// ---------- the details drawer ----------
 
-app.append(topbar, toolStrip, overviewWrap, toolbar, stage, panel);
+const phaseBox = el('div');
+const workBox = el('div');
+const costBox = el('div');
+const fixBox = el('div');
+/** Career jobs: what the plan needs against what you own. */
+const kitBox = el('div');
+/** The same list again, under the job's description. */
+const jobKitBox = el('div');
+const liveBox = el('div');
+
+const drawer = new Drawer(
+  {
+    phase: { title: () => `${store.phase.name} Details`, body: phaseBox },
+    work: { title: () => 'List of the Work', body: workBox },
+    costs: { title: () => 'Cost Details', body: costBox },
+    traffic: { title: () => `Live Traffic, ${store.phase.name}`, body: liveBox },
+    job: { title: () => 'About This Job', body: el('div', {}, el('p', { class: 'brief' }, level.brief), ...(job ? [section('Equipment', jobKitBox)] : [])) },
+    kit: { title: () => 'Equipment', body: kitBox },
+    fix: { title: () => 'Fix Before Testing', body: fixBox },
+  },
+  () => {
+    app.classList.toggle('with-drawer', drawer.current !== null);
+    aboutBtn.setAttribute('aria-expanded', String(drawer.current === 'job'));
+    numbersBtn.classList.toggle('active', drawer.current === 'traffic');
+  },
+);
+
+app.append(
+  topbar,
+  el('div', { id: 'strip', class: 'paper on-paper edit-only' }, toolStrip, toolbar),
+  el('section', { id: 'road', 'aria-label': 'The road' }, overviewWrap, stage, drawer.root),
+  el('div', { id: 'bottom' }, phaseRow, testPanel.root),
+  clipboard,
+  resultsHost,
+);
 
 const viewport = new Viewport(stage);
 const cam = viewport.cam;
-
-// ---------- phone / desktop layout ----------
-
-let layout: Layout = initialLayout(storage);
-const isPhone = (): boolean => layout === 'phone';
-/** Pick the wording for the layout in use. */
-const say = (desktop: string, phone: string): string => (isPhone() ? phone : desktop);
-
-function setLayout(l: Layout, remember: boolean): void {
-  layout = l;
-  if (remember) rememberLayout(storage, l);
-  document.body.classList.toggle('phone', l === 'phone');
-  layoutBtn.textContent = l === 'phone' ? 'Desktop view' : 'Phone view';
-  setPanelOpen(false);
-  lastStatus = '';
-  phoneBarKey = '';
-  renderToolOptions();
-}
-
-function setPanelOpen(open: boolean): void {
-  document.body.classList.toggle('panel-open', open);
-  panelBtn.classList.toggle('active', open);
-  panelBtn.setAttribute('aria-expanded', String(open));
-  panelBtn.textContent = open ? 'Close panel' : 'Panel';
-}
-
-layoutBtn.addEventListener('click', () => setLayout(isPhone() ? 'desktop' : 'phone', true));
-panelBtn.addEventListener('click', () => setPanelOpen(!document.body.classList.contains('panel-open')));
 
 const overview = new Overview(overviewCanvas);
 
@@ -343,7 +387,6 @@ function message(text: string): void {
 
 const editor = new Editor({ level, cfg, store, cam, net: () => net, message, locked: toolLock });
 viewport.tool = editor.pointer;
-viewport.onGestureStart = () => editor.cancelPress();
 
 // ---------- names ----------
 
@@ -360,62 +403,43 @@ function describe(t: Target | null): string {
   if (!t) return '';
   switch (t.kind) {
     case 'newSplit':
-      return `${say('Click', 'Tap')} to split the project at ${formatStation(t.s)}.`;
+      return `Click to split the project at ${formatStation(t.s)}.`;
     case 'split':
-      return `Split at ${formatStation(store.plan.splits[t.index])}: drag to move it, ${say('right-click or Delete', 'or tap Remove split')} to remove it.`;
+      return `Split at ${formatStation(store.plan.splits[t.index])}. Drag to move it, right-click to remove it.`;
     case 'zone': {
       const z = workZones(level, store.plan).find((w) => w.id === t.id);
       const item = z && level.workItems.find((w) => w.id === z.itemId);
       if (!z || !item) return '';
       const p = phaseOfZone(store.plan, z.id);
       const where = p < 0 ? 'not in any phase yet' : `in Phase ${p + 1}`;
-      const verb = say('click', 'tap');
-      const action = p === store.active ? `${verb} to take it out` : `${verb} to put it in Phase ${store.active + 1}`;
-      return `${item.label}, ${formatStation(z.rect.sMin)} to ${formatStation(z.rect.sMax)} (${fmtLen(z.length)}, ${plural(Math.ceil(z.length / item.ratePerDay), 'day')}): ${where}. ${action[0].toUpperCase()}${action.slice(1)}.`;
+      const action = p === store.active ? 'Click to take it out' : `Click to put it in Phase ${store.active + 1}`;
+      return `${item.label}, ${formatStation(z.rect.sMin)} to ${formatStation(z.rect.sMax)} (${fmtLen(z.length)}, ${plural(Math.ceil(z.length / item.ratePerDay), 'day')}): ${where}. ${action}.`;
     }
     case 'pin':
-      return say(
-        `Pin on the ${laneName(t.laneId)}: drag to shift the lane (Shift keeps the station), right-click to remove.`,
-        `Pin on the ${laneName(t.laneId)}: drag to shift the lane ("Keep station" holds it in place along the road).`,
-      );
+      return 'Drag the pin sideways to shift the lane. Right-click removes it.';
     case 'lane':
-      return `${say('Click', 'Tap')} to pin the ${laneName(t.laneId)} at ${formatStation(t.s)}, then drag to shift it.`;
+      return `Click to pin the ${laneName(t.laneId)}, then drag to shift it.`;
     case 'cone':
-      if (isPhone()) return t.end ? 'End of a cone line: drag to move it ("Straight" keeps it along the road).' : 'Cone line: drag to move it.';
-      return t.end ? 'Drag to move this end of the cone line (Shift keeps it along the road). Right-click removes the line.' : 'Drag to move this cone line. Right-click removes it.';
+      return t.end ? 'Drag to move this end of the line. Right-click removes the line.' : 'Drag to move this line. Right-click removes it.';
     case 'sign':
-      return say('Sign: click to select it (then Flip turns it around), drag to move it, right-click to remove it.', 'Sign: drag to move it. Flip (in the bar above) turns it around.');
+      return 'Click to select the sign, drag to move it, right-click to remove it.';
     case 'pave':
-      if (editor.paveMode === 'bay') return say('Emergency pull-off: drag to move it, right-click or Delete removes it.', 'Emergency pull-off: drag to move it.');
-      if (isPhone()) return t.corner !== null ? 'Corner of the paving: drag to move it.' : 'Temporary paving.';
+      if (editor.paveMode === 'bay') return 'Drag to move the pull-off. Right-click removes it.';
       return t.corner !== null
-        ? 'Drag to move this corner of the paving. Right-click removes the corner (or the patch, if it has only three).'
-        : 'Temporary paving. Click to select it (Delete removes it); right-click deletes the patch.';
+        ? 'Drag to move this corner. Right-click removes it.'
+        : 'Click to select this paving. Right-click removes it.';
   }
 }
 
-// ---------- panel ----------
-
-const phasesBox = el('div', { class: 'phases' });
-const activeBox = el('div');
-const workBox = el('div');
-const costBox = el('div');
-const lastCostBox = el('div');
-const liveTitle = el('h3', {}, 'Live traffic');
-const playBox = el('div', { class: 'play-progress' });
-const resultBox = el('div');
-/** Career jobs: what the plan needs against what you own. */
-const kitBox = el('div');
-const TAB_KEY = 'ui:tab';
-let panelTabs: Tabs | null = null;
+// ---------- live traffic numbers ----------
 
 /** The live traffic table: rows are built once and their numbers updated, so tooltips stay put. */
 const LIVE_ROWS: { label: string; tip: string[] }[] = [
-  { label: 'Flow out (5 min)', tip: ['Vehicles per hour leaving the far end of the work area, averaged over the last 5 minutes. If this is well below the traffic arriving, a queue is building.'] },
-  { label: 'Queue now', tip: ['How far back slow or stopped traffic reaches right now, measured from the start of the slowdown.'] },
-  { label: 'Longest queue', tip: ['The longest the queue has been since traffic started.'] },
-  { label: 'Avg delay', tip: ['Average extra time each driver has lost so far compared with driving at the speed limit.'] },
-  { label: 'Status', tip: ['GRIDLOCK means traffic has stopped getting through. A phase that gridlocks fails when the plan is played.'] },
+  { label: 'Getting Through', tip: ['Vehicles per hour leaving the far end of the work area, averaged over the last 5 minutes. If this is well below the traffic arriving, a queue is building.'] },
+  { label: 'Queue Now', tip: ['How far back slow or stopped traffic reaches right now, measured from the start of the slowdown.'] },
+  { label: 'Longest Queue', tip: ['The longest the queue has been since traffic started.'] },
+  { label: 'Average Delay', tip: ['Average extra time each driver has lost so far compared with driving at the speed limit.'] },
+  { label: 'Status', tip: ['GRIDLOCK means traffic has stopped getting through. A phase that gridlocks fails when you test the plan.'] },
 ];
 const liveCells = LIVE_ROWS.map(() => [el('td'), el('td')] as const);
 const liveOff = el('tr', {}, el('th', { colspan: '3' }, 'Traffic is off. Press Traffic (T) to run it.'));
@@ -426,7 +450,7 @@ const liveBody = el(
   liveOff,
 );
 
-/** A panel button. A `title` attribute becomes a styled tooltip. */
+/** A button on one of the papers. A `title` attribute becomes a styled tooltip. */
 function button(label: string, onClick: () => void, attrs: Record<string, string> = {}): HTMLButtonElement {
   const { title, ...rest } = attrs;
   const b = el('button', { class: 'btn', ...rest }, label);
@@ -443,7 +467,7 @@ function lockable(b: HTMLButtonElement, locked: boolean): HTMLButtonElement {
   if (locked) {
     b.classList.add('locked');
     b.setAttribute('aria-disabled', 'true');
-    b.prepend('🔒 ');
+    b.prepend(icon(LOCK_ICON));
   }
   return b;
 }
@@ -457,7 +481,7 @@ function seg<T extends string>(options: { value: T; label: string; tip: () => No
     'span',
     { class: 'seg', role: 'radiogroup' },
     ...options.map((o) => {
-      const b = el('button', { class: `btn${o.value === current ? ' active' : ''}${o.locked ? ' locked' : ''}`, role: 'radio', 'aria-checked': String(o.value === current) }, o.locked ? `🔒 ${o.label}` : o.label);
+      const b = el('button', { class: `btn${o.value === current ? ' active' : ''}${o.locked ? ' locked' : ''}`, role: 'radio', 'aria-checked': String(o.value === current) }, ...(o.locked ? [icon(LOCK_ICON)] : []), o.label);
       if (o.locked) b.setAttribute('aria-disabled', 'true');
       b.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -471,7 +495,7 @@ function seg<T extends string>(options: { value: T; label: string; tip: () => No
 
 /** A tooltip with a line saying what to buy added at the end. */
 function withLock(content: Node | string, lock: string): HTMLElement {
-  return el('div', {}, typeof content === 'string' ? el('p', {}, content) : content, el('p', { class: 'tip-lock' }, `🔒 ${lock}`));
+  return el('div', {}, typeof content === 'string' ? el('p', {}, content) : content, el('p', { class: 'tip-lock' }, icon(LOCK_ICON), lock));
 }
 
 function toolTip(t: ToolId): HTMLElement {
@@ -486,89 +510,28 @@ function refreshLocks(): void {
   toolBtns.forEach((b, t) => {
     const locked = toolLock(t) !== null;
     b.classList.toggle('locked', locked);
+    b.querySelector('.lock')?.remove();
+    if (locked) {
+      const lock = icon(LOCK_ICON);
+      lock.classList.add('lock');
+      b.append(lock);
+    }
     if (locked) b.setAttribute('aria-disabled', 'true');
     else b.removeAttribute('aria-disabled');
   });
   if (toolLock(editor.tool)) setTool('work');
 }
 
-function buildPanel(): void {
-  const addBtn = button(
-    '+ Add phase',
-    () =>
-      store.edit((plan) => {
-        store.active = addPhase(plan, store.active);
-      }),
-    { title: 'Add an empty phase after the selected one.' },
-  );
-  const dupBtn = button(
-    'Add with same traffic control',
-    () =>
-      store.edit((plan) => {
-        store.active = addPhase(plan, store.active, store.active);
-      }),
-    { title: 'Add a phase after this one that starts with the same lane shifts, cones, paving and signs.' },
-  );
-  const brief = el('details', { class: 'brief' }, el('summary', {}, 'About this job'), el('p', {}, level.brief));
-  brief.open = storage.get('ui:brief') !== 'closed';
-  brief.addEventListener('toggle', () => storage.set('ui:brief', brief.open ? 'open' : 'closed'));
-  const dirs = level.directionNames.map((n) => `${n.slice(0, 1)}B`);
-  const liveSection = el(
-    'section',
-    {},
-    liveTitle,
-    el('table', { class: 'readout' }, el('thead', {}, el('tr', {}, el('th'), ...dirs.map((d, i) => tooltip(el('th', {}, d), level.directionNames[i])))), liveBody),
-    el('p', { class: 'muted' }, 'Traffic at the busiest hour of the day, in the selected phase. Hover a row name to see what it means.'),
-  );
-
-  panelTabs = tabs(
-    [
-      {
-        id: 'phases',
-        label: 'Phases',
-        body: el('div', {}, brief, section('Result', resultBox), section('Phases', phasesBox, el('div', { class: 'row' }, addBtn, dupBtn)), ...(job ? [section('Equipment', kitBox)] : [])),
-        tip: () => tip('Phases', ['The job, your phases in the order they are built, and the last score.']),
-      },
-      {
-        id: 'phase',
-        label: 'Phase',
-        body: el('div', {}, activeBox),
-        tip: () => tip('Selected phase', ['Work hours, speed limit and a summary of the traffic control in the phase you are editing.']),
-      },
-      {
-        id: 'work',
-        label: 'Work',
-        body: el('div', {}, section('Work coverage', workBox)),
-        tip: () => tip('Work', ['Which phase each piece of work is in. Every piece must be in a phase to finish the project.']),
-      },
-      {
-        id: 'costs',
-        label: 'Costs',
-        body: el('div', {}, section('Cost before delay', costBox), section('Last play', lastCostBox)),
-        tip: () => tip('Costs', ['What the plan costs to build, and the full score from the last time you played it.']),
-      },
-      {
-        id: 'traffic',
-        label: 'Traffic',
-        body: el('div', {}, liveSection),
-        tip: () => tip('Traffic', ['Live numbers for the traffic running through the selected phase.']),
-      },
-    ],
-    storage.get(TAB_KEY) ?? 'phases',
-    (id) => storage.set(TAB_KEY, id),
-  );
-
-  const editOnly = (e: HTMLElement): HTMLElement => (e.classList.add('edit-only'), e);
-  const playOnly = (e: HTMLElement): HTMLElement => (e.classList.add('play-only'), e);
-  panel.append(
-    playOnly(
-      section(
-        'Playing the plan',
-        playBox,
-        el('p', { class: 'muted' }, 'Each phase is run at the busy and quiet times in its working hours. The first few minutes fill the road and are not measured.'),
-      ),
+/** The live numbers are built once and updated in place. */
+function buildLiveBox(): void {
+  liveBox.append(
+    el(
+      'table',
+      { class: 'readout' },
+      el('thead', {}, el('tr', {}, el('th'), ...level.directionNames.map((d) => el('th', {}, d)))),
+      liveBody,
     ),
-    editOnly(panelTabs.root),
+    el('p', { class: 'muted' }, 'This is the busiest hour of the day, in the phase you picked. Point at a name to see what it means.'),
   );
 }
 
@@ -583,46 +546,46 @@ async function openPlan(): Promise<void> {
   }
 }
 
-function refreshResultBox(): void {
-  const best = loadBest();
-  const parts: HTMLElement[] = [];
-  if (lastResult) {
-    const s = lastResult.score;
-    const current = lastResult.plan === JSON.stringify(store.plan);
-    const show = button('Show results', () => showResults(s, JSON.parse(lastResult!.plan), lastResult!.result));
-    parts.push(
-      el('div', { class: 'result-line' }, el('span', { class: `stars small${s.passed ? '' : ' none'}` }, starsText(s.stars)), ` ${fmtMoney(s.costs.total)}${s.passed ? '' : ' · failed'}`),
-      el('p', { class: 'muted' }, current ? 'From the last play of this plan.' : 'The plan has changed since it was played.'),
-      el('div', { class: 'row' }, show),
-    );
-  } else {
-    parts.push(el('p', { class: 'muted' }, 'Press Play plan to run every phase and see how it scores.'));
-  }
-  if (best) parts.push(el('p', { class: 'muted' }, `Best on this ${job ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`));
-  const pays = handInPays();
-  if (pays !== null) {
-    const b = button(`Hand in, get ${fmtMoney(pays)}`, handInJob);
-    parts.push(el('div', { class: 'row' }, tooltip(b, () => tip('Hand in the contract', ['Pays for your best play, even if you have changed the plan since.', 'The contract then leaves the job board and new ones come up.']))));
-  }
-  resultBox.replaceChildren(...parts);
-}
-
 // ---------- play ----------
 
-function startPlay(): void {
+/** The unfinished things the player chose to play with anyway, so the same warning does not come up twice. */
+let playedAnyway = '';
+
+/** Play, unless the plan breaks a rule. An unfinished plan gets a warning first (not when a link asked for the play). */
+function startPlay(warn = true): void {
+  if (document.querySelector('dialog[open]')) return;
   const problems = buildProblems();
   if (problems.length) {
-    message(`This plan can't be built yet. ${problems[0]}`);
-    panelTabs?.select('phases');
+    ask("This Plan Can't Be Built Yet", [el('ul', {}, ...problems.map((p) => el('li', {}, p)))], { label: 'Go Fix It', run: () => drawer.open('fix') });
+    return;
+  }
+  const gaps = playGaps(level, store.plan);
+  if (warn && gaps.length && gaps.join() !== playedAnyway) {
+    ask(
+      'This Plan Is Not Finished',
+      [el('ul', {}, ...gaps.map((g) => el('li', {}, g))), el('p', {}, 'If you test it now, it will probably fail or cost more.')],
+      { label: 'Keep Planning', run: doNext },
+      {
+        label: 'Test Anyway',
+        run: () => {
+          playedAnyway = gaps.join();
+          startPlay();
+        },
+      },
+    );
     return;
   }
   editor.cancelDrag();
   editor.hover = null;
   resultsHost.replaceChildren();
+  toastEl.classList.remove('show');
   const cached = baselineCache && baselineCache.revision === cfg.revision ? baselineCache.value : null;
   play = new PlayRun(level, store.plan, cfg, cached, (b) => (baselineCache = { revision: cfg.revision, value: b }));
   viewport.tool = null;
+  document.body.classList.remove('showing-results');
   document.body.classList.add('playing');
+  placeControls(true);
+  drawer.close();
   if (state.paused) togglePause();
   refreshPlay();
 }
@@ -632,7 +595,8 @@ function stopPlay(): void {
   play = null;
   resultsHost.replaceChildren();
   viewport.tool = editor.pointer;
-  document.body.classList.remove('playing');
+  document.body.classList.remove('playing', 'showing-results');
+  placeControls(false);
   refreshPanel();
 }
 
@@ -679,22 +643,20 @@ function showResults(score: PlanScore, plan: Plan, result?: PlayResult): void {
   resultsHost.replaceChildren(
     renderResults(level, plan, score, loadBest(), {
       back: stopPlay,
-      again: startPlay,
+      again: () => startPlay(false),
       ...(handInPays() !== null ? { handIn: handInJob } : {}),
-    }, result),
+    }, job && result ? { number: formNumber(job.offer), result } : undefined),
   );
+  resultsHost.scrollTop = 0;
+  document.body.classList.add('showing-results');
 }
 
 function refreshPlay(): void {
   if (!play) return;
-  renderPlayProgress(playBox, play);
+  testPanel.update(play);
   const done = play.stage === 'done';
-  bannerEl.textContent = bannerText(play);
-  bannerEl.hidden = done;
-  skipPhaseBtn.disabled = done || play.stage !== 'phase';
-  skipAllBtn.disabled = done;
-  stopBtn.textContent = done ? 'Back to planning' : '■ Stop';
-  clock.textContent = fmtClock(play.run.sim.t);
+  skipPhaseBtn.disabled = done || play.stage !== 'phase' || play.skipping !== null;
+  skipAllBtn.disabled = done || play.skipping === 'all';
 }
 
 skipPhaseBtn.addEventListener('click', () => {
@@ -705,9 +667,8 @@ skipAllBtn.addEventListener('click', () => {
   if (play && play.stage !== 'done') play.skipping = 'all';
 });
 stopBtn.addEventListener('click', stopPlay);
-playBtn.addEventListener('click', startPlay);
 
-/** Which phase the panel last showed, so a new phase drops the cone line selection. */
+/** Which phase was last on screen, so a new phase drops the cone line selection. */
 let shownActive = -1;
 
 function refreshPanel(): void {
@@ -720,20 +681,88 @@ function refreshPanel(): void {
   if (editor.selectedCone !== null && editor.selectedCone >= store.phase.control.cones.length) editor.selectedCone = null;
   if (editor.selectedSign !== null && editor.selectedSign >= (store.phase.control.signs?.length ?? 0)) editor.selectedSign = null;
   if (editor.selectedPave !== null && editor.selectedPave >= store.phase.control.paving.length) editor.selectedPave = null;
-  refreshResultBox();
+  refreshPhaseCards();
+  refreshCostNow();
+  refreshPhaseBox();
+  refreshWorkBox();
+  refreshCostBox();
   refreshKitBox();
-  refreshPhasesTab();
-  refreshPhaseTab();
-  refreshWorkTab();
-  refreshCostsTab();
+  refreshFixBox();
+  drawer.refresh();
   renderToolOptions();
-  liveTitle.textContent = `Live traffic: ${store.phase.name}`;
-  const cov = coverage(level, store.plan);
-  panelTabs?.badge('phase', `${store.active + 1}`);
-  panelTabs?.badge('work', cov.unassigned.length ? `${cov.unassigned.length} left` : '');
+  refreshSteps();
   undoBtn.disabled = !store.canUndo;
   redoBtn.disabled = !store.canRedo;
 }
+
+// ---------- the steps ----------
+
+function playedSoFar(): PlayedSoFar {
+  return {
+    problems: buildProblems().length,
+    last: lastResult ? { stars: lastResult.score.stars, current: lastResult.plan === JSON.stringify(store.plan) } : null,
+    best: loadBest()?.stars ?? 0,
+  };
+}
+
+function refreshSteps(): void {
+  const played = playedSoFar();
+  stepList.replaceChildren(
+    ...planSteps(level, store.plan, played).map((s) => {
+      const here = s.id === state.step;
+      const b = el('button', { class: `step${here ? ' here' : ''}`, 'aria-label': `${s.label}. ${s.detail}${s.done ? ', done' : ''}`, ...(here ? { 'aria-current': 'step' } : {}) }, checkBox(s.done), el('b', {}, s.label), el('span', {}, s.detail));
+      b.addEventListener('click', () => openStep(s.id));
+      return el('li', {}, tooltip(b, () => tip(s.label, [STEP_ABOUT[s.id]]), 'left'));
+    }),
+  );
+  nextBtn.textContent = nextAction(level, store.plan, played, state.step).label;
+  const pays = handInPays();
+  handInBtn.hidden = pays === null;
+  handInBtn.textContent = `Hand In, Get ${fmtMoney(pays ?? 0)}`;
+}
+
+const STEP_ABOUT: Record<StepId, string> = {
+  phases: 'Put every piece of work into a phase. The phases are built one after another.',
+  traffic: 'In each phase, guide traffic past the work with cones, signs and moved lanes. You can also split the road here, to build one stretch at a time.',
+  play: 'Run every phase with traffic, then score the whole plan.',
+  results: 'What the plan cost and how many stars it earned.',
+};
+
+/** Go to a step from the list. Any step can be opened at any time. */
+function openStep(id: StepId): void {
+  if (id === 'play') startPlay();
+  else if (id === 'results') {
+    if (lastResult) showResults(lastResult.score, JSON.parse(lastResult.plan) as Plan, lastResult.result);
+    else message('Test your plan first. Then the results show here.');
+  } else setTool(id === 'traffic' ? state.trafficTool : STEP_TOOLS[id][0]);
+}
+
+/** Show the middle of a piece of work on the road. */
+function showZone(zoneId: string): void {
+  const z = workZones(level, store.plan).find((w) => w.id === zoneId);
+  if (z) viewport.centerOn(net.centerline.toWorld((z.rect.sMin + z.rect.sMax) / 2, 0));
+}
+
+/** The main button: go to whatever the plan needs next. */
+function doNext(): void {
+  const a = nextAction(level, store.plan, playedSoFar(), state.step);
+  if (a.kind === 'place') {
+    setTool('work');
+    showZone(a.zone);
+    message(`Click the outlined work to put it in ${store.phase.name}.`);
+  } else if (a.kind === 'traffic') {
+    store.setActive(a.phase);
+    setTool(toolLock(state.trafficTool) ? 'cones' : state.trafficTool);
+    showZone(store.phase.workZoneIds[0]);
+    message(`Guide traffic past the work in ${store.phase.name}.`);
+  } else if (a.kind === 'fix') drawer.open('fix');
+  else openStep(a.kind === 'results' ? 'results' : 'play');
+}
+
+nextBtn.addEventListener('click', doNext);
+handInBtn.addEventListener('click', handInJob);
+tooltip(nextBtn, () => tip('What to Do Next', ['Takes you to the next thing this plan needs. Once the plan is ready, this tests it.']), 'left');
+tooltip(handInBtn, () => tip('Hand In the Contract', ['Pays for your best result, even if you have changed the plan since.', 'The contract then leaves the job board and new ones come up.']), 'left');
 
 // ---------- equipment (career jobs) ----------
 
@@ -747,119 +776,150 @@ function refreshKitBox(): void {
     const k = KIT[id];
     const u = use[id];
     const ok = u.n <= owned[id];
-    const fmt = (n: number): string => (k.kind === 'machine' ? (n > 0 ? 'yes' : 'no') : n.toLocaleString());
+    const fmt = (n: number): string => (k.kind === 'machine' ? (n > 0 ? 'Yes' : 'No') : n.toLocaleString());
     const phaseName = store.plan.phases[u.phase]?.name ?? '';
     const why = k.kind === 'machine' ? `${phaseName} needs it, for ${k.unlocks}.` : `${phaseName} uses the most: ${u.n.toLocaleString()}.`;
     return el(
       'tr',
       {},
-      tooltip(el('th', {}, k.label), () => tip(k.label, [k.help, why, `You own ${fmt(owned[id])}.`, ok ? '' : 'Buy more in the yard, or change the plan.'].filter(Boolean)), 'left'),
+      tooltip(el('th', {}, titleCase(k.label)), () => tip(titleCase(k.label), [k.help, why, `You own ${fmt(owned[id])}.`, ok ? '' : 'Buy more in the yard, or change the plan.'].filter(Boolean)), 'left'),
       el('td', { class: ok ? 'good' : 'bad' }, fmt(u.n)),
       el('td', { class: ok ? 'good' : 'bad' }, fmt(owned[id])),
     );
   });
-  kitBox.replaceChildren(
+  const parts = (): HTMLElement[] => [
     items.length
-      ? el('table', { class: 'readout kit' }, el('thead', {}, el('tr', {}, el('th'), el('th', {}, 'Needs'), el('th', {}, 'You own'))), el('tbody', {}, ...rows))
+      ? el('table', { class: 'readout kit' }, el('thead', {}, el('tr', {}, el('th'), el('th', {}, 'Needs'), el('th', {}, 'You Own'))), el('tbody', {}, ...rows))
       : el('p', { class: 'muted' }, 'Nothing yet. Equipment is counted in the phases that have work.'),
-    el('p', { class: 'muted' }, 'Equipment moves from phase to phase, so each number is the most any one phase uses. You can draw with more than you own, but you need all of it to play.'),
-    el('div', { class: 'row' }, tooltip(el('a', { class: 'btn', href: yardUrl }, 'Go to the yard'), () => tip('Yard', ['Buy and sell equipment. Your plan is saved.']))),
-  );
+    el('p', { class: 'muted' }, 'Equipment moves from phase to phase, so each number is the most any one phase uses. You can draw with more than you own, but you need all of it to test the plan.'),
+    yardButton(),
+  ];
+  kitBox.replaceChildren(...parts());
+  jobKitBox.replaceChildren(...parts());
 }
 
-/** Short names for the count bars above the road. */
-const COUNT_SHORT: Partial<Record<KitItemId, string>> = { cone: 'Cones', drum: 'Drums', barrier: 'Barrier', warningSign: 'Warning', arrowBoard: 'Arrow boards', speedSign: 'Speed' };
+const yardButton = (): HTMLElement => el('div', { class: 'row' }, tooltip(el('a', { class: 'btn', href: yardUrl }, 'Go to the Yard'), () => tip('Yard', ['Buy and sell equipment. Your plan is saved.'])));
 
-/** "This phase: Cones 324 / 150 · ...": what the selected phase uses against what you own (career jobs only). */
-function countBar(items: KitItemId[]): Node[] {
+/**
+ * "34 of 150 Cones": the selected phase against what you own (career jobs only). Opens the equipment list.
+ * Leaves out what the phase doesn't use, except `always`. With `only`, shows just that and what there is too much of.
+ */
+function countWords(items: KitItemId[], always: KitItemId, only = false): Node[] {
   if (!career) return [];
   const owned = career.owned;
   const use = phaseKit(level, store.phase);
-  const out: Node[] = [el('span', { class: 'tb-sep' }), el('span', { class: 'muted' }, 'This phase:')];
-  for (const id of items) {
-    const over = use[id] > owned[id];
-    const k = KIT[id];
-    out.push(
-      tooltip(el('span', { class: `count${over ? ' bad' : ''}` }, `${COUNT_SHORT[id] ?? k.label} ${use[id].toLocaleString()} / ${owned[id].toLocaleString()}`), () =>
-        tip(k.label, [
+  return items
+    .filter((id) => id === always || (only ? use[id] > owned[id] : use[id] > 0))
+    .map((id) => {
+      const over = use[id] > owned[id];
+      const k = KIT[id];
+      const b = el('button', { class: `text-btn count${over ? ' bad' : ''}` }, `${over ? '✗ ' : ''}${use[id].toLocaleString()} of ${owned[id].toLocaleString()} ${titleCase(k.many)}`, ...(over ? [el('span', { class: 'wide-only' }, ', Too Many')] : []));
+      b.addEventListener('click', () => drawer.toggle('kit'));
+      return tooltip(b, () =>
+        tip(titleCase(k.label), [
           `${store.phase.name} uses ${use[id].toLocaleString()}. You own ${owned[id].toLocaleString()}.`,
           k.spacing ? `A line uses one every ${Math.round(mToFt(k.spacing))} ft.` : '',
-          over ? 'You need to own enough before you can play. Buy more in the yard, or use fewer.' : 'Every phase can use all of your equipment.',
+          over ? 'You need to own enough before you can test the plan. Buy more in the yard, or use fewer.' : 'Every phase can use all of your equipment.',
+          'Click for the equipment list.',
         ].filter(Boolean)),
-      ),
-    );
-  }
-  return out;
+      );
+    });
 }
 
-// ---------- Phases tab ----------
+// ---------- phase cards ----------
 
+/** Everything about a phase, for pointing at its card: the card itself only has room for the main things. */
 function phaseTip(i: number): HTMLElement {
   const plan = store.plan;
   const p = plan.phases[i];
-  const days = phaseDays(level, plan, i);
   const shift = SHIFTS[shiftOf(p)];
-  const c = p.control;
+  const fact = (name: string, value: string): HTMLElement => el('tr', {}, el('th', {}, name), el('td', {}, value));
   return tip(p.name, [
-    i === store.active ? 'This is the phase you are editing.' : 'Click to edit this phase.',
-    [
-      `${plural(p.workZoneIds.length, 'work zone')}, ${days ? plural(days, 'working day') : 'no work yet'}.`,
-      `${shift.label}${shift.crew !== 1 ? `: crews get ${Math.round(shift.crew * 100)}% of a normal day's work done` : ''}.`,
-      `${plural(c.lanes.length, 'shifted lane')}, ${plural(c.cones.length, 'cone line')}, ${plural(c.paving.length, 'paving patch', 'paving patches')}, ${plural(c.signs?.length ?? 0, 'sign')}.`,
-    ],
-    'Different kinds of work go on at the same time, so a phase lasts as long as its slowest piece.',
-  ]);
+    el(
+      'table',
+      { class: 'facts' },
+      el(
+        'tbody',
+        {},
+        fact('Work', workWords(level, plan, i) || 'None Yet'),
+        fact('Takes', plural(phaseDays(level, plan, i), 'Working Day')),
+        fact('Work Hours', SHIFT_SHORT[shiftOf(p)]),
+        fact('Speed Limit', `${p.control.speedLimitMph ?? Math.round(msToMph(level.speedLimit))} mph`),
+        fact('Traffic Control', controlWords(p) || 'None Yet'),
+      ),
+    ),
+    shift.crew !== 1 ? `Crews get ${Math.round(shift.crew * 100)}% of a normal day's work done.` : '',
+    `${i === store.active ? 'You are working on this phase.' : 'Click to work on this phase.'} "More Details" changes it.`,
+  ], `${i + 1}`);
 }
 
-function refreshPhasesTab(): void {
+/** Which phase was last scrolled into view. */
+let cardInView = -1;
+
+function refreshPhaseCards(): void {
   const plan = store.plan;
-  phasesBox.replaceChildren(
-    ...plan.phases.map((p, i) => {
-      const days = phaseDays(level, plan, i);
-      const ctrl = p.control;
-      const bits = [plural(p.workZoneIds.length, 'work zone'), days ? plural(days, 'day') : 'no work yet'];
-      if (shiftOf(p) !== 'day') bits.push(shiftOf(p) === 'night' ? 'nights' : 'round the clock');
-      if (ctrl.paving.length) bits.push(plural(ctrl.paving.length, 'paving patch', 'paving patches'));
-      const info = tooltip(el('span', { class: 'grow' }, el('b', {}, p.name), el('br'), el('span', { class: 'muted' }, bits.join(' · '))), () => phaseTip(i), 'left');
-      const row = el(
-        'div',
-        { class: `phase-row${i === store.active ? ' active' : ''}`, role: 'button', tabindex: '0' },
-        el('span', { class: 'swatch', style: `background:${phaseColor(i)}` }),
-        info,
-        button('▲', () => store.edit((pl) => (movePhase(pl, i, i - 1), (store.active = i - 1))), { title: 'Build this phase earlier.', ...(i === 0 ? { disabled: '' } : {}) }),
-        button('▼', () => store.edit((pl) => (movePhase(pl, i, i + 1), (store.active = i + 1))), { title: 'Build this phase later.', ...(i === plan.phases.length - 1 ? { disabled: '' } : {}) }),
-        button(
-          '✕',
-          () =>
-            store.edit((pl) => {
-              if (removePhase(pl, i)) store.active = Math.min(store.active > i ? store.active - 1 : store.active, pl.phases.length - 1);
-            }),
-          { title: 'Delete this phase. Its work goes back to having no phase.', ...(plan.phases.length === 1 ? { disabled: '' } : {}) },
-        ),
-      );
-      row.addEventListener('click', () => store.setActive(i));
-      row.addEventListener('keydown', (e) => e.key === 'Enter' && store.setActive(i));
-      return row;
-    }),
-    ...buildProblemsBox(),
-  );
+  const scrolled = phaseRow.scrollLeft;
+  const cards = plan.phases.map((p, i) => {
+    const active = i === store.active;
+    const days = phaseDays(level, plan, i);
+    const shift = shiftOf(p);
+    const takes = !days ? '' : `${plural(days, shift === 'night' ? 'Night' : 'Day')}${shift === 'allDay' ? ', 24 h' : ''}`;
+    const pick = el('button', { class: 'phase-pick', ...(active ? { 'aria-current': 'true' } : {}) }, el('span', { class: 'swatch', style: `background:${phaseBackground(i)}` }), el('b', {}, p.name), el('span', { class: 'typed' }, takes));
+    const details = el('button', { class: 'text-btn', 'aria-label': `${p.name} details` }, 'More Details');
+    details.addEventListener('click', () => {
+      if (active) return drawer.toggle('phase');
+      store.setActive(i);
+      drawer.open('phase');
+    });
+    const card = el(
+      'article',
+      { class: `phase-card paper${active ? ' active' : ' yellow'}` },
+      pick,
+      el('div', { class: 'phase-work' }, el('span', {}, workWords(level, plan, i) || 'No Work Yet'), details),
+    );
+    card.addEventListener('click', (e) => {
+      if (e.target !== details) store.setActive(i);
+    });
+    return tooltip(card, () => phaseTip(i), 'above');
+  });
+  const add = el('button', { class: 'add-phase' }, '+ Add a Phase');
+  add.addEventListener('click', () => {
+    store.edit((pl) => {
+      store.active = addPhase(pl, store.active);
+    });
+    // An empty phase needs work first.
+    setTool('work');
+  });
+  tooltip(add, () => tip('Add a Phase', [`Adds an empty phase after ${store.phase.name}.`, 'To start from the same traffic control, open the details of a phase instead.']), 'above');
+  phaseRow.replaceChildren(...cards, add);
+  phaseRow.scrollLeft = scrolled;
+  if (cardInView !== store.active) {
+    cardInView = store.active;
+    const card = cards[store.active];
+    const left = card.offsetLeft;
+    if (left < phaseRow.scrollLeft + 12) phaseRow.scrollLeft = left - 12;
+    else if (left + card.offsetWidth > phaseRow.scrollLeft + phaseRow.clientWidth - 12) phaseRow.scrollLeft = left + card.offsetWidth - phaseRow.clientWidth + 12;
+  }
 }
 
 /** Everything that stops the plan being played: shifts too sharp to build, fast opposing lanes with no barrier between, work out of order, and in a career job, equipment you don't own. */
 const buildProblems = (): string[] => [...ruleProblems(level, store.plan, playablePhaseIndexes()), ...kitProblemsNow()];
 
-/** Things that stop the plan being built at all, listed under the phases. Play is refused while there are any. */
-function buildProblemsBox(): HTMLElement[] {
+/** The list of those, kept up to date while they are being fixed. */
+function refreshFixBox(): void {
   const problems = buildProblems();
-  if (!problems.length) return [];
-  return [el('div', { class: 'build-problems' }, el('b', {}, 'Can\'t be built yet'), el('ul', {}, ...problems.map((p) => el('li', {}, p))))];
+  fixBox.replaceChildren(
+    ...(problems.length
+      ? [el('p', {}, 'You can test the plan once these are fixed. The list gets shorter as you go.'), el('ul', { class: 'fix-list' }, ...problems.map((p) => el('li', {}, p))), ...(kitProblemsNow().length ? [yardButton()] : [])]
+      : [el('p', { class: 'ok' }, 'Nothing left to fix.')]),
+  );
 }
 
 const playablePhaseIndexes = (): number[] => store.plan.phases.flatMap((p, i) => (p.workZoneIds.length > 0 ? [i] : []));
 
-// ---------- Phase tab ----------
+// ---------- phase details ----------
 
-const SHIFT_SHORT: Record<ShiftKind, string> = { day: 'Day', night: 'Night', allDay: 'Round the clock' };
+const SHIFT_SHORT: Record<ShiftKind, string> = { day: 'Day', night: 'Night', allDay: '24 Hours' };
 
 function shiftTip(k: ShiftKind): HTMLElement {
   const s = SHIFTS[k];
@@ -876,8 +936,8 @@ function shiftTip(k: ShiftKind): HTMLElement {
 
 /** When this phase's crew works: nights avoid the traffic but cost more and go slower. */
 function shiftRow(): HTMLElement {
-  const label = tooltip(el('span', { class: 'setting-name' }, 'Work hours'), () =>
-    tip('Work hours', ['When the crew works. Hover a choice for details.']),
+  const label = tooltip(el('span', { class: 'setting-name' }, 'Work Hours'), () =>
+    tip('Work Hours', ['When the crew works. Point at a choice for details.']),
   );
   return el(
     'div',
@@ -910,13 +970,13 @@ function speedLimitRow(): HTMLElement {
     });
   });
   const speedTip = (): HTMLElement =>
-    tip('Work-zone speed limit', [
+    tip('Speed Limit', [
       'The speed limit posted over the work in this phase.',
       ['Slower traffic brakes hard less often and is less dangerous to workers.', 'It also adds to the delay cost.'],
       'A reduced speed sign (Signs tool) starts the lower limit ahead of the work.',
     ]);
   tooltip(select, speedTip);
-  return el('div', { class: 'setting' }, tooltip(el('span', { class: 'setting-name' }, 'Speed limit'), speedTip), select);
+  return el('div', { class: 'setting' }, tooltip(el('span', { class: 'setting-name' }, 'Speed Limit'), speedTip), select);
 }
 
 /** One line of the phase summary, with a button that picks the tool that edits it. */
@@ -931,69 +991,49 @@ function summaryRow(label: string, value: string, tool: ToolId, extra: HTMLEleme
   return el('div', { class: 'summary-row' }, el('span', { class: 'muted' }, label), el('span', { class: 'grow' }, value), ...(extra ? [extra] : []), go);
 }
 
-function refreshPhaseTab(): void {
+function refreshPhaseBox(): void {
   const ctrl = store.phase.control;
-  const prev = store.active - 1;
-  const days = phaseDays(level, store.plan, store.active);
+  const i = store.active;
+  const last = store.plan.phases.length - 1;
   const lineFeet = ctrl.cones.reduce((sum, c) => sum + mToFt(Math.hypot(c.b.s - c.a.s, c.b.d - c.a.d)), 0);
   const byDevice = DEVICE_KINDS.map((k) => [k, ctrl.cones.filter((c) => deviceOf(c) === k).length] as const).filter(([, n]) => n > 0);
   const signs = ctrl.signs ?? [];
   const bySign = SIGN_KINDS.map((k) => [k, signs.filter((s) => s.kind === k).length] as const).filter(([, n]) => n > 0);
-  activeBox.replaceChildren(
-    el(
-      'div',
-      { class: 'phase-head' },
-      el('span', { class: 'swatch', style: `background:${phaseColor(store.active)}` }),
-      el('b', {}, store.phase.name),
-      el('span', { class: 'muted' }, ` · ${plural(store.phase.workZoneIds.length, 'work zone')} · ${days ? plural(days, 'working day') : 'no work yet'}`),
-    ),
-    el(
-      'div',
-      { class: 'row' },
-      ...(prev >= 0
-        ? [button(`Copy from Phase ${prev + 1}`, () => store.edit((pl) => copyControl(pl, prev, store.active)), { title: `Replace this phase's lane shifts, cones, paving and signs with a copy of Phase ${prev + 1}'s.` })]
-        : []),
-      button(
-        'Clear traffic control',
-        () =>
-          store.edit(() => {
-            store.phase.control = { lanes: [], cones: [], paving: [] };
-          }),
-        { title: 'Remove every lane shift, cone line, paving patch and sign from this phase. Undo brings them back.' },
-      ),
-    ),
-    section('Settings', shiftRow(), speedLimitRow()),
+  phaseBox.replaceChildren(
+    el('p', { class: 'typed' }, workWords(level, store.plan, i) || 'No Work Yet'),
+    shiftRow(),
+    speedLimitRow(),
     section(
-      'Traffic control',
+      'Traffic Control',
       summaryRow(
         'Lanes',
-        ctrl.lanes.length ? ctrl.lanes.map((l) => laneName(l.laneId)).join(', ') : 'none shifted',
+        ctrl.lanes.length ? titleCase(ctrl.lanes.map((l) => laneName(l.laneId)).join(', ')) : 'None Moved',
         'lanes',
         // Without the line truck the Lanes tool is locked, so offer another way to undo shifts (from a plan file, say).
         toolLock('lanes') && ctrl.lanes.length
-          ? button('Put back', () => store.edit(() => (store.phase.control.lanes = [])), { title: 'Put every lane back where it normally is, in this phase. Shifting lanes needs a line painting truck.' })
+          ? button('Put Back', () => store.edit(() => (store.phase.control.lanes = [])), { title: 'Put every lane back where it normally is, in this phase. Shifting lanes needs a line painting truck.' })
           : null,
       ),
       summaryRow(
         'Lines',
-        ctrl.cones.length ? `${plural(ctrl.cones.length, 'line')}, ${Math.round(lineFeet).toLocaleString()} ft (${byDevice.map(([k, n]) => plural(n, k)).join(', ')})` : 'none',
+        ctrl.cones.length ? `${byDevice.map(([k, n]) => plural(n, `${titleCase(k)} Line`)).join(', ')}, ${Math.round(lineFeet).toLocaleString()} ft` : 'None',
         'cones',
       ),
       summaryRow(
         'Paving',
-        ctrl.paving.some((pp) => !pp.bay) ? plural(ctrl.paving.filter((pp) => !pp.bay).length, 'patch', 'patches') : 'none',
+        ctrl.paving.some((pp) => !pp.bay) ? plural(ctrl.paving.filter((pp) => !pp.bay).length, 'Patch', 'Patches') : 'None',
         'pave',
         toolLock('pave') && ctrl.paving.length
           ? button('Remove', () => store.edit(() => (store.phase.control.paving = [])), { title: 'Remove all temporary paving and pull-offs from this phase. Paving needs a paving machine.' })
           : null,
       ),
       summaryRow(
-        'Pull-offs',
-        `${ctrl.paving.filter((pp) => pp.bay).length || 'none'} built. Breakdowns off the road: ${refugeWords()}`,
+        'Pull-Offs',
+        `${ctrl.paving.filter((pp) => pp.bay).length || 'None'}`,
         'pave',
         lockable(
           button(
-            'Add pull-off',
+            'Add Pull-Off',
             () => {
               setTool('pave');
               if (editor.tool === 'pave') setPaveMode('bay');
@@ -1003,85 +1043,143 @@ function refreshPhaseTab(): void {
           toolLock('pave') !== null,
         ),
       ),
-      summaryRow('Signs', signs.length ? bySign.map(([k, n]) => plural(n, SIGN_WORD[k])).join(', ') : 'none', 'signs'),
+      summaryRow('Signs', signs.length ? bySign.map(([k, n]) => plural(n, titleCase(SIGN_WORD[k]))).join(', ') : 'None', 'signs'),
+      tooltip(el('p', { class: 'muted' }, `Breakdowns that get off the road: ${refugeWords()}.`), pullOffTip, 'left'),
+      el(
+        'div',
+        { class: 'row' },
+        ...(i > 0 ? [button(`Copy From Phase ${i}`, () => store.edit((pl) => copyControl(pl, i - 1, i)), { title: `Replace this phase's moved lanes, cones, paving and signs with a copy of Phase ${i}'s.` })] : []),
+        button(
+          'Clear It All',
+          () =>
+            store.edit(() => {
+              store.phase.control = { lanes: [], cones: [], paving: [] };
+            }),
+          { title: 'Remove every moved lane, cone line, paving patch and sign from this phase, and its speed limit. Undo brings them back.' },
+        ),
+      ),
+    ),
+    section(
+      'This Phase',
+      el(
+        'div',
+        { class: 'row' },
+        button('Build It Earlier', () => store.edit((pl) => (movePhase(pl, i, i - 1), (store.active = i - 1))), { title: 'Swap places with the phase before it.', ...(i === 0 ? { disabled: '' } : {}) }),
+        button('Build It Later', () => store.edit((pl) => (movePhase(pl, i, i + 1), (store.active = i + 1))), { title: 'Swap places with the phase after it.', ...(i === last ? { disabled: '' } : {}) }),
+        button(
+          'Add a Phase Like This',
+          () =>
+            store.edit((pl) => {
+              store.active = addPhase(pl, i, i);
+            }),
+          { title: 'Add a phase after this one that starts with the same moved lanes, cones, paving and signs.' },
+        ),
+        button(
+          'Delete This Phase',
+          () =>
+            store.edit((pl) => {
+              if (removePhase(pl, i)) store.active = Math.min(i, pl.phases.length - 1);
+            }),
+          { title: 'Its work goes back to having no phase. Undo brings it back.', ...(last === 0 ? { disabled: '' } : {}) },
+        ),
+      ),
     ),
   );
 }
 
-// ---------- Work tab ----------
+// ---------- list of the work ----------
 
-function refreshWorkTab(): void {
+function refreshWorkBox(): void {
   const plan = store.plan;
   const segs = planSegments(level, plan);
   const cov = coverage(level, plan);
   workBox.replaceChildren(
-    el('p', { class: cov.unassigned.length ? 'warn' : 'ok' }, cov.unassigned.length ? `${cov.assigned} of ${cov.total} work zones are in a phase.` : `All ${cov.total} work zones are in a phase.`),
-    ...level.workItems.map((item, ii) =>
+    el('p', { class: cov.unassigned.length ? 'warn' : 'ok' }, cov.unassigned.length ? `${cov.assigned} of ${plural(cov.total, 'piece')} of work ${cov.assigned === 1 ? 'is' : 'are'} in a phase.` : cov.total === 1 ? 'The work is in a phase.' : `All ${cov.total} pieces of work are in a phase.`),
+    ...level.workItems.map((item) =>
       el(
         'div',
         { class: 'work-row' },
-        el('span', { class: 'swatch', style: `border:1.5px dashed ${workItemColor(ii)}` }),
-        tooltip(el('span', { class: 'grow' }, item.label), () => tip(item.label, [`A day crew finishes about ${fmtLen(item.ratePerDay)} of this a day.`]), 'left'),
+        tooltip(el('span', { class: 'grow' }, titleCase(item.label)), () => tip(titleCase(item.label), [`A day crew finishes about ${fmtLen(item.ratePerDay)} of this a day.`]), 'left'),
         el(
           'span',
           { class: 'chips' },
           ...segs.map((_, si) => {
             const id = workZoneId(item.id, si);
             const p = phaseOfZone(plan, id);
-            const chip = el('button', { class: 'chip', style: p >= 0 ? `background:${phaseColor(p)}` : '' }, p >= 0 ? `${p + 1}` : '–');
+            const chip = el('button', { class: 'chip' }, ...(p >= 0 ? [el('span', { class: 'swatch', style: `background:${phaseBackground(p)}` }), `Phase ${p + 1}`] : ['No Phase']));
             chip.addEventListener('click', () => store.edit((pl) => assignZone(pl, id, p === store.active ? null : store.active)));
             return tooltip(chip, () =>
-              tip(`${item.label}, segment ${si + 1}`, [p < 0 ? 'Not in a phase yet.' : `In Phase ${p + 1}.`, p === store.active ? 'Click to take it out of this phase.' : `Click to put it in Phase ${store.active + 1}.`]),
+              tip(segs.length > 1 ? `${titleCase(item.label)}, Stretch ${si + 1}` : titleCase(item.label), [p < 0 ? 'Not in a phase yet.' : `In Phase ${p + 1}.`, p === store.active ? 'Click to take it out of this phase.' : `Click to put it in Phase ${store.active + 1}.`]),
             );
           }),
         ),
       ),
     ),
-    el('p', { class: 'muted' }, `${plural(segs.length, 'segment')}. Click a segment to put it in the selected phase or take it out. The Work tool does the same on the road.`),
+    el('p', { class: 'muted' }, `Click a button to put that work in ${store.phase.name}, or to take it out. Clicking the work on the road does the same.${segs.length > 1 ? ' Each button is one stretch of road, in order.' : ''}`),
   );
 }
 
-// ---------- Costs tab ----------
+// ---------- costs ----------
 
-function refreshCostsTab(): void {
+/** The cost so far on the clipboard, against the most each number of stars allows. */
+function refreshCostNow(): void {
+  const { setup, paving, devices, signs, lines } = fixedCosts(level, store.plan);
+  const total = setup + paving + devices + signs + lines;
+  const details = el('button', { class: 'text-btn' }, 'More Details');
+  details.addEventListener('click', () => drawer.toggle('costs'));
+  const limits = el(
+    'ul',
+    {},
+    ...[3, 2, 1].map((stars) => {
+      const max = level.scoring.starCosts[stars - 1];
+      const missed = total > max;
+      return el('li', { class: `typed${missed ? ' missed' : ''}`, 'aria-label': `${plural(stars, 'star')}: under ${fmtMoney(max)}${missed ? ', but the plan is already over' : ''}` }, el('span', {}, starsText(stars)), ` ${missed ? 'Over' : 'Under'} ${fmtMoney(max)}`);
+    }),
+  );
+  tooltip(limits, () => tip('Star Limits', ['The most the whole job can cost for each number of stars.', 'Driver delay, safety and breakdowns are added to the cost when you test the plan.']), 'left');
+  costNow.replaceChildren(el('div', { class: 'cost-title' }, el('b', {}, 'Cost Before Delay'), details), el('div', { class: 'cost-total typed' }, fmtMoney(total)), limits);
+}
+
+function refreshCostBox(): void {
   const plan = store.plan;
   const fixed = fixedCosts(level, plan);
   const tips = costTips(level);
   const totalDays = plan.phases.reduce((sum, _, i) => sum + phaseDays(level, plan, i), 0);
   const sqft = Math.round(pavingArea(level, plan) * 10.7639);
   const row = (label: string, value: string, t: () => HTMLElement): HTMLElement => el('tr', {}, tooltip(el('th', {}, label), t, 'left'), el('td', {}, value));
-  costBox.replaceChildren(
-    el(
+  const table = el(
       'table',
       { class: 'facts' },
       el(
         'tbody',
         {},
-        row('Phase setup', `${fmtMoney(fixed.setup)} (${plural(fixed.phasesWithWork, 'phase')})`, tips.setup.tip),
-        row('Signs and boards', fmtMoney(fixed.signs), tips.signs.tip),
-        row('Drums and barriers', fmtMoney(fixed.devices), tips.devices.tip),
-        row('Temporary paving', `${fmtMoney(fixed.paving)} (${sqft.toLocaleString()} sq ft)`, tips.paving.tip),
-        row('Line painting', `${fmtMoney(fixed.lines)} (${Math.round(mToFt(lineMoveLength(level, plan))).toLocaleString()} ft of line)`, tips.lines.tip),
-        row('Construction time', plural(totalDays, 'working day'), () =>
-          tip('Construction time', ['The working days of all phases added up. Delay is charged for each one.']),
+        row('Phase Setup', `${fmtMoney(fixed.setup)} (${plural(fixed.phasesWithWork, 'phase')})`, tips.setup.tip),
+        row('Signs and Boards', fmtMoney(fixed.signs), tips.signs.tip),
+        row('Drums and Barriers', fmtMoney(fixed.devices), tips.devices.tip),
+        row('Temporary Paving', `${fmtMoney(fixed.paving)} (${sqft.toLocaleString()} sq ft)`, tips.paving.tip),
+        row('Line Painting', `${fmtMoney(fixed.lines)} (${Math.round(mToFt(lineMoveLength(level, plan))).toLocaleString()} ft of line)`, tips.lines.tip),
+        row('Construction Time', plural(totalDays, 'working day'), () =>
+          tip('Construction Time', ['The working days of all phases added up. Delay is charged for each one.']),
         ),
       ),
-    ),
-    el('p', { class: 'muted' }, 'Delay, safety and breakdowns are worked out when you play the plan.'),
-  );
-  if (lastResult) {
-    const current = lastResult.plan === JSON.stringify(plan);
-    lastCostBox.replaceChildren(
-      costTable(level, lastResult.score.costs, true),
-      el('p', { class: 'muted' }, current ? 'From the last play of this plan.' : 'The plan has changed since it was played.'),
     );
-  } else lastCostBox.replaceChildren(el('p', { class: 'muted' }, 'Press Play plan to see the full cost, including delay, safety and breakdowns.'));
+  const best = loadBest();
+  const bestLine = best ? [el('p', {}, `Best on this ${job ? 'job' : 'level'}: ${starsText(best.stars)} ${fmtMoney(best.total)}`)] : [];
+  const s = lastResult?.score;
+  const current = lastResult?.plan === JSON.stringify(plan);
+  costBox.replaceChildren(
+    table,
+    el('p', { class: 'muted' }, 'Delay, safety and breakdowns are worked out when you test the plan.'),
+    s
+      ? section('Last Test', el('p', {}, `${starsText(s.stars)} ${s.passed ? '' : 'Failed. '}${current ? 'From the last test of this plan.' : 'The plan has changed since then.'}`), costTable(level, s.costs, true), ...bestLine)
+      : section('Last Test', el('p', { class: 'muted' }, 'Nothing tested yet. Test your plan to see the full cost.'), ...bestLine),
+  );
 }
 
 // ---------- tool options bar ----------
 
 const DEVICE_SHORT: Record<DeviceKind, string> = { cone: 'Cones', drum: 'Drums', barrier: 'Barrier' };
-const SIGN_SHORT: Record<SignKind, string> = { warning: 'Warning', arrow: 'Arrow board', speed: 'Speed' };
+const SIGN_SHORT: Record<SignKind, string> = { warning: 'Warning', arrow: 'Arrow Board', speed: 'Speed' };
 const SIGN_WORD: Record<SignKind, string> = { warning: 'warning sign', arrow: 'arrow board', speed: 'speed sign' };
 
 function deviceTip(k: DeviceKind): HTMLElement {
@@ -1101,7 +1199,7 @@ function signTip(k: SignKind): HTMLElement {
     `${fmtMoney(level.costs.signEach[k])} each, to set up and take down. The same sign in the same place in several phases is only bought once.`,
     s.help,
     k === 'speed'
-      ? 'Only does something when the phase has a lower speed limit (set it in the Phase tab).'
+      ? "Only does something when the phase has a lower speed limit (set it in the phase's details)."
       : `Helps drivers up to ${fmtLen(SIGN_REACH)} ahead of a lane closure, and only where the closure has no cone taper.`,
   ]);
 }
@@ -1130,56 +1228,75 @@ function setPaveMode(m: PaveMode): void {
 /** Changes that should redraw the options bar even when the plan itself did not change. */
 const toolbarState = (): string => `${editor.tool}|${editor.paveMode}|${editor.draft?.length ?? -1}|${editor.selectedCone}|${editor.coneDevice}|${editor.signKind}|${editor.selectedSign}|${editor.selectedPave}`;
 let toolbarKey = '';
+/** Which moved lane the Lanes tool's buttons are for. */
+let pickedLane: string | null = null;
 
+/**
+ * The line beside the tools: one sentence that says what to do, then the tool's options.
+ * Anything else worth knowing is in the sentence's tooltip, to keep the line short.
+ */
 function renderToolOptions(): void {
   toolbarKey = toolbarState();
-  const t = editor.tool;
-  const base = TOOL_INFO[t];
-  const info = { ...base, short: say(base.short, base.touch) };
   const ctrl = store.phase.control;
-  const sep = (): HTMLElement => el('span', { class: 'tb-sep' });
-  const text = (s: string, cls = 'muted'): HTMLElement => el('span', { class: cls }, s);
-  const parts: Node[] = [tooltip(el('span', { class: 'tb-name' }, icon(info.icon), info.label), () => toolTip(t))];
+  const named = (label: string, ...choices: Node[]): HTMLElement => el('span', { class: 'tb-item' }, el('b', {}, label), ...choices);
+  let say = '';
+  let more: string[] = [];
+  const row: Node[] = [];
 
-  switch (t) {
+  switch (editor.tool) {
     case 'look':
-      parts.push(text(info.short));
+      say = 'Drag to move around. Scroll to zoom.';
+      more = ['Nothing changes with this tool.'];
       break;
-    case 'split':
-      parts.push(text(info.short), sep(), text(plural(planSegments(level, store.plan).length, 'segment'), ''));
+    case 'split': {
+      say = 'Click the road to cut the project into pieces.';
+      const n = planSegments(level, store.plan).length;
+      more = [n === 1 ? 'It is one piece now. Splitting is optional.' : `It is in ${n} pieces now. Drag a cut to move it, or right-click it to remove it.`];
       break;
+    }
     case 'work': {
       const cov = coverage(level, store.plan);
-      parts.push(
-        el('span', { class: 'swatch', style: `background:${phaseColor(store.active)}` }),
-        text(`Adding to ${store.phase.name}`, ''),
-        sep(),
-        text(cov.unassigned.length ? `${cov.unassigned.length} of ${cov.total} work zones still need a phase` : `All ${cov.total} work zones are in a phase`, cov.unassigned.length ? 'warn' : 'ok'),
-        sep(),
-        text(info.short),
-      );
+      say = `Click the work you want in ${store.phase.name}.`;
+      more = [
+        cov.unassigned.length ? `${cov.unassigned.length} of ${plural(cov.total, 'piece')} still ${cov.unassigned.length === 1 ? 'needs' : 'need'} a phase.` : `All ${plural(cov.total, 'piece')} of work ${cov.total === 1 ? 'is' : 'are'} in a phase.`,
+        'Click a piece again to take it out.',
+      ];
+      const list = el('button', { class: 'text-btn' }, 'List of the Work');
+      list.addEventListener('click', () => drawer.toggle('work'));
+      row.push(el('span', { class: 'swatch', style: `background:${phaseBackground(store.active)}` }), list);
       break;
     }
     case 'lanes':
-      if (ctrl.lanes.length === 0) parts.push(text(info.short));
-      for (const lc of ctrl.lanes) {
-        const name = laneName(lc.laneId);
-        parts.push(
-          sep(),
+      say = 'Click a lane, then drag its pin sideways.';
+      more = ['Use one pin where the lane starts to move and one where it is back.'];
+      if (ctrl.lanes.length) {
+        // The lane under the pointer (just dragged, say), or the one picked before, or the last one moved.
+        const t = editor.hover;
+        const moved = (id: string | null): boolean => ctrl.lanes.some((l) => l.laneId === id);
+        if (t && (t.kind === 'pin' || t.kind === 'lane') && moved(t.laneId)) pickedLane = t.laneId;
+        else if (!moved(pickedLane)) pickedLane = ctrl.lanes[ctrl.lanes.length - 1].laneId;
+        const id = pickedLane as string;
+        const pick = el('select', { 'aria-label': 'Moved lane' }, ...ctrl.lanes.map((l) => el('option', { value: l.laneId }, titleCase(laneName(l.laneId)))));
+        pick.value = id;
+        pick.addEventListener('change', () => {
+          pickedLane = pick.value;
+          renderToolOptions();
+        });
+        row.push(
           el(
             'span',
             { class: 'tb-item' },
-            `${name[0].toUpperCase()}${name.slice(1)}`,
+            pick,
             lockable(
-              button('Pave under', () => (owns('paver') ? paveUnderLane(lc.laneId) : message(machineMessage('paver'))), {
+              button('Pave Under', () => (owns('paver') ? paveUnderLane(id) : message(machineMessage('paver'))), {
                 title: owns('paver') ? 'Add temporary paving wherever this lane leaves the existing pavement. Replaces any paving made for this lane before.' : machineMessage('paver'),
               }),
               !owns('paver'),
             ),
-            ...(ctrl.paving.some((pp) => pp.lane === lc.laneId)
-              ? [button('Remove paving', () => store.edit(() => (store.phase.control.paving = store.phase.control.paving.filter((pp) => pp.lane !== lc.laneId))), { title: 'Take away the paving that "Pave under" made for this lane, in this phase.' })]
+            ...(ctrl.paving.some((pp) => pp.lane === id)
+              ? [button('Remove Paving', () => store.edit(() => (store.phase.control.paving = store.phase.control.paving.filter((pp) => pp.lane !== id))), { title: 'Take away the paving that "Pave Under" made for this lane, in this phase.' })]
               : []),
-            button('Reset', () => store.edit(() => (store.phase.control.lanes = store.phase.control.lanes.filter((l) => l.laneId !== lc.laneId))), {
+            button('Reset', () => store.edit(() => (store.phase.control.lanes = store.phase.control.lanes.filter((l) => l.laneId !== id))), {
               title: 'Put this lane back where it normally is, in this phase.',
             }),
           ),
@@ -1187,113 +1304,108 @@ function renderToolOptions(): void {
       }
       break;
     case 'cones': {
-      parts.push(
-        text('New lines:', ''),
-        seg(
-          DEVICE_KINDS.map((k) => ({ value: k, label: DEVICE_SHORT[k], tip: () => deviceTip(k) })),
-          editor.coneDevice,
-          (v) => {
-            editor.coneDevice = v;
-            renderToolOptions();
-          },
-        ),
-      );
+      const devices = (current: DeviceKind, pick: (v: DeviceKind) => void): HTMLElement => seg(DEVICE_KINDS.map((k) => ({ value: k, label: DEVICE_SHORT[k], tip: () => deviceTip(k) })), current, pick);
       const i = editor.selectedCone;
       const line = i !== null ? ctrl.cones[i] : undefined;
+      say = line ? '' : 'Drag on the road to draw a line.';
+      more = ['Traffic cannot cross the line.', 'Click a line to change it.'];
+      row.push(
+        named(
+          line ? 'New:' : 'New Lines:',
+          devices(editor.coneDevice, (v) => {
+            editor.coneDevice = v;
+            renderToolOptions();
+          }),
+        ),
+      );
       if (i !== null && line) {
         const feet = Math.round(mToFt(Math.hypot(line.b.s - line.a.s, line.b.d - line.a.d)));
-        parts.push(
-          sep(),
-          text(`Selected line ${i + 1} (${feet.toLocaleString()} ft):`, ''),
-          seg(
-            DEVICE_KINDS.map((k) => ({ value: k, label: DEVICE_SHORT[k], tip: () => deviceTip(k) })),
-            deviceOf(line),
-            (v) =>
+        row.push(
+          named(
+            `Selected, ${feet.toLocaleString()} ft:`,
+            devices(deviceOf(line), (v) =>
               store.edit(() => {
                 const l = store.phase.control.cones[i];
                 if (!l) return;
                 if (v === 'cone') delete l.device;
                 else l.device = v;
               }),
+            ),
           ),
         );
-      } else parts.push(sep(), text(ctrl.cones.length ? say('Click a line to change what it is made of.', 'Tap a line to change what it is made of.') : info.short));
-      parts.push(...countBar(['cone', 'drum', 'barrier']));
+      }
+      row.push(...countWords(['cone', 'drum', 'barrier'], deviceItem(line ? deviceOf(line) : editor.coneDevice), !!line));
       break;
     }
-    case 'pave':
-      parts.push(
-        seg<PaveMode>(
-          [
-            { value: 'shape', label: 'Any shape', tip: () => tip('Any shape', ['Pave any outline you draw.']) },
-            { value: 'bay', label: 'Pull-off', tip: pullOffTip },
-          ],
-          editor.paveMode,
-          setPaveMode,
-        ),
-        sep(),
+    case 'pave': {
+      const kinds = seg<PaveMode>(
+        [
+          { value: 'shape', label: 'Any Shape', tip: () => tip('Any Shape', ['Pave any outline you draw.']) },
+          { value: 'bay', label: 'Pull-Off', tip: pullOffTip },
+        ],
+        editor.paveMode,
+        setPaveMode,
       );
+      row.push(kinds);
+      const index = editor.selectedPave;
+      const sel = index !== null ? ctrl.paving[index] : undefined;
       if (editor.paveMode === 'bay') {
-        const i = editor.selectedPave;
-        if (i !== null && ctrl.paving[i]?.bay) parts.push(button('Delete pull-off', () => editor.remove({ kind: 'pave', index: i, corner: null }), { title: 'Remove this pull-off from the phase (Delete key). Undo brings it back.' }), sep());
-        parts.push(
-          tooltip(text(`Breakdowns that get off the road: ${refugeWords()}`, ''), pullOffTip),
-          sep(),
-          text(say('Click beside a lane to build one. Green areas already have room.', 'Tap beside a lane to build one. Green areas already have room.')),
-        );
+        say = 'Click beside a lane to build a pull-off.';
+        more = ['Green areas already have room.', `Breakdowns that get off the road: ${refugeWords()}.`];
+        if (sel?.bay && index !== null) row.push(button('Delete Pull-Off', () => editor.remove({ kind: 'pave', index, corner: null }), { title: 'Remove this pull-off from the phase (Delete key). Undo brings it back.' }));
       } else if (editor.draft) {
-        parts.push(text(`Outlining: ${plural(editor.draft.length, 'corner')}.`, ''), text(say('Click the first corner, press Enter or double-click to finish. Esc cancels.', 'Tap the first corner or Finish shape to close it.')));
+        say = 'Click the first corner to finish.';
+        more = [`Outlining: ${plural(editor.draft.length, 'corner')}.`, 'Enter or a double-click finishes too. Esc cancels.'];
       } else {
+        say = 'Drag for a rectangle, or click corners for any shape.';
         const sqft = Math.round(pavingArea(level, store.plan) * 10.7639);
-        const sel = editor.selectedPave !== null ? ctrl.paving[editor.selectedPave] : undefined;
-        if (sel && editor.selectedPave !== null) {
-          const index = editor.selectedPave;
-          parts.push(
-            text(`Selected patch${sel.lane ? ` (made for the ${laneName(sel.lane)})` : ''}: ${Math.round(polygonArea(sel.points) * 10.7639).toLocaleString()} sq ft`, ''),
-            button('Delete patch', () => editor.remove({ kind: 'pave', index, corner: null }), { title: 'Remove this paving patch from the phase (Delete key). Undo brings it back.' }),
-            sep(),
+        more = [`The whole plan has ${sqft.toLocaleString()} sq ft to pay for: ${fmtMoney(fixedCosts(level, store.plan).paving)}.`, 'Paving over existing road or shoulder is free.', 'Click a patch to select it.'];
+        if (sel && index !== null) {
+          row.push(
+            named(
+              `Selected: ${Math.round(polygonArea(sel.points) * 10.7639).toLocaleString()} sq ft`,
+              button('Delete Patch', () => editor.remove({ kind: 'pave', index, corner: null }), { title: `Remove this paving patch${sel.lane ? ` (made for the ${laneName(sel.lane)})` : ''} from the phase (Delete key). Undo brings it back.` }),
+            ),
           );
-        } else parts.push(text(say('Click a patch to select it.', 'Tap a patch to select it.'), ''), sep());
-        parts.push(
-          text(info.short),
-          sep(),
-          tooltip(text(`Whole plan: ${sqft.toLocaleString()} sq ft charged, ${fmtMoney(fixedCosts(level, store.plan).paving)}`, ''), costTips(level).paving.tip),
-        );
+        }
       }
       break;
-    case 'signs':
-      parts.push(
-        text('Next sign:', ''),
-        seg(
-          SIGN_KINDS.map((k) => ({ value: k, label: SIGN_SHORT[k], tip: () => signTip(k) })),
-          editor.signKind,
-          (v) => {
-            editor.signKind = v;
-            renderToolOptions();
-          },
+    }
+    case 'signs': {
+      const i = editor.selectedSign;
+      const sign = i !== null ? ctrl.signs?.[i] : undefined;
+      say = sign ? '' : 'Click beside the lanes to put up a sign.';
+      more = ['It faces the traffic on the side you click.', `${store.phase.name} has ${plural(ctrl.signs?.length ?? 0, 'sign')}.`];
+      row.push(
+        named(
+          'Next Sign:',
+          seg(
+            SIGN_KINDS.map((k) => ({ value: k, label: SIGN_SHORT[k], tip: () => signTip(k) })),
+            editor.signKind,
+            (v) => {
+              editor.signKind = v;
+              renderToolOptions();
+            },
+          ),
         ),
-        sep(),
       );
-      {
-        const i = editor.selectedSign;
-        const sign = i !== null ? ctrl.signs?.[i] : undefined;
-        if (sign && i !== null) {
-          parts.push(
-            text(`Selected ${SIGN_WORD[sign.kind]}, facing ${level.directionNames[sign.dir > 0 ? 0 : 1].toLowerCase()} traffic`, ''),
+      if (sign && i !== null) {
+        row.push(
+          named(
+            `${titleCase(SIGN_WORD[sign.kind])}, Facing ${level.directionNames[sign.dir > 0 ? 0 : 1]}:`,
             button('Flip', () => store.edit(() => {
               const g = store.phase.control.signs?.[i];
               if (g) g.dir = g.dir > 0 ? -1 : 1;
             }), { title: 'Turn the sign to face traffic going the other way.' }),
             button('Delete', () => editor.remove({ kind: 'sign', index: i }), { title: 'Remove this sign (Delete key).' }),
-            sep(),
-          );
-        } else parts.push(text(info.short), sep());
+          ),
+        );
       }
-      if (career) parts.push(...countBar(['warningSign', 'arrowBoard', 'speedSign']));
-      else parts.push(text(`${plural(ctrl.signs?.length ?? 0, 'sign')} in this phase`, ''));
+      row.push(...countWords(['warningSign', 'arrowBoard', 'speedSign'], signItem(editor.signKind)));
       break;
+    }
   }
-  toolbar.replaceChildren(...parts);
+  toolbar.replaceChildren(...(say ? [tooltip(el('b', { class: 'tb-say' }, say), () => tip(TOOL_INFO[editor.tool].label, more))] : []), ...row);
 }
 
 // ---------- live traffic ----------
@@ -1309,11 +1421,11 @@ function updateLive(): void {
     [a, b].forEach((cell, i) => {
       const dir = DIRS[i];
       let v: string;
-      if (r === 0) v = `${m.recentFlow(dir, sim.t).toFixed(0)} veh/h`;
+      if (r === 0) v = `${Math.round(m.recentFlow(dir, sim.t)).toLocaleString()} cars/h`;
       else if (r === 1) v = m.currentQueue[i] > 0 ? fmtLen(m.currentQueue[i]) : '–';
       else if (r === 2) v = m.maxQueue[i] > 0 ? fmtLen(m.maxQueue[i]) : '–';
       else if (r === 3) v = `${(m.delay[i] / Math.max(1, m.arrivals[i])).toFixed(0)} s`;
-      else v = m.isGridlocked(dir, sim) ? 'GRIDLOCK' : 'moving';
+      else v = m.isGridlocked(dir, sim) ? 'GRIDLOCK' : 'Moving';
       cell.textContent = v;
       cell.className = v === 'GRIDLOCK' ? 'bad' : '';
     });
@@ -1349,11 +1461,16 @@ function setTool(t: ToolId): void {
   editor.cancelDrag();
   editor.tool = t;
   editor.hover = null;
+  // Look belongs to every step; any other tool brings out its own step.
+  state.step = stepOfTool(t) ?? state.step;
+  if (state.step === 'traffic' && t !== 'look' && t !== 'split') state.trafficTool = t;
   toolBtns.forEach((b, id) => {
+    b.hidden = id !== 'look' && !STEP_TOOLS[state.step].includes(id);
     b.classList.toggle('active', id === t);
     b.setAttribute('aria-pressed', String(id === t));
   });
   renderToolOptions();
+  refreshSteps();
 }
 
 function setSpeed(s: number): void {
@@ -1401,6 +1518,11 @@ overview.attach(
 );
 
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !planMenu.hidden) {
+    toggleMenu(false);
+    menuBtn.focus();
+    return;
+  }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
   if (play) {
     // While playing only the playback keys work.
@@ -1435,6 +1557,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter' && editor.finishDraft()) {
     e.preventDefault();
   } else if (e.key === 'Escape') {
+    if (drawer.current && !editor.dragging && !editor.draft) drawer.close();
     editor.cancelDrag();
     editor.hover = null;
   } else if (/^[1-9]$/.test(e.key)) store.setActive(Number(e.key) - 1);
@@ -1460,88 +1583,18 @@ function cursorFor(t: Target | null): string {
 }
 
 let lastStatus = '';
+/** Where the traffic buttons are on the road, so names keep clear of them. */
+let liveSpot = { x: 0, y: 0, w: 0, h: 0 };
+
+/** The work for the strip map: solid in the selected phase, dashed in others. */
+const stripWork = (st: EditorDrawState): { rect: Rect; color: string; solid: boolean }[] =>
+  workZones(level, st.plan).map((z) => {
+    const phase = phaseOfZone(st.plan, z.id);
+    return { rect: z.rect, color: cellColor(phase), solid: phase >= 0 && phase === st.active };
+  });
+
 /** Missing barrier in the phase on screen, worked out once per edit. */
 let headOn = { net, risks: headOnRisks(net) };
-
-// ---------- phone action bar ----------
-
-/** What a Delete press would remove, and what to call it on the button. */
-function deleteAction(): { label: string; run: () => boolean } | null {
-  if (editor.dragging) return null;
-  const ctrl = store.phase.control;
-  if (editor.tool === 'pave' && editor.selectedPave !== null && ctrl.paving[editor.selectedPave]) {
-    const index = editor.selectedPave;
-    const h = editor.hover;
-    if (h?.kind === 'pave' && h.index === index && h.corner !== null && !ctrl.paving[index].lane && ctrl.paving[index].points.length > 3) {
-      return { label: 'Remove corner', run: () => editor.remove(h) };
-    }
-    return { label: 'Delete patch', run: () => editor.remove({ kind: 'pave', index, corner: null }) };
-  }
-  if (editor.tool === 'signs' && editor.selectedSign !== null && ctrl.signs?.[editor.selectedSign]) {
-    const index = editor.selectedSign;
-    return { label: 'Delete sign', run: () => editor.remove({ kind: 'sign', index }) };
-  }
-  const h = editor.hover;
-  if (!h) return null;
-  switch (h.kind) {
-    case 'split':
-      return { label: 'Remove split', run: () => editor.remove(h) };
-    case 'zone':
-      return phaseOfZone(store.plan, h.id) < 0 ? null : { label: 'Take out of its phase', run: () => editor.remove(h) };
-    case 'pin':
-      return { label: 'Remove pin', run: () => editor.remove(h) };
-    case 'cone':
-      return { label: 'Delete cone line', run: () => editor.remove(h) };
-    default:
-      return null;
-  }
-}
-
-const phoneBarState = (): string => {
-  const d = deleteAction();
-  return [editor.tool, editor.draft?.length ?? -1, d?.label ?? '', JSON.stringify(editor.hover), editor.lockStraight, editor.noSnap].join('|');
-};
-let phoneBarKey = '';
-
-function renderPhoneBar(): void {
-  phoneBarKey = phoneBarState();
-  const toggle = (label: string, on: boolean, flip: () => void, about: string): HTMLButtonElement => {
-    const b = button(label, () => {
-      flip();
-      renderPhoneBar();
-    });
-    b.classList.toggle('active', on);
-    b.setAttribute('aria-pressed', String(on));
-    b.title = about;
-    return b;
-  };
-  const parts: HTMLElement[] = [];
-  const t = editor.tool;
-  if (t === 'pave' && editor.draft) {
-    const finish = button('Finish shape', () => editor.finishDraft());
-    if (editor.draft.length < 3) finish.disabled = true;
-    parts.push(
-      finish,
-      button('Undo corner', () => editor.undoCorner()),
-      button('Cancel', () => editor.cancelDrag()),
-    );
-  } else {
-    const d = deleteAction();
-    if (d) {
-      const b = button(d.label, () => {
-        d.run();
-        renderPhoneBar();
-      });
-      b.classList.add('danger');
-      parts.push(b);
-    }
-  }
-  if (t === 'lanes') parts.push(toggle('Keep station', editor.lockStraight, () => (editor.lockStraight = !editor.lockStraight), 'While on, dragging a pin only moves it sideways, not along the road.'));
-  if (t === 'cones') parts.push(toggle('Straight', editor.lockStraight, () => (editor.lockStraight = !editor.lockStraight), 'While on, new cone lines run straight along the road.'));
-  if (t === 'lanes' || t === 'cones' || t === 'pave') parts.push(toggle('Snap', !editor.noSnap, () => (editor.noSnap = !editor.noSnap), 'While on, points jump to lane edges and other handy lines.'));
-  phoneBar.replaceChildren(...parts);
-  phoneBar.classList.toggle('empty', parts.length === 0);
-}
 
 function draw(): void {
   if (netDirty) {
@@ -1568,17 +1621,17 @@ function draw(): void {
     selectedPave: p ? null : editor.selectedPave,
     bays: p || editor.tool !== 'pave' || editor.paveMode !== 'bay' ? null : { ghost: editor.bayGhost },
     signGhost: p || editor.tool !== 'signs' ? null : editor.signGhost,
+    signKind: editor.signKind,
     headOn: p ? [] : headOn.risks,
   };
   if (!p && toolbarState() !== toolbarKey) renderToolOptions();
-  if (!p && isPhone() && phoneBarState() !== phoneBarKey) renderPhoneBar();
   const ctx = viewport.begin();
   const view = visibleRange(viewNet, cam);
   const cl = viewNet.centerline;
   // Once done, the last phase stays on screen with its work finished.
   const work = p && p.stage !== 'baseline' && shownPhase >= 0 ? workState(level, p.plan, shownPhase, p.workProgress) : null;
-  drawRoad(ctx, viewNet, view, work ? { work: () => drawConstruction(ctx, cl, work, workClock, view) } : {});
-  drawZoneCells(ctx, cl, st, view);
+  drawRoad(ctx, viewNet, view, !p ? { work: () => drawPlanCells(ctx, cl, st, view, cam.dpr) } : work ? { work: () => drawConstruction(ctx, cl, work, workClock, view), outline: true } : {});
+  if (p) drawWaitingWork(ctx, cl, st, view);
   drawStationing(ctx, cl, level, view, STATION_EDGE);
   drawSplits(ctx, cl, st, view);
   if (traffic) {
@@ -1595,14 +1648,16 @@ function draw(): void {
     if (editor.tool === 'pave') drawPaveHandles(ctx, cl, control, st, view);
     if (editor.tool === 'signs') drawSignHandles(ctx, cl, control, st, view);
   }
-  drawLabels(ctx, cam, cl, level, view, STATION_EDGE, { workItems: !p && editor.tool === 'work', highlight: null });
-  if (work) drawCrewLabels(ctx, cam, cl, work, STATION_EDGE);
+  const taken = drawLabels(ctx, cam, cl, level, view, STATION_EDGE);
+  if (!p) drawCallouts(ctx, cam, cl, st, view, STATION_EDGE, [...taken, ...signBoxes(net, cam), liveSpot]);
+  if (work) drawCrewLabels(ctx, cam, cl, work, STATION_EDGE, taken);
   drawEditorLabels(ctx, cam, cl, st, view);
+  if (traffic) drawQueueLengths(ctx, viewSim, view, cam, QUEUE_EDGE, fmtLen);
   if (traffic) drawSpillLabels(ctx, viewSim, cam, QUEUE_EDGE, fmtLen);
-  overview.draw(viewSim, view, fmtLen, { plannedWork: true, splits: st.plan.splits });
+  overview.draw(viewSim, view, fmtLen, { work: stripWork(st), splits: st.plan.splits });
 
   viewport.canvas.style.cursor = p ? '' : editor.dragging ? 'grabbing' : cursorFor(editor.hover);
-  const status = p ? say('Drag to pan, scroll to zoom. Space pauses, Esc stops.', 'Drag to move around, pinch to zoom.') : editor.tool === 'signs' && editor.signGhost && !editor.signGhost.ok ? "A sign can't stand here: traffic uses this lane." : editor.tool === 'pave' && editor.bayGhost?.problem ? (pullOffProblem(editor.bayGhost) ?? '') : describe(editor.hover);
+  const status = p ? 'Drag to pan, scroll to zoom. Space pauses, Esc stops.' : editor.tool === 'signs' && editor.signGhost && !editor.signGhost.ok ? "A sign can't stand here: traffic uses this lane." : editor.tool === 'pave' && editor.bayGhost?.problem ? (pullOffProblem(editor.bayGhost) ?? '') : describe(editor.hover);
   if (status !== lastStatus) {
     statusEl.textContent = status;
     lastStatus = status;
@@ -1641,6 +1696,7 @@ function frame(now: number): void {
     lastUi = now;
     if (play) refreshPlay();
     else updateLive();
+    liveSpot = { x: liveBar.offsetLeft, y: liveBar.offsetTop, w: liveBar.offsetWidth, h: liveBar.offsetHeight };
   }
   requestAnimationFrame(frame);
 }
@@ -1649,7 +1705,7 @@ function frame(now: number): void {
  * URL options, mainly for screenshots:
  *   ?tool=lanes&phase=2&s=700&zoom=4&warm=300&paused=1
  *   ?tool=pave&bay=1   the Pave tool, set to place emergency pull-offs
- *   &tab=costs         open a side panel tab (phases, phase, work, costs, traffic)
+ *   &tab=costs         open a details paper (phase, work, costs, traffic, job, kit, fix)
  *   &play=1            start playing the plan
  *   &watch=120         ...and play through 120 s of watched (measured) time
  *   &results=1         ...or run it all and show the results
@@ -1664,17 +1720,16 @@ function start(): void {
   if (phase !== null) store.setActive(phase - 1);
   const warm = num('warm');
   if (warm !== null) while (sim.t < warm) sim.step();
-  setLayout(layout, false);
-  if (q.get('panel') === '1') setPanelOpen(true);
   viewport.resize();
-  cam.scale = num('zoom') ?? Math.max(2.5, Math.min(cam.height / 110, cam.width / 260));
+  cam.scale = num('zoom') ?? Math.max(2.5, Math.min(cam.height / 67, cam.width / 180));
   // Start where the work starts.
   viewport.centerOn(net.centerline.toWorld(num('s') ?? Math.min(...level.workItems.map((w) => w.footprint.sMin)), 0));
   const tool = q.get('tool') as ToolId | null;
   setTool(tool && TOOLS.includes(tool) && !toolLock(tool) ? tool : 'work');
   if (q.get('bay') === '1' && editor.tool === 'pave') editor.paveMode = 'bay';
   const tab = q.get('tab');
-  if (tab) panelTabs?.select(tab);
+  // Free play has no equipment to list.
+  if (tab && drawer.has(tab) && (job || tab !== 'kit')) drawer.open(tab);
   setSpeed(state.speed);
   trafficBtn.classList.toggle('active', state.traffic);
   refreshBank();
@@ -1682,7 +1737,7 @@ function start(): void {
   refreshPanel();
   updateLive();
   if (q.get('play') === '1' || q.get('results') === '1') {
-    startPlay();
+    startPlay(false);
     const p = play as PlayRun | null;
     if (p && q.get('results') === '1') {
       p.finish();
@@ -1710,5 +1765,5 @@ if (job) {
   });
 }
 
-buildPanel();
+buildLiveBox();
 start();

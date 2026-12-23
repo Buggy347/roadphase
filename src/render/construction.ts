@@ -1,6 +1,8 @@
 import type { Centerline } from '../core/geometry/centerline';
 import type { WorkItem } from '../core/model/level';
 import type { Camera } from './camera';
+import { titleCase } from '../ui/words';
+import { TAG_HEIGHT, drawTag, roadFont, tagWidth, type Box } from './annotations';
 import { COLORS, surfaceColor } from './colors';
 import * as machines from './machines';
 import { drawRail, fillBand, railD, type RoadView } from './roadRenderer';
@@ -388,13 +390,13 @@ function drawPipeCrew(ctx: Ctx, cl: Centerline, job: JobState, st: StepState, t:
 
 // ---------- labels ----------
 
-/** What each crew in view is doing, in words beside the road. `edge` is how far out the road's own markings go (m). */
-export function drawCrewLabels(ctx: Ctx, cam: Camera, cl: Centerline, jobs: JobState[], edge: number): void {
+/** What each crew in view is doing, in words beside the road. `edge` is how far out the road's own markings go (m), `taken` where other tags are. */
+export function drawCrewLabels(ctx: Ctx, cam: Camera, cl: Centerline, jobs: JobState[], edge: number, taken: Box[]): void {
   ctx.save();
   cam.applyScreen(ctx);
-  ctx.font = '600 12px system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-  const placed: { x: number; y: number; w: number }[] = [];
+  ctx.font = roadFont(15);
+  // By their middles, down the screen.
+  const placed = taken.map((b) => ({ x: b.x, y: b.y + b.h / 2, w: b.w }));
   for (const job of jobs) {
     for (const st of job.steps) {
       if (!st.active) continue;
@@ -404,23 +406,29 @@ export function drawCrewLabels(ctx: Ctx, cam: Camera, cl: Centerline, jobs: JobS
       const at = cam.toScreen(cl.toWorld(s, (item.footprint.dMin + item.footprint.dMax) / 2));
       if (at.x < 0 || at.x > cam.width) continue;
       const out = cam.toScreen(cl.toWorld(s, item.dir * (edge + 5)));
-      const w = ctx.measureText(st.step.label).width + 12;
-      const x = Math.max(4, Math.min(cam.width - w - 4, out.x - w / 2));
+      const w = tagWidth(ctx, titleCase(st.step.label));
+      const x = Math.max(10, Math.min(cam.width - w - 10, out.x - w / 2));
       const away = out.y > at.y ? 1 : -1;
       // Labels keep clear of the road, and of each other.
-      let y = out.y + away * 12;
-      while (placed.some((q) => Math.abs(q.y - y) < 21 && x < q.x + q.w + 4 && q.x < x + w + 4)) y += away * 22;
+      // They also stay inside the window while the crew does: with no room left further out, they go nearer the road.
+      const inside = at.y > 0 && at.y < cam.height;
+      const furthest = away > 0 ? cam.height - TAG_HEIGHT / 2 - 3 : TAG_HEIGHT / 2 + 3;
+      const past = (v: number): boolean => inside && (v - furthest) * away > 0;
+      const first = out.y + (away > 0 ? 26 : -14); // clear of the station numbers
+      let y = past(first) ? furthest : first;
+      let step = away * (TAG_HEIGHT + 5);
+      for (let tries = 0; tries < 12 && placed.some((q) => Math.abs(q.y - y) < TAG_HEIGHT + 4 && x < q.x + q.w + 4 && q.x < x + w + 4); tries++) {
+        if (past(y + step)) step = -step;
+        y += step;
+      }
       placed.push({ x, y, w });
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = COLORS.ink;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(at.x, at.y + away * 6);
       ctx.lineTo(at.x, y);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(15, 18, 22, 0.85)';
-      ctx.fillRect(x, y - 10, w, 20);
-      ctx.fillStyle = '#ffd98a';
-      ctx.fillText(st.step.label, x + 6, y);
+      drawTag(ctx, titleCase(st.step.label), x, y - TAG_HEIGHT / 2);
     }
   }
   ctx.restore();

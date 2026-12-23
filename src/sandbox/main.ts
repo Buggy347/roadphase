@@ -9,12 +9,17 @@ import { Overview } from '../render/overview';
 import { drawRoad, visibleRange } from '../render/roadRenderer';
 import { drawQueues, drawSpillLabels, drawTraffic, vehiclePose } from '../render/trafficRenderer';
 import { Viewport } from '../render/viewport';
-import { el, section, slider, type Slider } from '../ui/dom';
+import { el, section, slider, tip, tooltip } from '../ui/dom';
+import { binderClip } from '../ui/paper';
+import { titleCase } from '../ui/words';
 import '../ui/app.css';
+import '../ui/paper.css';
+import '../game/game.css';
+import './sandbox.css';
 
 /**
- * Traffic sandbox: one phase of level 1 with live tuning, for getting the
- * traffic to feel right before the editor is built on top of it.
+ * Traffic sandbox: ready-made work zones on level 1's road, with a slider for
+ * everything about the traffic. Nothing here is scored or changes a plan.
  */
 
 const QUEUE_EDGE = 22.5;
@@ -23,6 +28,9 @@ const SPEEDS = [1, 4, 16, 64];
 const fmtFt = (m: number): string => `${Math.round(mToFt(m)).toLocaleString()} ft`;
 const fmtLen = (m: number): string => (mToFt(m) >= 2640 ? `${(mToFt(m) / 5280).toFixed(2)} mi` : fmtFt(m));
 const fmtMph = (ms: number): string => (Number.isFinite(ms) ? `${msToMph(ms).toFixed(0)} mph` : '–');
+const fmtCars = (perHour: number): string => Math.round(perHour).toLocaleString();
+/** Speeding up and braking, in what a speedometer would show. */
+const fmtPace = (ms2: number): string => `${msToMph(ms2).toFixed(1)} mph per second`;
 const fmtClock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 const cfg: SimConfig = makeConfig();
@@ -43,48 +51,44 @@ let sim!: Simulation;
 // ---------- DOM ----------
 
 const app = document.getElementById('app') as HTMLDivElement;
+app.classList.add('sandbox', 'desk');
 const overviewCanvas = el('canvas', { id: 'overview' });
-const stage = el('div', { id: 'stage' }, el('div', { class: 'hint' }, 'Drag to pan · scroll to zoom · click a car to inspect · Space pauses'));
+const stage = el('div', { id: 'stage' }, el('div', { class: 'hint on-paper' }, 'Drag to pan, scroll to zoom. Click a car to see what it is doing. Space pauses.'));
 const overviewWrap = el('div', { id: 'overviewWrap' }, overviewCanvas);
-const panel = el('aside', { id: 'panel' });
+const panel = el('div', { id: 'panel', class: 'paper on-paper' });
 const clock = el('span', { class: 'clock' }, '0:00');
 const pauseBtn = el('button', { class: 'btn' }, 'Pause');
-const speedBtns = SPEEDS.map((s) => el('button', { class: 'btn speed' }, `${s}×`));
-const scenarioSelect = el('select', { id: 'scenario' }, ...SCENARIOS.map((s) => el('option', { value: s.id }, s.name)));
-const legend = el(
-  'span',
-  { class: 'legend' },
-  el('span', {}, 'stopped'),
-  el('span', { class: 'ramp' }),
-  el('span', {}, '65 mph'),
-  el('span', { class: 'queue-swatch' }),
-  el('span', {}, 'queue'),
-);
+const speedBtns = SPEEDS.map((s) => el('button', { class: 'btn' }, `${s}×`));
+const scenarioSelect = el('select', { class: 'level-pick', 'aria-label': 'Work zone' }, ...SCENARIOS.map((s) => el('option', { value: s.id }, titleCase(s.name))));
+const restartBtn = el('button', { class: 'btn' }, 'Restart');
+restartBtn.addEventListener('click', () => restart());
+const newTrafficBtn = el('button', { class: 'btn' }, 'New Traffic');
+newTrafficBtn.addEventListener('click', () => {
+  state.seed++;
+  restart();
+});
+tooltip(scenarioSelect, () => tip('Work Zone', ['Pick a ready-made setup to watch.']));
+tooltip(pauseBtn, () => tip('Pause', ['Freezes the traffic.'], 'Space'));
+speedBtns.forEach((b, i) => tooltip(b, () => tip(`${SPEEDS[i]}× Speed`, ['How fast time passes.'], String(i + 1))));
+tooltip(restartBtn, () => tip('Restart', ['Starts again on an empty road, with the same cars.']));
+tooltip(newTrafficBtn, () => tip('New Traffic', ['Starts again with different cars and drivers.']));
+tooltip(clock, () => tip('Traffic Clock', ['Minutes of simulated traffic so far.']));
+
 const topbar = el(
   'header',
   { id: 'topbar' },
-  el('strong', {}, 'Traffic sandbox'),
+  el('a', { class: 'bar-btn', href: './?free=1' }, '← Free Play'),
+  el('strong', { class: 'level-name' }, 'Traffic Sandbox'),
   scenarioSelect,
-  pauseBtn,
-  el('span', { class: 'group' }, ...speedBtns),
-  (() => {
-    const b = el('button', { class: 'btn' }, 'Restart');
-    b.addEventListener('click', () => restart());
-    return b;
-  })(),
-  (() => {
-    const b = el('button', { class: 'btn', title: 'Restart with different random traffic' }, 'New traffic');
-    b.addEventListener('click', () => {
-      state.seed++;
-      restart();
-    });
-    return b;
-  })(),
-  clock,
+  el('span', { class: 'test-controls' }, pauseBtn, el('span', { class: 'group' }, ...speedBtns), restartBtn, newTrafficBtn),
   el('span', { class: 'spacer' }),
-  legend,
+  clock,
 );
-app.append(topbar, overviewWrap, stage, panel);
+app.append(
+  topbar,
+  el('section', { id: 'road', 'aria-label': 'The road' }, overviewWrap, stage),
+  el('aside', { class: 'clipboard', 'aria-label': 'Numbers and settings' }, binderClip(), panel),
+);
 
 const viewport = new Viewport(stage);
 const cam = viewport.cam;
@@ -92,20 +96,20 @@ const overview = new Overview(overviewCanvas);
 
 // ---------- panel ----------
 
-const description = el('p', { class: 'desc' });
+const heading = el('h2');
+const description = el('p');
 const readoutBody = el('tbody');
-const inspectBox = el('div', { class: 'inspect' }, 'Click a car to see what it is doing.');
+const inspectBox = el('div', { class: 'inspect' });
 const evalBox = el('div', { class: 'eval' });
-const evalBtn = el('button', { class: 'btn wide' }, 'Measure this setup (5 min warm-up + 15 min)');
-const sliders: Slider[] = [];
+const evalBtn = el('button', { class: 'paper-btn main' }, 'Measure This Setup');
 
-function cfgSlider(label: string, key: keyof SimConfig, min: number, max: number, step: number, format: (v: number) => string, hint?: string): HTMLElement {
-  const s = slider({
+function cfgSlider(label: string, key: keyof SimConfig, min: number, max: number, step: number, format: (v: number) => string, help: string): HTMLElement {
+  return slider({
     label,
     min,
     max,
     step,
-    hint,
+    help,
     format,
     get: () => cfg[key],
     set: (v) => {
@@ -113,164 +117,167 @@ function cfgSlider(label: string, key: keyof SimConfig, min: number, max: number
       cfg.revision++;
     },
   });
-  sliders.push(s);
-  return s.root;
 }
+
+/** Two columns of numbers, one for each direction. */
+const bothWays = (body: HTMLElement): HTMLElement =>
+  el('table', {}, el('thead', {}, el('tr', {}, el('th'), ...state.scenario.level.directionNames.map((n) => el('th', { scope: 'col' }, n)))), body);
 
 function buildPanel(): void {
   const demandSliders = DIRS.map((dir) => {
     const i = dirIndex(dir);
-    const s = slider({
-      label: `${state.scenario.level.directionNames[i]} demand`,
+    return slider({
+      label: `${state.scenario.level.directionNames[i]} Traffic`,
       min: 0,
       max: 3000,
       step: 50,
-      format: (v) => `${v} veh/h`,
+      help: 'How many cars and trucks arrive each hour.',
+      format: (v) => `${fmtCars(v)} an hour`,
       get: () => state.demand[i],
       set: (v) => {
         state.demand[i] = v;
         sim.demand[i] = v;
       },
     });
-    sliders.push(s);
-    return s.root;
   });
+  const pct = (v: number): string => `${Math.round(v * 100)}%`;
   const trucks = slider({
     label: 'Trucks',
     min: 0,
     max: 0.3,
     step: 0.01,
-    format: (v) => `${Math.round(v * 100)}%`,
+    help: 'The share of the traffic that is trucks. They are longer, and slower to speed up.',
+    format: pct,
     get: () => state.truckShare,
     set: (v) => {
       state.truckShare = v;
       sim.truckShare = v;
     },
   });
-  sliders.push(trucks);
-  const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
   panel.append(
+    heading,
     description,
-    section('What the traffic is doing', el('table', { class: 'readout' }, el('thead', {}, el('tr', {}, el('th'), el('th', {}, 'EB'), el('th', {}, 'WB'))), readoutBody)),
-    section('Selected car', inspectBox),
-    section('Traffic', ...demandSliders, trucks.root),
+    section('What the Traffic Is Doing', bothWays(readoutBody)),
+    section('Selected Car', inspectBox),
+    section('Measure', el('p', {}, 'Lets the road fill for 5 minutes, then measures 15 minutes. Takes a few seconds.'), evalBtn, evalBox),
+    section('Traffic', ...demandSliders, trucks),
     section(
       'Drivers',
-      cfgSlider('Time gap to car ahead', 'headwayMean', 0.8, 2.0, 0.05, (v) => `${v.toFixed(2)} s`, 'Average following time gap (IDM T)'),
-      cfgSlider('Minimum gap when stopped', 'minGap', 1, 4, 0.1, (v) => fmtFt(v), 'IDM s0'),
-      cfgSlider('Car acceleration', 'carAccel', 0.6, 3, 0.1, (v) => `${v.toFixed(1)} m/s²`),
-      cfgSlider('Comfortable braking', 'carDecel', 1, 4, 0.1, (v) => `${v.toFixed(1)} m/s²`),
-      cfgSlider('Desired speed', 'speedFactorMean', 0.85, 1.25, 0.01, (v) => `${pct(v)} of limit`),
-      cfgSlider('Speed spread', 'speedFactorSd', 0, 0.15, 0.01, pct),
+      cfgSlider('Following Time', 'headwayMean', 0.8, 2.0, 0.05, (v) => `${v.toFixed(2)} s`, 'How many seconds behind the car ahead drivers like to stay.'),
+      cfgSlider('Gap When Stopped', 'minGap', 1, 4, 0.1, fmtFt, 'The space drivers leave to the car ahead in a queue.'),
+      cfgSlider('Speeding Up', 'carAccel', 0.6, 3, 0.1, fmtPace, 'How quickly cars pick up speed.'),
+      cfgSlider('Normal Braking', 'carDecel', 1, 4, 0.1, fmtPace, 'How hard drivers brake when nothing is wrong.'),
+      cfgSlider('Usual Speed', 'speedFactorMean', 0.85, 1.25, 0.01, (v) => `${pct(v)} of limit`, 'How fast drivers go on an empty road, compared with the speed limit.'),
+      cfgSlider('Speed Differences', 'speedFactorSd', 0, 0.15, 0.01, pct, 'How much that speed differs from one driver to the next.'),
     ),
     section(
-      'Lane changing',
-      cfgSlider('Politeness', 'politeness', 0, 1, 0.05, (v) => v.toFixed(2), 'How much drivers weigh the cars they cut in front of (MOBIL p)'),
-      cfgSlider('Change threshold', 'lcThreshold', 0, 1, 0.05, (v) => `${v.toFixed(2)} m/s²`, 'Advantage needed before changing lanes'),
-      cfgSlider('Keep-right bias', 'keepRightBias', 0, 0.6, 0.05, (v) => `${v.toFixed(2)} m/s²`),
-      cfgSlider('Courteous drivers', 'cooperativeShare', 0, 1, 0.05, pct, 'Share who ease off to let a merging car in'),
-      cfgSlider('Late mergers', 'lateMergerShare', 0, 1, 0.05, pct, 'Share who stay in a closing lane until near its end'),
+      'Changing Lanes',
+      cfgSlider('Politeness', 'politeness', 0, 1, 0.05, pct, 'How much drivers care about the cars they would cut in front of.'),
+      cfgSlider('Gain Needed', 'lcThreshold', 0, 1, 0.05, fmtPace, 'How much better the other lane must be before a driver changes.'),
+      cfgSlider('Keeping Right', 'keepRightBias', 0, 0.6, 0.05, fmtPace, 'How strongly drivers prefer the right lane.'),
+      cfgSlider('Courteous Drivers', 'cooperativeShare', 0, 1, 0.05, pct, 'The share who slow down to let a merging car in.'),
+      cfgSlider('Late Mergers', 'lateMergerShare', 0, 1, 0.05, pct, 'The share who stay in a closing lane until near its end.'),
     ),
     section(
-      'Work zones',
-      cfgSlider('Merge warning with cones', 'conePerceive', 100, 1000, 25, fmtFt, 'How far ahead drivers know to merge out of a lane closed by a cone taper'),
-      cfgSlider('Notice of a bare work zone', 'workPerceive', 30, 300, 5, fmtFt, 'How far ahead drivers realise a lane is blocked with no cones'),
-      cfgSlider('Time gap beside work', 'workZoneHeadwayFactor', 1, 1.5, 0.01, (v) => `×${v.toFixed(2)}`, 'Drivers hang back more next to work and cones'),
+      'Near the Work',
+      cfgSlider('Cones Seen From', 'conePerceive', 100, 1000, 25, fmtFt, 'How far ahead drivers move out of a lane that cones close.'),
+      cfgSlider('Bare Work Seen From', 'workPerceive', 30, 300, 5, fmtFt, 'How far ahead drivers notice a blocked lane with no cones.'),
+      cfgSlider('Extra Following Time', 'workZoneHeadwayFactor', 1, 1.5, 0.01, (v) => `${Math.round((v - 1) * 100)}% more`, 'Drivers hang back more beside work and cones.'),
     ),
-    section('Measure', evalBtn, evalBox),
   );
 }
 
 evalBtn.addEventListener('click', () => {
-  evalBox.textContent = 'Running…';
+  evalBtn.disabled = true;
+  evalBtn.textContent = 'Measuring…';
+  // Let the button repaint first.
   setTimeout(() => {
-    const started = performance.now();
     const res = runPhase(new LaneNetwork(state.scenario.level, state.scenario.input, cfg), cfg, {
       seed: state.seed,
       demand: [...state.demand],
       truckShare: state.truckShare,
     });
-    const ms = performance.now() - started;
     const rows = [
-      ['Flow out', ...res.dirs.map((d) => `${d.flowOut.toFixed(0)} veh/h`)],
-      ['Avg delay', ...res.dirs.map((d) => `${d.avgDelay.toFixed(0)} s`)],
-      ['Max queue', ...res.dirs.map((d) => fmtLen(d.maxQueue))],
-      ['Got through', ...res.dirs.map((d) => `${(d.throughput * 100).toFixed(0)}%`)],
-      ['Mean speed', ...res.dirs.map((d) => fmtMph(d.meanSpeed))],
-      ['Status', ...res.dirs.map((d) => (d.gridlock ? 'GRIDLOCK' : 'moving'))],
+      ['Cars Out per Hour', ...res.dirs.map((d) => fmtCars(d.flowOut))],
+      ['Average Delay', ...res.dirs.map((d) => `${d.avgDelay.toFixed(0)} s`)],
+      ['Longest Queue', ...res.dirs.map((d) => (d.maxQueue > 0 ? fmtLen(d.maxQueue) : 'None'))],
+      ['Got Through', ...res.dirs.map((d) => `${(d.throughput * 100).toFixed(0)}%`)],
+      ['Average Speed', ...res.dirs.map((d) => fmtMph(d.meanSpeed))],
+      ['Status', ...res.dirs.map((d) => (d.gridlock ? 'GRIDLOCK' : 'Moving'))],
     ];
-    evalBox.replaceChildren(
-      el(
-        'table',
-        { class: 'readout' },
-        el('thead', {}, el('tr', {}, el('th'), el('th', {}, 'EB'), el('th', {}, 'WB'))),
-        el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c, i) => el(i ? 'td' : 'th', {}, c))))),
-      ),
-      el('p', { class: 'muted' }, `Simulated 20 minutes in ${(ms / 1000).toFixed(1)} s.`),
-    );
-  }, 20);
+    evalBox.replaceChildren(bothWays(el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c, i) => (i ? el('td', { class: c === 'GRIDLOCK' ? 'bad' : '' }, c) : el('th', { scope: 'row' }, c))))))));
+    evalBtn.disabled = false;
+    evalBtn.textContent = 'Measure Again';
+  }, 40);
 });
 
 function updateReadouts(): void {
   const m = sim.metrics;
   const both = (f: (i: 0 | 1) => string): string[] => [f(0), f(1)];
-  const rows: [string, string[], boolean[]?][] = [
-    ['Flow out (5 min)', both((i) => `${m.recentFlow(i === 0 ? 1 : -1, sim.t).toFixed(0)} veh/h`)],
-    ['Mean speed', both((i) => fmtMph(m.currentSpeed[i]))],
-    ['On the road', both((i) => `${m.onRoad[i]}`)],
-    ['Waiting off map', both((i) => `${sim.pending[i].length}`)],
-    ['Queue now', both((i) => (m.currentQueue[i] > 0 ? fmtLen(m.currentQueue[i]) : '–'))],
-    ['Longest queue', both((i) => (m.maxQueue[i] > 0 ? fmtLen(m.maxQueue[i]) : '–'))],
-    ['Avg delay so far', both((i) => `${(m.delay[i] / Math.max(1, m.arrivals[i])).toFixed(0)} s`)],
-    ['Status', both((i) => (m.isGridlocked(i === 0 ? 1 : -1, sim) ? 'GRIDLOCK' : 'moving'))],
+  const rows: [string, string[]][] = [
+    ['Cars Out per Hour', both((i) => fmtCars(m.recentFlow(i === 0 ? 1 : -1, sim.t)))],
+    ['Average Speed', both((i) => fmtMph(m.currentSpeed[i]))],
+    ['On the Road', both((i) => `${m.onRoad[i]}`)],
+    ['Waiting to Enter', both((i) => `${sim.pending[i].length}`)],
+    ['Queue Now', both((i) => (m.currentQueue[i] > 0 ? fmtLen(m.currentQueue[i]) : 'None'))],
+    ['Longest Queue', both((i) => (m.maxQueue[i] > 0 ? fmtLen(m.maxQueue[i]) : 'None'))],
+    ['Average Delay', both((i) => `${(m.delay[i] / Math.max(1, m.arrivals[i])).toFixed(0)} s`)],
+    ['Status', both((i) => (m.isGridlocked(i === 0 ? 1 : -1, sim) ? 'GRIDLOCK' : 'Moving'))],
   ];
   readoutBody.replaceChildren(
-    ...rows.map(([label, vals]) =>
-      el('tr', {}, el('th', {}, label), ...vals.map((v) => el('td', { class: v === 'GRIDLOCK' ? 'bad' : '' }, v))),
-    ),
+    ...rows.map(([label, vals]) => el('tr', {}, el('th', { scope: 'row' }, label), ...vals.map((v) => el('td', { class: v === 'GRIDLOCK' ? 'bad' : '' }, v)))),
   );
   clock.textContent = fmtClock(sim.t);
 
   const v = state.selected;
   if (v && !v.removed) {
     const lane = net.lanes[v.lane];
-    const mode = v.mandatory ? `merging out (lane ends in ${fmtFt(v.dEnd)})` : v.yieldTo ? 'easing off to let a car in' : 'driving';
+    const [way, side] = lane.id.split('-');
+    const where = `${state.scenario.level.directionNames[way === 'eb' ? 0 : 1].toLowerCase()} ${side === 'in' ? 'inside' : 'outside'} lane`;
+    const doing = v.mandatory ? `Merging. The lane ends in ${fmtFt(v.dEnd)}.` : v.yieldTo ? 'Slowing down to let a car in.' : 'Driving along.';
+    const follow = el('button', { class: 'paper-btn' }, state.follow ? 'Stop Following' : 'Follow This Car');
+    follow.addEventListener('click', () => {
+      state.follow = !state.follow;
+      updateReadouts();
+    });
+    // Rebuilt four times a second: keep the keyboard on the button.
+    const focused = inspectBox.contains(document.activeElement);
     inspectBox.replaceChildren(
-      el('div', {}, el('b', {}, `${v.truck ? 'Truck' : 'Car'} #${v.id}`), ` · ${lane.id}`),
-      el('div', {}, `Speed ${fmtMph(v.v)} (wants ${fmtMph(v.v0)})`),
-      el('div', {}, `Doing: ${mode}`),
-      el('div', {}, `Time gap ${v.T.toFixed(2)} s · ${v.cooperative ? 'courteous' : 'not courteous'} · ${v.eagerness < 0.5 ? 'late merger' : 'early merger'}`),
-      el('div', {}, `Delay so far ${v.delay.toFixed(0)} s`),
-      (() => {
-        const b = el('button', { class: 'btn' }, state.follow ? 'Stop following' : 'Follow');
-        b.addEventListener('click', () => {
-          state.follow = !state.follow;
-        });
-        return b;
-      })(),
+      el('p', {}, el('b', {}, `${v.truck ? 'Truck' : 'Car'} ${v.id}`), ` (${where})`),
+      el('p', {}, `Going ${fmtMph(v.v)}, would like ${fmtMph(v.v0)}. Lost ${v.delay.toFixed(0)} seconds so far.`),
+      el('p', {}, doing),
+      el('p', {}, `Stays ${v.T.toFixed(1)} seconds behind the car ahead. ${v.cooperative ? 'Lets others in' : "Doesn't let others in"}, and merges ${v.eagerness < 0.5 ? 'late' : 'early'}.`),
+      follow,
     );
+    if (focused) follow.focus();
   } else if (v) {
     state.selected = null;
     state.follow = false;
-    inspectBox.textContent = 'That car has left the road.';
+    inspectBox.replaceChildren(el('p', {}, 'That car has left the road. Click another.'));
   }
 }
 
 // ---------- simulation lifecycle ----------
 
+function deselect(): void {
+  state.selected = null;
+  state.follow = false;
+  inspectBox.replaceChildren(el('p', {}, 'Click a car on the road to see what it is doing.'));
+}
+
 function restart(): void {
   net = new LaneNetwork(state.scenario.level, state.scenario.input, cfg);
   sim = new Simulation(net, cfg, { seed: state.seed, demand: [...state.demand], truckShare: state.truckShare });
-  state.selected = null;
-  state.follow = false;
-  inspectBox.textContent = 'Click a car to see what it is doing.';
+  deselect();
   evalBox.replaceChildren();
+  evalBtn.textContent = 'Measure This Setup';
 }
 
 function setScenario(id: string): void {
   const sc = SCENARIOS.find((s) => s.id === id) ?? SCENARIOS[0];
   state.scenario = sc;
+  heading.textContent = titleCase(sc.name);
   description.textContent = sc.description;
   scenarioSelect.value = sc.id;
   restart();
@@ -299,7 +306,7 @@ function setSpeed(s: number): void {
 
 function togglePause(): void {
   state.paused = !state.paused;
-  pauseBtn.textContent = state.paused ? 'Play' : 'Pause';
+  pauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
 }
 
 // ---------- input ----------
@@ -333,22 +340,21 @@ function pickVehicle(w: { x: number; y: number }): void {
       best = v;
     }
   }
-  state.selected = best;
-  if (!best) state.follow = false;
+  if (best) state.selected = best;
+  else deselect();
   updateReadouts();
 }
 
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  // Space on a button presses that button.
   if (e.code === 'Space') {
+    if (e.target instanceof HTMLButtonElement) return;
     e.preventDefault();
     togglePause();
   } else if (e.key >= '1' && e.key <= '4') setSpeed(SPEEDS[Number(e.key) - 1]);
   else if (e.key === 'f' && state.selected) state.follow = !state.follow;
-  else if (e.key === 'Escape') {
-    state.selected = null;
-    state.follow = false;
-  }
+  else if (e.key === 'Escape') deselect();
 });
 
 // ---------- loop ----------

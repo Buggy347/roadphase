@@ -2,7 +2,8 @@ import { dirIndex } from '../core/model/level';
 import type { ParkedVehicle, Simulation, Vehicle } from '../core/sim/sim';
 import { smoothstep } from '../core/units';
 import type { Camera } from './camera';
-import { COLORS, speedColor } from './colors';
+import { TAG_HEIGHT, drawTag, roadFont, tagWidth } from './annotations';
+import { COLORS, carColor } from './colors';
 import type { RoadView } from './roadRenderer';
 
 /**
@@ -93,7 +94,6 @@ function parkedPose(sim: Simulation, p: ParkedVehicle, now: number): VehiclePose
 
 /** Draw every vehicle on screen. `alpha` is how far the clock is toward the next step (see drawnX). */
 export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view: RoadView, selectedId: number | null, alpha = 1): void {
-  const limit = sim.net.speedLimit;
   const detail = view.scale > 2.5;
   const now = sim.t - (1 - Math.min(1, Math.max(0, alpha))) * sim.cfg.dt;
   for (const p of sim.parked) {
@@ -102,7 +102,7 @@ export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view
     ctx.save();
     ctx.translate(pose.x, pose.y);
     ctx.rotate(pose.heading);
-    ctx.fillStyle = '#c9ced6';
+    ctx.fillStyle = COLORS.parked;
     ctx.fillRect(-p.length / 2, -p.width / 2, p.length, p.width);
     drawHazards(ctx, now, p.length, p.width, view.scale);
     ctx.restore();
@@ -116,17 +116,21 @@ export function drawTraffic(ctx: CanvasRenderingContext2D, sim: Simulation, view
     ctx.save();
     ctx.translate(pose.x, pose.y);
     ctx.rotate(pose.heading);
-    ctx.fillStyle = speedColor(veh.v / limit);
+    ctx.fillStyle = carColor(veh.id);
     ctx.fillRect(-L / 2, -W / 2, L, W);
     if (detail) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.strokeStyle = COLORS.ink;
+      ctx.lineWidth = 0.8 / view.scale;
+      ctx.strokeRect(-L / 2, -W / 2, L, W);
+      ctx.fillStyle = COLORS.window;
       if (veh.truck) ctx.fillRect(L / 2 - 3.2, -W / 2, 0.5, W);
       else ctx.fillRect(L / 2 - 1.9, -W / 2 + 0.2, 0.7, W - 0.4);
     }
-    if (veh.acc < -1.5) {
+    // Brake lights: slowing hard, or stopped in a queue.
+    if (veh.acc < -1.5 || veh.v < 1) {
       ctx.fillStyle = COLORS.brake;
-      ctx.fillRect(-L / 2 - 0.15, -W / 2, 0.45, 0.5);
-      ctx.fillRect(-L / 2 - 0.15, W / 2 - 0.5, 0.45, 0.5);
+      ctx.fillRect(-L / 2 - 0.25, -W / 2, 0.6, 0.6);
+      ctx.fillRect(-L / 2 - 0.25, W / 2 - 0.6, 0.6, 0.6);
     }
     if (veh.failing) drawHazards(ctx, now, L, W, view.scale);
     if (veh.stalled) {
@@ -150,8 +154,7 @@ export function drawQueues(ctx: CanvasRenderingContext2D, sim: Simulation, view:
   const cl = net.centerline;
   ctx.save();
   ctx.strokeStyle = COLORS.queue;
-  ctx.lineCap = 'round';
-  ctx.lineWidth = Math.max(1.2, 5 / view.scale);
+  ctx.lineWidth = Math.max(1.2, 6 / view.scale);
   for (const c of sim.metrics.clusters) {
     const d = c.dir * edge;
     ctx.beginPath();
@@ -178,19 +181,40 @@ export function drawSpillLabels(ctx: CanvasRenderingContext2D, sim: Simulation, 
   const net = sim.net;
   ctx.save();
   cam.applyScreen(ctx);
-  ctx.font = '600 12px system-ui, sans-serif';
+  ctx.font = roadFont(15);
   for (const c of sim.metrics.clusters) {
     if (c.spill <= 0) continue;
     const waiting = sim.pending[dirIndex(c.dir)].length;
+    const text = `${c.dir > 0 ? '◀ ' : ''}${waiting} Cars Still Waiting to Enter (≈${fmtLength(c.spill)})${c.dir < 0 ? ' ▶' : ''}`;
+    const w = tagWidth(ctx, text);
     const p = cam.toScreen(net.centerline.toWorld(net.sOf(c.dir, 0), c.dir * (edge + 4)));
-    const x = Math.min(cam.width - 230, Math.max(8, p.x - (c.dir > 0 ? 0 : 220)));
-    const y = Math.min(cam.height - 10, Math.max(16, p.y));
-    const text = `${c.dir > 0 ? '◀' : ''} ${waiting} cars still waiting to enter (≈${fmtLength(c.spill)}) ${c.dir < 0 ? '▶' : ''}`;
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    const w = ctx.measureText(text).width + 12;
-    ctx.fillRect(x - 6, y - 13, w, 19);
-    ctx.fillStyle = '#ffb4b4';
-    ctx.fillText(text, x, y);
+    const x = Math.min(cam.width - w - 10, Math.max(10, p.x - (c.dir > 0 ? 0 : w)));
+    const y = Math.min(cam.height - TAG_HEIGHT - 10, Math.max(10, p.y - TAG_HEIGHT / 2));
+    drawTag(ctx, text, x, y, QUEUE_TAG);
+  }
+  ctx.restore();
+}
+
+const QUEUE_TAG = { paper: COLORS.queue, ink: '#ffffff' };
+
+/** How long each queue in view is, on a red tag beside its bar. Short ones are left out. */
+export function drawQueueLengths(ctx: CanvasRenderingContext2D, sim: Simulation, view: RoadView, cam: Camera, edge: number, fmtLength: (m: number) => string): void {
+  const net = sim.net;
+  ctx.save();
+  cam.applyScreen(ctx);
+  ctx.font = roadFont(15);
+  for (const c of sim.metrics.clusters) {
+    // One that runs off the map has its own tag there.
+    if (c.vehicles === 0 || c.spill > 0) continue;
+    const text = `Queue: ${fmtLength(c.xHead - c.xTail)}`;
+    const w = tagWidth(ctx, text);
+    const ends = [net.sOf(c.dir, c.xTail), net.sOf(c.dir, c.xHead)];
+    const a = Math.max(Math.min(...ends), view.s0 + 60);
+    const b = Math.min(Math.max(...ends), view.s1 - 60);
+    if ((b - a) * view.scale < w) continue;
+    const at = cam.toScreen(net.centerline.toWorld((a + b) / 2, c.dir * edge));
+    const mid = cam.toScreen(net.centerline.toWorld((a + b) / 2, 0));
+    drawTag(ctx, text, at.x - w / 2, at.y > mid.y ? at.y + 5 : at.y - 5 - TAG_HEIGHT, QUEUE_TAG);
   }
   ctx.restore();
 }

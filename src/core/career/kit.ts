@@ -37,14 +37,14 @@ export interface KitItemInfo {
 
 // Prices are first guesses, to be balanced once there are more jobs (docs/career-plan.md, step 6).
 export const KIT: Record<KitItemId, KitItemInfo> = {
-  cone: { label: 'Cones', one: 'cone', many: 'cones', help: 'Plain traffic cones. A cone line uses one every 10 m (33 ft).', price: 25, start: 150, kind: 'count', spacing: 10 },
-  drum: { label: 'Drums', one: 'drum', many: 'drums', help: 'Orange drums. Drivers give them more room, and they protect workers a little. One every 10 m (33 ft) of line.', price: 60, start: 0, kind: 'count', spacing: 10 },
-  barrier: { label: 'Concrete barrier', one: 'barrier section', many: 'barrier sections', help: 'Concrete barrier in 6 m (20 ft) sections. Shields workers almost completely, and is required between fast lanes going opposite ways. One section per 6 m of line.', price: 600, start: 0, kind: 'count', spacing: 6 },
+  cone: { label: 'Cones', one: 'cone', many: 'cones', help: 'Plain traffic cones. A cone line uses one every 33 ft.', price: 25, start: 150, kind: 'count', spacing: 10 },
+  drum: { label: 'Drums', one: 'drum', many: 'drums', help: 'Orange drums. Drivers give them more room, and they protect workers a little. One every 33 ft of line.', price: 60, start: 0, kind: 'count', spacing: 10 },
+  barrier: { label: 'Concrete barrier', one: 'barrier section', many: 'barrier sections', help: 'Concrete barrier in 20 ft sections. Shields workers almost completely, and is required between fast lanes going opposite ways. One section per 20 ft of line.', price: 600, start: 0, kind: 'count', spacing: 6 },
   warningSign: { label: 'Road work ahead signs', one: 'road work ahead sign', many: 'road work ahead signs', help: 'Drivers past it start moving over earlier.', price: 400, start: 2, kind: 'count' },
   speedSign: { label: 'Reduced speed signs', one: 'reduced speed sign', many: 'reduced speed signs', help: "Starts a phase's lower speed limit ahead of the work.", price: 300, start: 0, kind: 'count' },
   arrowBoard: { label: 'Arrow boards', one: 'arrow board', many: 'arrow boards', help: 'A flashing board that shows drivers which way to merge, so they move over much earlier.', price: 8_000, start: 0, kind: 'count' },
   lightTowers: { label: 'Light towers', one: 'set of light towers', many: 'sets of light towers', help: 'Lights up the work after dark.', price: 15_000, start: 0, kind: 'machine', unlocks: 'night shifts and round-the-clock work' },
-  paver: { label: 'Paving machine', one: 'paving machine', many: 'paving machines', help: 'Lays temporary pavement.', price: 60_000, start: 0, kind: 'machine', unlocks: 'the Pave tool and "Pave under"' },
+  paver: { label: 'Paving machine', one: 'paving machine', many: 'paving machines', help: 'Lays temporary pavement.', price: 60_000, start: 0, kind: 'machine', unlocks: 'the Pave tool and "Pave Under"' },
   lineTruck: { label: 'Line painting truck', one: 'line painting truck', many: 'line painting trucks', help: 'Paints temporary lane lines and grinds off the old ones.', price: 40_000, start: 0, kind: 'machine', unlocks: 'shifting lanes (the Lanes tool)' },
 };
 

@@ -1,16 +1,59 @@
+/* What every page starts from: dark bars and light words. The papers are in paper.css. */
+
 :root {
   color-scheme: dark;
   --bg: #14171b;
+  /* Bars, side panels and boxes. */
   --panel: #1c2026;
-  --line: #2c323a;
+  --btn: #2a3038;
+  /* Quiet areas, and what the pointer is over. */
+  --soft: #39414b;
+  --faint: #252a31;
+  /* Outlines of boxes and buttons, and the thinner lines inside them. */
+  --line: #4d5763;
+  --rule: #39414b;
   --text: #e6e8eb;
-  --muted: #98a2ad;
-  --accent: #ff8a1f;
-  --bad: #ff6b6b;
+  /* Words on a light button. */
+  --on-light: #14171b;
+  --muted: #a6b0ba;
+  /* Things that can't be used now. */
+  --off: #8f99a4;
+  /* Road names and links. */
+  --blue: #7cc0ff;
+  --bad: #ff8f8f;
+  --bad-soft: #35211f;
+  --good: #7cf2b0;
+  --good-soft: #1c2f28;
+  --warn: #ffd166;
+  --warn-soft: #332c1c;
+  --text-font: 'Public Sans', system-ui, 'Segoe UI', sans-serif;
+  --head-font: var(--text-font);
 }
 
 * {
   box-sizing: border-box;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--head-font);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+b,
+strong {
+  font-weight: 700;
+}
+
+a {
+  color: var(--blue);
+}
+
+:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
 }
 
 html,
@@ -19,7 +62,7 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font: 500 15px/1.4 var(--text-font);
 }
 
 #app {
@@ -35,7 +78,7 @@ body {
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 2px solid var(--line);
   background: var(--panel);
   white-space: nowrap;
   overflow: hidden;
@@ -49,16 +92,8 @@ body {
   display: inline-flex;
 }
 
-#topbar .group .btn {
-  border-radius: 0;
-}
-
-#topbar .group .btn:first-child {
-  border-radius: 4px 0 0 4px;
-}
-
-#topbar .group .btn:last-child {
-  border-radius: 0 4px 4px 0;
+#topbar .group .btn + .btn {
+  margin-left: -2px;
 }
 
 .clock {
@@ -67,33 +102,10 @@ body {
   min-width: 44px;
 }
 
-.legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.legend .ramp {
-  width: 90px;
-  height: 8px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, hsl(4, 78%, 56%), hsl(60, 78%, 53%), hsl(122, 78%, 50%));
-}
-
-.legend .queue-swatch {
-  width: 18px;
-  height: 5px;
-  margin-left: 10px;
-  border-radius: 3px;
-  background: rgba(235, 45, 45, 0.85);
-}
-
 #overviewWrap {
   grid-column: 1;
   grid-row: 2;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 2px solid var(--line);
   min-width: 0;
 }
 
@@ -130,39 +142,11 @@ canvas.viewport:active {
   left: 10px;
   bottom: 8px;
   padding: 3px 8px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.5);
-  color: var(--muted);
-  font-size: 12px;
-  pointer-events: none;
-}
-
-#panel {
-  grid-column: 2;
-  grid-row: 2 / 4;
-  overflow-y: auto;
-  border-left: 1px solid var(--line);
+  border: 2px solid var(--line);
   background: var(--panel);
-  padding: 10px 14px 28px;
-}
-
-#panel section {
-  border-top: 1px solid var(--line);
-  padding: 8px 0 10px;
-}
-
-#panel h3 {
-  margin: 0 0 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.desc {
-  margin: 2px 0 10px;
   color: var(--text);
+  font-size: 14px;
+  pointer-events: none;
 }
 
 .muted {
@@ -170,24 +154,23 @@ canvas.viewport:active {
 }
 
 .btn {
-  background: #2a3038;
+  background: var(--btn);
   color: var(--text);
-  border: 1px solid #39414b;
-  border-radius: 4px;
+  border: 2px solid var(--line);
+  border-radius: 0;
   padding: 4px 10px;
-  font: inherit;
+  font: 600 15px/1.35 var(--text-font);
   cursor: pointer;
 }
 
 .btn:hover {
-  background: #333a44;
+  background: var(--soft);
 }
 
 .btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #1b1206;
-  font-weight: 600;
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--on-light);
 }
 
 .btn.wide {
@@ -195,30 +178,12 @@ canvas.viewport:active {
 }
 
 select {
-  background: #2a3038;
+  background: var(--btn);
   color: var(--text);
-  border: 1px solid #39414b;
-  border-radius: 4px;
+  border: 2px solid var(--line);
+  border-radius: 0;
   padding: 4px 6px;
   font: inherit;
-}
-
-label.slider {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  row-gap: 1px;
-  margin-bottom: 6px;
-}
-
-label.slider .value {
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-label.slider input {
-  grid-column: 1 / 3;
-  width: 100%;
-  accent-color: var(--accent);
 }
 
 table.readout {
@@ -241,22 +206,10 @@ table.readout tbody th {
 
 table.readout thead th {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 14px;
 }
 
 table.readout td.bad {
   color: var(--bad);
   font-weight: 600;
-}
-
-.inspect div {
-  margin-bottom: 2px;
-}
-
-.inspect .btn {
-  margin-top: 6px;
-}
-
-.eval {
-  margin-top: 8px;
 }

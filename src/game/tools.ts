@@ -11,6 +11,7 @@ import type { LaneNetwork } from '../core/sim/laneNetwork';
 import { PULL_OFF, pullOffAt, type PullOffSpot } from '../core/sim/pullOff';
 import { ftToM, mToFt, msToMph } from '../core/units';
 import type { Camera } from '../render/camera';
+import { signRadius } from '../render/signs';
 import type { PointerTool } from '../render/viewport';
 import type { PlanStore } from './store';
 
@@ -36,7 +37,6 @@ export interface Readout {
 /** How far from the centerline the editable road extends (the verge beyond is ignored). */
 const ROAD_HALF = 24;
 const GRAB_PX = 9;
-const TOUCH_GRAB_PX = 22;
 /** Signs may stand this far out from the centerline at most (the edge of the verge). */
 const SIGN_MAX_D = 44;
 
@@ -66,8 +66,6 @@ export interface ToolInfo {
   icon: string;
   /** One line for the tool options bar. */
   short: string;
-  /** The same line for the phone layout, where there is no mouse or keyboard. */
-  touch: string;
   /** What the tool is for, in a sentence. */
   what: string;
   /** How to use it, one step per line. */
@@ -80,16 +78,14 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'V',
     icon: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     short: 'Drag to move around, scroll to zoom. Nothing changes in this mode.',
-    touch: 'Drag to move around, pinch to zoom. Nothing changes in this mode.',
     what: 'Move around the road without changing anything.',
-    steps: ['Drag to pan.', 'Scroll to zoom in and out.', 'Click the strip at the top to jump along the road.'],
+    steps: ['Drag to pan.', 'Scroll to zoom in and out.', 'Click the small map above the road to jump along it.'],
   },
   split: {
     label: 'Split',
     key: 'S',
     icon: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
     short: 'Click the road to cut the project into segments.',
-    touch: 'Tap the road to cut the project into segments. Drag a split to move it.',
     what: 'Cut the project into segments that can go into different phases.',
     steps: ['Click the road inside the project to add a split.', 'Drag a split to move it.', 'Right-click a split (or press Delete) to remove it.'],
   },
@@ -98,7 +94,6 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'W',
     icon: '<path d="M3 18h18M5 18v-3a7 7 0 0 1 14 0v3M10 8.5V5h4v3.5"/>',
     short: 'Click work zones to put them in the selected phase.',
-    touch: 'Tap a work zone to put it in the selected phase. Tap again to take it out.',
     what: 'Decide which work happens in the selected phase.',
     steps: ['Click a work zone to put it in the selected phase. Click again to take it out.', 'Drag across several zones to change them all at once.', 'Right-click a zone to take it out of its phase.'],
   },
@@ -107,7 +102,6 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'L',
     icon: '<path d="M6 3v5c0 4 12 4 12 8v5M6 21v-5M18 3v5"/>',
     short: 'Click a lane to pin it, then drag the pin sideways to shift the lane.',
-    touch: 'Tap a lane to pin it, then drag the pin sideways to shift the lane.',
     what: 'Shift lanes sideways to make room for the work.',
     steps: [
       'Click a lane to drop a pin, then drag the pin sideways.',
@@ -121,7 +115,6 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'C',
     icon: '<path d="M10 3h4l5 16H5z"/><path d="M8.2 10h7.6M6.9 14.5h10.2M3 19h18"/>',
     short: 'Drag to draw a line of cones. Traffic cannot cross it.',
-    touch: 'Drag on the road to draw a line of cones. Use two fingers to move around.',
     what: 'Draw lines of cones, drums or barrier to close lanes and protect workers.',
     steps: [
       'Drag on the road to draw a line. Traffic cannot cross it.',
@@ -135,14 +128,13 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'B',
     icon: '<rect x="3" y="4" width="14" height="6" rx="1.5"/><path d="M17 7h3v5h-8v3"/><rect x="10" y="15" width="4" height="6" rx="1"/>',
     short: 'Drag for a rectangle, or click corners to outline any shape.',
-    touch: 'Drag for a rectangle, or tap corners one by one to outline any shape.',
     what: 'Lay temporary pavement for traffic, or build emergency pull-offs for broken-down cars.',
     steps: [
-      'To build a pull-off, pick Pull-off in the bar above the road, then click beside a lane. Drag a pull-off to move it.',
+      'To build a pull-off, pick Pull-Off beside the tools, then click beside a lane. Drag a pull-off to move it.',
       'Drag to pave a rectangle.',
       'Or click corners to outline any shape. Click the first corner, press Enter or double-click to finish. Esc cancels.',
       'Right-click a patch to delete it, or click it and press Delete.',
-      'Drag a corner to move it. Right-click a corner to remove it. Paving made with "Pave under" shows its corners once selected.',
+      'Drag a corner to move it. Right-click a corner to remove it. Paving made with "Pave Under" shows its corners once selected.',
       'Hold Alt to turn off snapping. Paving only costs money where it covers bare ground.',
     ],
   },
@@ -151,10 +143,9 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     key: 'G',
     icon: '<path d="M12 2.5 19.5 10 12 17.5 4.5 10z"/><path d="M12 17.5V22M12 7v3.5M12 13v.01"/>',
     short: 'Click anywhere off the open lanes to put up a sign facing that side\'s traffic.',
-    touch: 'Tap anywhere off the open lanes to put up a sign facing that side\'s traffic.',
     what: 'Put up signs and arrow boards that warn drivers ahead of the work.',
     steps: [
-      'Pick a sign in the bar above the road, then click where it should stand. It can go anywhere except a lane traffic is using.',
+      'Pick a sign beside the tools, then click where it should stand. It can go anywhere except a lane traffic is using.',
       'It faces the traffic on the side you click. Click a sign to select it, then Flip turns it to face the other way.',
       'Drag a sign to move it. Right-click or Delete removes it.',
       'Warning signs and arrow boards make drivers merge earlier where a lane closes without a cone taper.',
@@ -261,7 +252,7 @@ export class Editor {
 
   private splitAt(p: StationOffset): Target | null {
     if (Math.abs(p.d) > ROAD_HALF) return null;
-    const tol = this.px(this.grabPx);
+    const tol = this.px(GRAB_PX);
     let best: Target | null = null;
     let bestDist = tol;
     this.host.store.plan.splits.forEach((s, index) => {
@@ -290,7 +281,7 @@ export class Editor {
   }
 
   private pinAt(p: StationOffset): Target | null {
-    const tol = this.px(this.grabPx);
+    const tol = this.px(GRAB_PX);
     let best: Target | null = null;
     let bestDist = tol;
     for (const lc of this.phase.control.lanes) {
@@ -319,7 +310,7 @@ export class Editor {
   }
 
   private coneAt(p: StationOffset): Target | null {
-    const tol = this.px(this.grabPx);
+    const tol = this.px(GRAB_PX);
     const cones = this.phase.control.cones;
     for (let i = cones.length - 1; i >= 0; i--) {
       const c = cones[i];
@@ -339,7 +330,7 @@ export class Editor {
 
   private signAt(p: StationOffset): Target | null {
     const signs = this.phase.control.signs ?? [];
-    const tol = this.px(this.grabPx);
+    const tol = this.px(signRadius(this.host.cam.scale));
     for (let i = signs.length - 1; i >= 0; i--) {
       const g = signs[i];
       if (Math.abs(g.s - p.s) < Math.max(tol, 2) && Math.abs(p.d - signD(g)) < Math.max(tol, 1.5)) return { kind: 'sign', index: i };
@@ -348,7 +339,7 @@ export class Editor {
   }
 
   private paveAt(p: StationOffset): Target | null {
-    const tol = this.px(this.grabPx);
+    const tol = this.px(GRAB_PX);
     const ps = this.phase.control.paving;
     const bays = this.paveMode === 'bay';
     for (let i = ps.length - 1; i >= 0 && !bays; i--) {
@@ -538,7 +529,7 @@ export class Editor {
   private signReadout(sign: Sign): Readout {
     const cost = this.level.costs.signEach[sign.kind];
     const lines = [`${SIGNS[sign.kind].label} at ${fmtStation(sign.s)}, facing ${this.level.directionNames[sign.dir > 0 ? 0 : 1].toLowerCase()} traffic`, `$${cost.toLocaleString()} to set up and take down`];
-    if (sign.kind === 'speed' && this.phase.control.speedLimitMph === undefined) lines.push('Does nothing until you set a speed limit in the side panel.');
+    if (sign.kind === 'speed' && this.phase.control.speedLimitMph === undefined) lines.push("Does nothing until you set a speed limit in the phase's details.");
     return { at: { s: sign.s, d: signD(sign) }, lines };
   }
 
@@ -621,7 +612,7 @@ export class Editor {
     const pt = this.snapPave(p, this.paveMagnets(null), free);
     const first = draft[0];
     const last = draft[draft.length - 1];
-    if (draft.length >= 3 && Math.hypot(first.s - p.s, first.d - p.d) < this.px(this.grabPx)) {
+    if (draft.length >= 3 && Math.hypot(first.s - p.s, first.d - p.d) < this.px(GRAB_PX)) {
       this.finishDraft();
       return;
     }
@@ -632,52 +623,32 @@ export class Editor {
     draft.push(pt);
   }
 
-  /** Take back the last corner of the outline being drawn. */
-  undoCorner(): boolean {
-    if (!this.draft) return false;
-    this.draft.pop();
-    if (this.draft.length === 0) this.draft = null;
-    return true;
-  }
+  // ---------- held keys ----------
 
-  // ---------- touch helpers ----------
-
-  /** On-screen stand-ins for Shift (keep straight / keep the station) and Alt (no snapping). */
-  lockStraight = false;
-  noSnap = false;
-  /** How close (in screen pixels) a press must be to grab something; fingers need more room. */
-  private grabPx = GRAB_PX;
-
+  /** Shift: keep a line straight along the road, or a pin at its station. */
   private straight(e: PointerEvent): boolean {
-    return e.shiftKey || this.lockStraight;
+    return e.shiftKey;
   }
 
+  /** Alt: no snapping. */
   private free(e: PointerEvent): boolean {
-    return e.altKey || this.noSnap;
-  }
-
-  private setGrab(e: PointerEvent | null): void {
-    if (e) this.grabPx = e.pointerType === 'touch' ? TOUCH_GRAB_PX : GRAB_PX;
+    return e.altKey;
   }
 
   // ---------- pointer handling ----------
 
   readonly pointer: PointerTool = {
-    hover: (w, e) => {
-      this.setGrab(e);
-      // A finger has no hover: the line from the last corner and the sign preview would only trail behind it.
-      const touch = e?.pointerType === 'touch';
-      this.cursor = w && this.draft && !touch ? this.sd(w) : null;
+    hover: (w) => {
+      this.cursor = w && this.draft ? this.sd(w) : null;
       if (this.drag) return;
       this.hover = w ? this.targetAt(this.sd(w)) : null;
-      if (this.tool === 'signs' && w && !this.hover && !touch) {
+      if (this.tool === 'signs' && w && !this.hover) {
         const at = this.signSpot(this.sd(w));
         this.signGhost = { at, ok: this.signSpotOk(at) };
       } else this.signGhost = null;
-      this.bayGhost = this.tool === 'pave' && this.paveMode === 'bay' && w && !this.hover && !touch && this.onRoad(this.sd(w)) ? this.baySpot(this.sd(w)) : null;
+      this.bayGhost = this.tool === 'pave' && this.paveMode === 'bay' && w && !this.hover && this.onRoad(this.sd(w)) ? this.baySpot(this.sd(w)) : null;
     },
     down: (w, e) => {
-      this.setGrab(e);
       const lock = this.host.locked?.(this.tool);
       if (lock) {
         this.host.message(lock);
@@ -713,7 +684,7 @@ export class Editor {
         return true;
       }
       if (e.button !== 0) return false;
-      // The corner goes down on release, so a second finger (to pinch or pan) can still call it off.
+      // The corner goes down on release, wherever the pointer has got to by then.
       let at = p;
       let free = this.free(e);
       this.onMove = (q, ev) => {
@@ -1031,11 +1002,6 @@ export class Editor {
   cancelDrag(): void {
     this.draft = null;
     this.cursor = null;
-    this.cancelPress();
-  }
-
-  /** Call off the press in progress only (a second finger came down to pinch); an outline being drawn stays. */
-  cancelPress(): void {
     if (!this.drag) return;
     this.drag = null;
     this.onMove = null;

@@ -4,15 +4,21 @@ import { SELL_BACK, buy, cantBuy, cantSell, jobPay, offerOf, payout, sell, sellP
 import { sidesWords, workLength } from '../levels/careerLevels';
 import { CATALOGUE, contractJob, jobOnBoard, type ContractJob } from '../levels/jobs';
 import { defaultStore } from '../platform/storage';
-import { el, tip, tooltip } from '../ui/dom';
-import { initialLayout, rememberLayout, type Layout } from '../ui/layout';
+import { drawJobPicture } from '../render/jobPicture';
+import { el, icon, tip, tooltip } from '../ui/dom';
+import { binderClip, formNumber } from '../ui/paper';
+import { titleCase } from '../ui/words';
+import { buyMissing } from './buyKit';
 import { boardRng, hasCareer, loadCareer, planKey, resetCareer, saveCareer } from './careerStore';
+import { routeShield, workArt } from './jobArt';
+import { CREDIT, titleScene } from './titleScene';
 import '../ui/app.css';
+import '../ui/paper.css';
 import '../game/game.css';
 import './career.css';
 
 /**
- * The game's start page, with four views: the start screen (pick career or
+ * The game's start page, with four views: the title page (pick career or
  * free play), the job board, a job's contract screen, and the yard where
  * equipment is bought and sold. The web address says which (none, ?career=1,
  * ?contract=<id>, ?yard=1), so links and the Back button work.
@@ -22,8 +28,6 @@ const storage = defaultStore();
 let save = loadCareer(storage);
 
 const fmtMoney = (n: number): string => `$${Math.round(n).toLocaleString()}`;
-/** Star limits: to the nearest $100, so a limit of $30,500 does not read as $31k. */
-const fmtK = (n: number): string => `$${(Math.round(n / 100) / 10).toLocaleString()}k`;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const starsText = (n: number): string => '★'.repeat(n) + '☆'.repeat(3 - n);
 
@@ -41,8 +45,6 @@ function viewFromUrl(): View {
 
 function urlFor(view: View): string {
   const q = new URLSearchParams();
-  const layout = new URLSearchParams(location.search).get('layout');
-  if (layout) q.set('layout', layout);
   if (view.kind === 'board') q.set('career', '1');
   if (view.kind === 'contract') q.set('contract', view.job.id);
   if (view.kind === 'yard') {
@@ -105,10 +107,8 @@ const link = (label: string, href: string, cls = 'btn'): HTMLAnchorElement => el
 
 const app = document.getElementById('app') as HTMLDivElement;
 app.classList.add('board');
-document.body.classList.add('board-page');
 const bankEl = el('span', { class: 'bank' });
 const repEl = el('span', { class: 'rep' });
-const layoutBtn = el('button', { class: 'btn' });
 const navMenu = button('← Menu', () => go({ kind: 'menu' }));
 const navBoard = button('Jobs', () => go({ kind: 'board' }));
 const navYard = button('Yard', () => go({ kind: 'yard' }));
@@ -118,80 +118,64 @@ const top = el(
   el('strong', { class: 'title' }, 'RoadPhaser'),
   el('span', { class: 'nav' }, navMenu, navBoard, navYard),
   el('span', { class: 'spacer' }),
-  bankEl,
   repEl,
-  layoutBtn,
+  bankEl,
 );
 const main = el('main', { class: 'board-main' });
-app.append(top, main);
+// Always in the page, though only the title page shows it: taking it out and back would restart the cars.
+app.append(titleScene(), top, main);
 
 tooltip(bankEl, () => tip('Bank', ['Your money for buying equipment. It never goes below zero.']));
 tooltip(repEl, () => tip('Reputation', ['Total stars from the contracts you have handed in.', `Contracts handed in: ${save.done}.`]));
 tooltip(navYard, () => tip('Yard', ['Buy and sell equipment. In a career job you can only use what you own.']));
-tooltip(navMenu, () => tip('Menu', ['Back to the start screen. Your career is saved.']));
-
-let layout: Layout = initialLayout(storage);
-function setLayout(l: Layout, remember: boolean): void {
-  layout = l;
-  if (remember) rememberLayout(storage, l);
-  document.body.classList.toggle('phone', l === 'phone');
-  layoutBtn.textContent = l === 'phone' ? 'Desktop view' : 'Phone view';
-}
-layoutBtn.addEventListener('click', () => setLayout(layout === 'phone' ? 'desktop' : 'phone', true));
+tooltip(navMenu, () => tip('Menu', ['Back to the title page. Your career is saved.']));
 
 function render(): void {
   bankEl.textContent = fmtMoney(save.bank);
-  repEl.textContent = `★ ${save.stars}`;
-  navBoard.classList.toggle('active', view.kind === 'board');
+  repEl.textContent = `★ ${plural(save.stars, 'Star')}`;
+  // A contract is one of the jobs.
+  navBoard.classList.toggle('active', view.kind === 'board' || view.kind === 'contract');
   navYard.classList.toggle('active', view.kind === 'yard');
-  // The start screen has no career bar: you haven't picked a mode yet.
+  // The title page has no career bar: you haven't picked a mode yet.
   app.classList.toggle('menu', view.kind === 'menu');
+  app.classList.toggle('desk', view.kind !== 'menu');
+  main.classList.toggle('on-desk', view.kind !== 'menu');
   main.replaceChildren(...(view.kind === 'menu' ? menuView() : view.kind === 'board' ? boardView() : view.kind === 'contract' ? contractView(view.job) : yardView(view.from)));
-  document.title = view.kind === 'menu' ? 'RoadPhaser' : `${view.kind === 'board' ? 'Job board' : view.kind === 'contract' ? view.job.title : 'Yard'} · RoadPhaser`;
+  document.title = view.kind === 'menu' ? 'RoadPhaser' : `${view.kind === 'board' ? 'Job Board' : view.kind === 'contract' ? titleCase(view.job.title) : 'Yard'} · RoadPhaser`;
 }
 
-// ---------- start screen ----------
+// ---------- title page ----------
 
-/** Go to the job board, saving a new career first so the start screen offers to continue it next time. */
+/** Go to the job board, saving a new career first so the title page offers to continue it next time. */
 function openCareer(): void {
   if (!hasCareer(storage)) saveCareer(storage, save);
   go({ kind: 'board' });
 }
 
+/** An arrow like the ones on exit signs. */
+const exitArrow = (): HTMLElement => icon('<path d="M5 19 18 6M8 5h11v11" stroke-width="4" stroke-linecap="butt"/>');
+
 function menuView(): HTMLElement[] {
   const started = hasCareer(storage);
-  const career = el(
-    'div',
-    { class: 'mode-card', role: 'button', tabindex: '0' },
-    el('h2', {}, 'Career'),
-    el('p', {}, 'Run a road contracting company. Take contracts, plan the work, and spend what you earn on more equipment.'),
+  const career = button('', () => openCareer(), 'exit-strip');
+  career.append(
     started
-      ? el('p', { class: 'mode-status' }, `Bank ${fmtMoney(save.bank)} · `, el('span', { class: 'rep' }, `★ ${save.stars}`))
-      : el('p', { class: 'mode-status muted' }, `You start with ${fmtMoney(save.bank)} and a few cones and signs.`),
-    el('div', { class: 'row' }, button(started ? 'Continue career' : 'Start a career', () => openCareer(), 'btn primary big')),
+      ? el('span', {}, 'Continue Career Mode', el('small', {}, el('span', {}, `${fmtMoney(save.bank)} in the Bank`), el('span', {}, `★ ${plural(save.stars, 'Star')}`)))
+      : 'Start Career Mode',
+    exitArrow(),
   );
-  const free = el(
-    'div',
-    { class: 'mode-card', role: 'button', tabindex: '0' },
-    el('h2', {}, 'Free play'),
-    el('p', {}, 'Plan any job with every tool unlocked and no budget.'),
-    el('p', { class: 'mode-status muted' }, 'Free play does not affect your career.'),
-    el('div', { class: 'row' }, link('Play free', editorUrl(null), 'btn primary big')),
-  );
-  // The whole card is a target, not just its button.
-  const pick = (card: HTMLElement, choose: () => void): void => {
-    card.addEventListener('click', (e) => {
-      if (!(e.target as HTMLElement).closest('button, a')) choose();
-    });
-    card.addEventListener('keydown', (e) => e.key === 'Enter' && choose());
-  };
-  pick(career, () => openCareer());
-  pick(free, () => location.assign(editorUrl(null)));
+  const free = link('', editorUrl(null), 'road-sign free');
+  free.append(el('h2', {}, 'Free Play', exitArrow()), el('p', {}, 'Any job, every tool, no budget. Your career is not affected.'));
   return [
-    el('h1', { class: 'menu-title' }, 'RoadPhaser'),
-    el('p', { class: 'lead menu-lead' }, 'Plan road work and traffic control, then run traffic through it.'),
-    el('div', { class: 'mode-grid' }, career, free),
-    el('p', { class: 'muted menu-foot' }, 'To test traffic without a plan, open the ', el('a', { href: './sandbox.html' }, 'traffic sandbox'), '.'),
+    el(
+      'div',
+      { class: 'title-signs' },
+      el('div', { class: 'exit-tab' }, 'EXIT ', el('b', {}, '4')),
+      el('div', { class: 'road-sign main' }, el('h1', {}, 'RoadPhaser'), el('p', {}, 'Plan road work and traffic control, then run traffic through it.'), career),
+      free,
+    ),
+    // On the orange sign in the scenery, which screen readers skip.
+    el('p', { class: 'unseen' }, CREDIT),
   ];
 }
 
@@ -207,69 +191,136 @@ function missingWords(missing: Kit): string {
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : (parts[0] ?? '');
 }
 
-/** The road and the work in a few facts, for the card and the contract. */
-function jobFacts(job: ContractJob): [string, string][] {
-  const [a, b] = job.level.demand;
-  return [
-    ['Work', `${workLength(job.spec)}, ${sidesWords(job.spec, job.level.directionNames)}`],
-    ['Rush hour', `${Math.max(a, b).toLocaleString()} vehicles an hour each way`],
-    ['Speed limit', `${job.spec.mph} mph`],
-  ];
-}
+/** "I-65": short enough for a box on a form. */
+const shortRoute = (route: string): string => route.replace('Interstate ', 'I-').replace('US Highway', 'US').replace('State Route', 'SR');
 
-const factsTable = (job: ContractJob): HTMLElement => el('table', { class: 'facts job-facts-table' }, el('tbody', {}, ...jobFacts(job).map(([k, v]) => el('tr', {}, el('th', {}, k), el('td', {}, v)))));
-
-function jobCard(job: ContractJob): HTMLElement {
-  const { offer } = job;
-  const missing = kitShortfall(job.requiredKit, save.owned);
-  const can = kitPrice(missing) === 0;
-  const status = offer.taken
-    ? el('p', { class: 'job-status taken' }, offer.best ? `Under way: ready to hand in with ${starsText(offer.best.stars)}` : 'Under way')
-    : can
-      ? el('p', { class: 'job-status ok' }, '✓ You can take this')
-      : el('p', { class: 'job-status no' }, `You need ${missingWords(missing)} (${fmtMoney(kitPrice(missing))}).`);
-  const card = el(
-    'div',
-    { class: `job-card${offer.taken ? ' taken' : can ? '' : ' cant'}`, role: 'button' },
-    el('div', { class: 'job-route' }, offer.route),
-    el('h2', {}, job.work),
-    el('p', { class: 'muted small' }, `Mile ${offer.mile}, near ${offer.place}`),
-    el('p', {}, job.teaser),
-    factsTable(job),
-    el('div', { class: 'job-facts' }, el('span', {}, `Pays ${fmtMoney(jobPay(job))}`)),
-    status,
-    el('div', { class: 'row' }, button(offer.taken ? 'Open' : 'See contract', () => go({ kind: 'contract', job }), can || offer.taken ? 'btn primary' : 'btn')),
-  );
-  card.addEventListener('click', (e) => {
+/** The whole paper opens the contract, not just its button. */
+function opensContract<T extends HTMLElement>(paper: T, job: ContractJob): T {
+  paper.addEventListener('click', (e) => {
     if (!(e.target as HTMLElement).closest('button')) go({ kind: 'contract', job });
   });
-  return card;
+  return paper;
+}
+
+function formBox(label: string, value: string, opts: { wide?: boolean; help?: string } = {}): HTMLElement {
+  const box = el('div', { class: `form-box${opts.wide ? ' wide' : ''}` }, el('dt', {}, label), el('dd', {}, value));
+  return opts.help ? tooltip(box, () => tip(label, [opts.help as string])) : box;
+}
+
+/** "Pipe Repair". Long names are set smaller, so each fits on one line. */
+function jobName(job: ContractJob): HTMLElement {
+  const name = el('h3', { class: 'typed job-name' }, titleCase(job.work));
+  name.style.setProperty('--letters', String(job.work.length));
+  return name;
+}
+
+/** "0.7 miles, Both Sides". "2 Pipes", not "2 Pipe Crossings", so it fits on one line. */
+function workBox(job: ContractJob, wide = false): HTMLElement {
+  const { spec, level } = job;
+  const sides = sidesWords(spec, level.directionNames).replace(/^the | side$/g, '');
+  return formBox('Work', `${titleCase(workLength(spec).replace(/ crossing(s?)$/, '$1'))}, ${titleCase(sides)}`, { wide });
+}
+
+const rushBox = (job: ContractJob): HTMLElement =>
+  formBox('Rush Hour', `${Math.max(...job.level.demand).toLocaleString()} cars/h`, { help: 'Cars and trucks per hour in each direction, at the busiest time of day.' });
+
+const seeContract = (job: ContractJob, cls: string): HTMLElement => button('See Contract', () => go({ kind: 'contract', job }), cls);
+
+/** The job to work on next, as a full form with the page's main button: one you have taken, or else one you can take. */
+function workOrder(job: ContractJob): HTMLElement {
+  const { offer, spec } = job;
+  const main = 'paper-btn main';
+  return opensContract(
+    el(
+      'article',
+      { class: 'paper work-order' },
+      binderClip(),
+      el('div', { class: 'paper-head' }, el('span', {}, 'Contract'), el('span', { class: 'typed' }, formNumber(job.offer))),
+      jobName(job),
+      el(
+        'dl',
+        { class: 'form-boxes' },
+        formBox('Road', shortRoute(offer.route)),
+        formBox('Near', offer.place),
+        workBox(job, true),
+        rushBox(job),
+        formBox('Speed Limit', `${spec.mph} mph`),
+        offer.taken
+          ? formBox('Status', offer.best ? `Ready to Hand In ${starsText(offer.best.stars)}` : 'No Stars Yet', {
+              wide: true,
+              help: offer.best ? 'Open the plan to hand it in and get paid, or to try for more stars.' : 'Open the plan and test it. You can hand it in once a test earns a star.',
+            })
+          : formBox('Equipment', 'You Have Enough ✓', { wide: true }),
+      ),
+      el('div', { class: 'job-pay' }, el('span', {}, 'Contract Pays'), el('b', { class: 'typed' }, fmtMoney(jobPay(job)))),
+      ...(offer.taken ? [button('Open the Plan', () => takeJob(job), main), seeContract(job, 'text-btn')] : [seeContract(job, main)]),
+    ),
+    job,
+  );
+}
+
+/** Whether you could start this job now, in a few words, and what is missing if not. */
+function jobStatus(job: ContractJob): HTMLElement {
+  const { offer } = job;
+  if (offer.taken) return el('p', { class: 'slip-status taken' }, offer.best ? `Taken, Ready to Hand In ${starsText(offer.best.stars)}` : 'Taken, No Stars Yet');
+  const missing = kitShortfall(job.requiredKit, save.owned);
+  const cost = kitPrice(missing);
+  if (cost === 0) return el('p', { class: 'slip-status ready' }, '✓ Ready to Take');
+  return el('p', { class: 'slip-status short' }, `Missing Equipment: ${titleCase(missingWords(missing))}, ${fmtMoney(cost)}`);
+}
+
+/** One of the other contracts, on a smaller paper of its own color. */
+function contractSlip(job: ContractJob): HTMLElement {
+  const { offer } = job;
+  return opensContract(
+    el(
+      'article',
+      { class: 'paper slip' },
+      el('div', { class: 'slip-head' }, routeShield(offer.route), el('div', {}, jobName(job), el('p', {}, `Near ${offer.place}`)), workArt(job.kind)),
+      el('dl', { class: 'form-boxes' }, workBox(job), rushBox(job)),
+      jobStatus(job),
+      el(
+        'div',
+        { class: 'slip-foot' },
+        el('span', {}, 'Pays ', el('b', { class: 'typed' }, fmtMoney(jobPay(job)))),
+        offer.taken ? button('Open the Plan', () => takeJob(job), 'paper-btn') : seeContract(job, 'paper-btn'),
+      ),
+    ),
+    job,
+  );
 }
 
 function boardView(): HTMLElement[] {
   const jobs = save.board.flatMap((o) => contractJob(o) ?? []);
-  // Jobs under way first, then the ones you can take, then the rest, each in the order they came in.
-  const rank = (j: ContractJob): number => (j.offer.taken ? 0 : canTake(j.requiredKit, save.owned) ? 1 : 2);
-  const cards = [...jobs].sort((a, b) => rank(a) - rank(b)).map(jobCard);
-  const reset = button('Start a new career', () => {
-    if (!window.confirm('Start a new career? You lose your money, equipment, stars and contracts, and the plans for the contracts on the board.')) return;
-    for (const o of save.board) storage.remove(planKey(o.id));
-    save = resetCareer(storage);
-    render();
-  });
-  tooltip(reset, () => tip('Start a new career', ['Resets your money, equipment and stars, and puts new contracts on the board.']));
-  const last = save.last;
+  const taken = jobs.filter((j) => j.offer.taken);
+  const open = jobs.filter((j) => !j.offer.taken && canTake(j.requiredKit, save.owned));
+  const locked = jobs.filter((j) => !j.offer.taken && !canTake(j.requiredKit, save.owned));
+  // One full form, then the rest on slips. There is always a job you have taken or can take.
+  const [next, ...others] = [...taken, ...open, ...locked];
+  const reset = button(
+    'Start a New Career',
+    () => {
+      if (!window.confirm('Start a new career? You lose your money, equipment, stars and contracts, and the plans for the contracts on the board.')) return;
+      for (const o of save.board) storage.remove(planKey(o.id));
+      save = resetCareer(storage);
+      render();
+    },
+    'text-btn',
+  );
+  tooltip(reset, () => tip('Start a New Career', ['Resets your money, equipment and stars, and puts new contracts on the board.']));
+  const { last } = save;
   return [
-    el('h1', {}, 'Job board'),
-    ...(last ? [el('p', { class: 'last-job' }, 'Last job: ', el('b', {}, last.title), ' ', el('span', { class: 'stars small' }, starsText(last.stars)), `, paid ${fmtMoney(last.earned)}.`)] : []),
+    el('h1', { class: 'unseen' }, 'Job Board'),
+    last
+      ? el('p', { class: 'board-note' }, 'Last Job: ', el('b', {}, titleCase(last.title)), ` ${starsText(last.stars)}, Paid `, el('b', {}, fmtMoney(last.earned)))
+      : el('p', { class: 'board-note' }, 'Take a contract, plan the work and hand it in. You keep the pay minus what your plan costs, plus a bonus for stars.'),
     el(
-      'p',
-      { class: 'lead' },
-      'Take a contract you own the equipment for, plan it and hand it in. You get the pay minus what your plan costs, plus a bonus for stars. ' +
-        'After each hand-in, new contracts come up and one or two you have not taken expire.',
+      'div',
+      { class: 'desk-top' },
+      ...(next ? [el('section', { class: 'next-job' }, el('h2', {}, next.offer.taken ? 'Current Contract:' : 'Ready to Take:'), workOrder(next))] : []),
+      ...(others.length ? [el('section', { class: 'other-jobs' }, el('h2', {}, 'Other Contracts:'), ...others.map(contractSlip))] : []),
     ),
-    el('div', { class: 'job-grid' }, ...cards),
-    el('div', { class: 'row footer' }, reset),
+    el('p', { class: 'board-foot' }, 'New contracts come up each time you hand one in, and one or two you have not taken expire.', reset),
   ];
 }
 
@@ -288,160 +339,259 @@ function takeJob(job: ContractJob): void {
   location.assign(editorUrl(job));
 }
 
+/** Pixels of the contract page's road picture. It gives way in a low window, so the main button stays in view. */
+const pictureSize = (): { width: number; height: number } => ({ width: 1068, height: Math.max(134, Math.min(178, window.innerHeight - 640)) });
+
+/** The road from above, with the work and both directions of traffic named. */
+function roadPicture(job: ContractJob): HTMLElement {
+  const { width, height } = pictureSize();
+  const canvas = el('canvas', { 'aria-hidden': 'true' });
+  drawJobPicture(canvas, job.level, width, height);
+  const [right, left] = job.level.directionNames;
+  return el(
+    'div',
+    { class: 'road-picture' },
+    canvas,
+    el('div', { class: 'road-ways' }, el('span', {}, `← ${left}`), el('span', {}, `${right} →`)),
+    el('span', { class: 'work-tag typed' }, el('i'), 'Where You Work'),
+  );
+}
+
+/** An equipment name with a dotted line under it: pointing at it says what it is for. */
+function kitName(id: KitItemId): HTMLElement {
+  const k = KIT[id];
+  return tooltip(el('b', { class: 'explained' }, titleCase(k.label)), () =>
+    tip(titleCase(k.label), [k.help, k.unlocks ? `Needed for ${k.unlocks}.` : '', k.kind === 'machine' ? `Costs ${fmtMoney(k.price)}.` : `${fmtMoney(k.price)} each.`].filter(Boolean)),
+  );
+}
+
+/** How many you have or need: a number, or Yes or No for a machine. */
+const amount = (id: KitItemId, n: number): string => (KIT[id].kind === 'machine' ? (n > 0 ? 'Yes' : 'No') : n.toLocaleString());
+
 function contractView(job: ContractJob): HTMLElement[] {
   const { level, offer } = job;
   const pay = jobPay(job);
-  const [one, two, three] = level.scoring.starCosts;
-  const req = job.requiredKit;
-  const missing = kitShortfall(req, save.owned);
+  const missing = kitShortfall(job.requiredKit, save.owned);
   const missingCost = kitPrice(missing);
-  const items = KIT_ITEMS.filter((id) => req[id] > 0);
   const can = missingCost === 0;
 
-  const starRow = (stars: 1 | 2 | 3, limit: number): HTMLElement => {
+  const starRow = (stars: 1 | 2 | 3): HTMLElement => {
     // Three stars get the 2-star bonus too: show what each level adds up to.
     const { bonus } = payout(job, { stars, cost: 0 });
     return el(
       'tr',
       {},
-      el('th', {}, el('span', { class: 'stars small' }, starsText(stars))),
-      el('td', {}, `total cost up to ${fmtK(limit)}`),
-      el('td', {}, bonus > 0 ? `+${fmtMoney(bonus)} bonus` : ''),
+      el('th', { class: 'paper-stars' }, starsText(stars)),
+      el('td', {}, 'Total Cost up to ', el('b', { class: 'typed' }, fmtMoney(level.scoring.starCosts[stars - 1]))),
+      el('td', { class: 'typed' }, bonus > 0 ? `+ ${fmtMoney(bonus)} Bonus` : ''),
     );
   };
 
-  const kitRows = items.map((id) => {
-    const k = KIT[id];
-    const ok = missing[id] === 0;
-    const fmt = (n: number): string => (k.kind === 'machine' ? (n > 0 ? 'Yes' : 'No') : n.toLocaleString());
-    return el(
+  const kitRows = KIT_ITEMS.filter((id) => job.requiredKit[id] > 0).map((id) =>
+    el(
       'tr',
-      { class: ok ? 'rec-ok' : 'rec-bad' },
-      tooltip(el('th', {}, k.label), () => tip(k.label, [k.help, k.unlocks ? `Needed for ${k.unlocks}.` : '', `${fmtMoney(k.price)} each.`].filter(Boolean))),
-      el('td', {}, fmt(req[id])),
-      el('td', {}, fmt(save.owned[id])),
-      el('td', {}, ok ? '✓ enough' : k.kind === 'machine' ? `buy one, ${fmtMoney(k.price)}` : `${missing[id].toLocaleString()} short, ${fmtMoney(missing[id] * k.price)}`),
-    );
-  });
+      { class: missing[id] ? 'short' : 'enough' },
+      el('th', {}, kitName(id)),
+      el('td', { class: 'typed' }, amount(id, job.requiredKit[id])),
+      el('td', { class: 'typed' }, amount(id, save.owned[id])),
+      el('td', { class: 'typed' }, missing[id] === 0 ? '✓ Enough' : `Buy ${missing[id].toLocaleString()}, ${fmtMoney(missing[id] * KIT[id].price)}`),
+    ),
+  );
 
   const payTip = (): HTMLElement =>
-    tip('How you are paid', [
+    tip('How You Are Paid', [
       `The contract pays ${fmtMoney(pay)}. That is the 1-star cost limit plus ${Math.round(job.payMargin * 100)}%, which varies by client.`,
       [
         "Your plan's total cost covers building, delay, safety and breakdowns.",
-        'You can play as often as you like before handing in. Your best play counts. Each contract pays once.',
+        'You can test your plan as often as you like before handing in. Your best test counts. Each contract pays once.',
         'A plan that fails or earns no stars costs you nothing.',
       ],
     ]);
 
-  const take = button(offer.taken ? 'Open the plan' : 'Take the job', () => takeJob(job), 'btn primary big');
-  if (!offer.taken && !can) take.disabled = true;
+  const toYard = (cls: string): HTMLElement => button('Go to the Yard', () => go({ kind: 'yard', from: job }), cls);
+  const next: HTMLElement[] = offer.taken
+    ? [
+        el(
+          'p',
+          { class: 'contract-note' },
+          ...(offer.best ? ['Best Test: ', el('b', { class: 'paper-stars' }, starsText(offer.best.stars)), ` at ${fmtMoney(offer.best.cost)}. Open the plan to hand it in.`] : ['You have taken this job. No test has earned a star yet.']),
+        ),
+        ...(can ? [] : [el('p', { class: 'contract-note short' }, `You sold equipment this job needs, so 3 stars will be hard or impossible. Buying it costs ${fmtMoney(missingCost)}.`)]),
+        button('Open the Plan', () => takeJob(job), 'paper-btn main'),
+        ...(can ? [] : [toYard('text-btn')]),
+      ]
+    : can
+      ? [button('Take the Job', () => takeJob(job), 'paper-btn main')]
+      : [el('p', { class: 'contract-note short' }, `Buy the missing equipment first. It costs ${fmtMoney(missingCost)}.`), toYard('paper-btn main')];
 
   return [
-    el('div', { class: 'row' }, button('← Job board', () => go({ kind: 'board' }))),
-    el('h1', {}, job.title),
-    el('p', { class: 'lead' }, level.brief),
     el(
-      'div',
-      { class: 'contract-grid' },
+      'article',
+      { class: 'paper contract' },
+      binderClip(),
+      el('div', { class: 'paper-head' }, el('span', {}, 'Contract'), el('span', { class: 'typed' }, formNumber(job.offer))),
+      el('h1', { class: 'typed' }, titleCase(job.work)),
+      el('p', { class: 'contract-brief' }, level.brief),
+      roadPicture(job),
+      el('dl', { class: 'form-boxes' }, formBox('Road', shortRoute(offer.route)), formBox('Near', offer.place), workBox(job), rushBox(job), formBox('Speed Limit', `${job.spec.mph} mph`)),
       el(
-        'section',
-        { class: 'card' },
-        el('h3', {}, 'The contract'),
-        el('div', { class: 'pay' }, tooltip(el('span', {}, fmtMoney(pay)), payTip), el('span', { class: 'muted' }, ' pay')),
-        el('p', { class: 'muted' }, 'You keep the pay minus what your plan costs, plus star bonuses.'),
-        el('table', { class: 'facts stars-table' }, el('tbody', {}, starRow(1, one), starRow(2, two), starRow(3, three))),
-        factsTable(job),
-        offer.best
-          ? el('p', {}, 'Your best play: ', el('span', { class: 'stars small' }, starsText(offer.best.stars)), ` ${fmtMoney(offer.best.cost)}. Open the plan to hand it in.`)
-          : el('p', { class: 'muted' }, offer.taken ? 'Under way. No play has earned a star yet.' : 'Not taken yet.'),
+        'div',
+        { class: 'contract-halves' },
+        el(
+          'section',
+          {},
+          el('div', { class: 'job-pay' }, el('h2', {}, 'Contract Pays'), tooltip(el('b', { class: 'typed explained' }, fmtMoney(pay)), payTip)),
+          el('p', {}, 'You keep the pay minus what your plan costs.'),
+          el('table', { class: 'paper-table' }, el('tbody', {}, starRow(3), starRow(2), starRow(1))),
+        ),
+        el(
+          'section',
+          {},
+          tooltip(el('h2', { class: 'explained' }, 'Equipment You Need'), () => tip('Equipment You Need', ['What a 3-star plan uses. You need to own all of it to take the job.'])),
+          el('table', { class: 'paper-table kit' }, el('thead', {}, el('tr', {}, ...['Item', 'Need', 'Own', ''].map((h) => el('th', {}, h)))), el('tbody', {}, ...kitRows)),
+          ...next,
+          button('Back to the Job Board', () => go({ kind: 'board' }), 'text-btn'),
+        ),
       ),
-      el(
-        'section',
-        { class: 'card' },
-        el('h3', {}, 'Required equipment'),
-        el('p', { class: 'muted' }, "The equipment a 3-star plan uses. Red items are ones you don't have enough of."),
-        el('table', { class: 'kit-table' }, el('thead', {}, el('tr', {}, el('th', {}, 'Item'), el('th', {}, 'Required'), el('th', {}, 'You own'), el('th', {}, ''))), el('tbody', {}, ...kitRows)),
-        can
-          ? el('p', { class: 'ok' }, 'You own everything this job requires.')
-          : el(
-              'div',
-              { class: 'warn-box' },
-              el('p', {}, offer.taken ? 'You have sold equipment this job requires, so 3 stars will be hard or impossible.' : "You can't take this job until you own all of it."),
-              el('p', {}, `Buying what is missing costs ${fmtMoney(missingCost)}. You have ${fmtMoney(save.bank)}.`),
-            ),
-      ),
-    ),
-    el(
-      'div',
-      { class: 'row actions' },
-      take.disabled ? tooltip(el('span', { class: 'tip-wrap' }, take), () => tip("You can't take this yet", [`You need ${missingWords(missing)}.`])) : take,
-      button('Go to the yard', () => go({ kind: 'yard', from: job }), !offer.taken && !can ? 'btn primary big' : 'btn big'),
-      button('Back', () => go({ kind: 'board' }), 'btn big'),
     ),
   ];
 }
 
 // ---------- yard ----------
 
+/** After buying or selling: save, and make sure the board still has a job you can take. */
+function keep(next: typeof save, note: string): void {
+  save = fillBoard(next, CATALOGUE, boardRng());
+  saveCareer(storage, save);
+  // That can swap out the contract the player came from.
+  if (view.kind === 'yard' && view.from && !offerOf(save, view.from.id)) view = { kind: 'yard' };
+  yardNote = note;
+}
+
 function trade(item: KitItemId, n: number, selling: boolean): void {
   const k = KIT[item];
   const r = selling ? sell(save, item, n) : buy(save, item, n);
-  if (!r.ok) {
-    yardNote = r.reason ?? '';
-  } else {
-    // Selling may leave nothing on the board that can be taken: fillBoard sees to that.
-    save = fillBoard(r.save, CATALOGUE, boardRng());
-    saveCareer(storage, save);
-    // That can swap out the contract the player came from.
-    if (view.kind === 'yard' && view.from && !offerOf(save, view.from.id)) view = { kind: 'yard' };
-    const what = k.kind === 'machine' ? `the ${k.one}` : plural(n, k.one, k.many);
-    yardNote = selling ? `Sold ${what} for ${fmtMoney(sellPrice(item) * n)}.` : `Bought ${what} for ${fmtMoney(k.price * n)}.`;
-  }
+  const what = titleCase(k.kind === 'machine' ? `the ${k.one}` : plural(n, k.one, k.many)).replace(/^The/, 'the');
+  if (!r.ok) yardNote = r.reason ?? '';
+  else keep(r.save, selling ? `Sold ${what} for ${fmtMoney(sellPrice(item) * n)}` : `Bought ${what} for ${fmtMoney(k.price * n)}`);
   render();
 }
 
+/** One line of the equipment list. */
+function yardRow(id: KitItemId, from?: ContractJob): HTMLElement {
+  const k = KIT[id];
+  const own = save.owned[id];
+  const need = from?.requiredKit[id] ?? 0;
+  const machine = k.kind === 'machine';
+  const tradeBtn = (n: number, selling: boolean): HTMLElement => {
+    const label = `${selling ? 'Sell' : 'Buy'}${machine ? '' : ` ${n}`}`;
+    const why = selling ? cantSell(save, id, n) : cantBuy(save, id, n);
+    const b = button(label, () => trade(id, n, selling), 'paper-btn small', { 'aria-label': `${label} ${k.label}` });
+    if (why) b.disabled = true;
+    const money = selling ? `Get back ${fmtMoney(sellPrice(id) * n)} (${Math.round(SELL_BACK * 100)}% of the price).` : `Costs ${fmtMoney(k.price * n)}.`;
+    // Disabled buttons don't get pointer events, so the reason goes on the wrapper.
+    return tooltip(el('span', { class: 'tip-wrap' }, b), () => tip(label, [why ?? money]));
+  };
+  const buying = cantBuy(save, id, 1);
+  // Selling comes first, so that the Buy buttons never move when there is something to sell.
+  const buttons = [
+    ...(cantSell(save, id, 1) ? [] : machine ? [tradeBtn(1, true)] : [tradeBtn(1, true), tradeBtn(10, true)]),
+    ...(machine && own ? [] : buying ? [tooltip(el('span', { class: 'too-costly' }, 'Too Costly'), () => tip('Too Costly', [buying]))] : machine ? [tradeBtn(1, false)] : [tradeBtn(1, false), tradeBtn(10, false)]),
+  ];
+  return el(
+    'tr',
+    { class: need === 0 ? '' : need > own ? 'needed short' : 'needed enough' },
+    el('th', {}, kitName(id)),
+    el('td', { class: 'typed' }, fmtMoney(k.price)),
+    el('td', { class: 'typed' }, amount(id, own)),
+    ...(from ? [el('td', { class: 'typed' }, need ? `${amount(id, need)}${need > own ? '' : ' ✓'}` : '')] : []),
+    el('td', { class: 'trade' }, ...buttons),
+  );
+}
+
+/** What the job you came from still needs, with one button that buys it all. */
+function jobBill(job: ContractJob): HTMLElement {
+  const missing = kitShortfall(job.requiredKit, save.owned);
+  const total = kitPrice(missing);
+  const left = save.bank - total;
+  const back = (cls: string): HTMLElement => button('Back to the Contract', () => go({ kind: 'contract', job }), cls);
+  const line = (label: string, price: number, cls = 'bill-line'): HTMLElement => el('p', { class: `${cls} typed` }, el('span', {}, label), el('span', {}, fmtMoney(price)));
+  const buyAll = button(
+    'Buy What This Job Needs',
+    () => {
+      const r = buyMissing(save, job.requiredKit);
+      if (r.ok) keep(r.save, `Bought Everything for ${fmtMoney(r.spent)}`);
+      render();
+    },
+    'paper-btn main',
+  );
+  buyAll.disabled = left < 0;
+  return el(
+    'aside',
+    { class: 'paper yellow bill' },
+    binderClip(),
+    el('h2', {}, `For the ${job.offer.route} Job`),
+    el('p', {}, `${titleCase(job.work)} near ${job.offer.place}. Pays `, el('b', {}, fmtMoney(jobPay(job))), '.'),
+    ...(total === 0
+      ? [el('p', { class: 'bill-done' }, '✓ You Have Everything This Job Needs'), back('paper-btn main')]
+      : [
+          ...KIT_ITEMS.filter((id) => missing[id] > 0).map((id) => line(titleCase(plural(missing[id], KIT[id].one, KIT[id].many)), missing[id] * KIT[id].price)),
+          line('Total', total, 'bill-total'),
+          buyAll,
+          left < 0
+            ? el('p', { class: 'short' }, `You are ${fmtMoney(-left)} short. Hand in other jobs to earn it.`)
+            : el('p', {}, 'You would have ', el('b', {}, fmtMoney(left)), ' left.'),
+          back('text-btn'),
+        ]),
+  );
+}
+
+/** With no job in mind: the jobs on the board that you can't take yet, to pick one to buy for. */
+function jobsToBuyFor(): HTMLElement {
+  const jobs = save.board.flatMap((o) => contractJob(o) ?? []).filter((j) => !canTake(j.requiredKit, save.owned));
+  return el(
+    'aside',
+    { class: 'paper yellow bill' },
+    binderClip(),
+    el('h2', {}, 'Buy for a Job'),
+    el('p', {}, jobs.length ? 'Pick a job to see what it needs.' : 'You have the equipment for every job on the board.'),
+    ...jobs.map((job) => {
+      const b = button('', () => go({ kind: 'yard', from: job }), 'bill-job');
+      b.append(
+        el('span', {}, el('b', {}, titleCase(job.work)), `${shortRoute(job.offer.route)} near ${job.offer.place}`),
+        el('span', { class: 'typed' }, fmtMoney(kitPrice(kitShortfall(job.requiredKit, save.owned)))),
+      );
+      return b;
+    }),
+    button('Back to the Job Board', () => go({ kind: 'board' }), 'text-btn'),
+  );
+}
+
 function yardView(from?: ContractJob): HTMLElement[] {
-  const rec = from?.requiredKit;
-  const rows = KIT_ITEMS.map((id) => {
-    const k = KIT[id];
-    const own = save.owned[id];
-    const tradeBtn = (label: string, n: number, selling: boolean): HTMLElement => {
-      const why = selling ? cantSell(save, id, n) : cantBuy(save, id, n);
-      const b = button(label, () => trade(id, n, selling), selling ? 'btn' : 'btn buy');
-      if (why) b.disabled = true;
-      const money = selling ? `Get back ${fmtMoney(sellPrice(id) * n)} (${Math.round(SELL_BACK * 100)}% of the price).` : `Costs ${fmtMoney(k.price * n)}.`;
-      // Disabled buttons don't get pointer events, so the reason goes on the wrapper.
-      return why ? tooltip(el('span', { class: 'tip-wrap' }, b), () => tip(label, [why])) : tooltip(b, () => tip(label, [money]));
-    };
-    const buttons =
-      k.kind === 'machine'
-        ? [own ? tradeBtn('Sell', 1, true) : tradeBtn(`Buy ${fmtMoney(k.price)}`, 1, false)]
-        : [tradeBtn('Buy 1', 1, false), tradeBtn('Buy 10', 10, false), tradeBtn('Sell 1', 1, true), tradeBtn('Sell 10', 10, true)];
-    const short = rec ? rec[id] - own : 0;
-    return el(
-      'div',
-      { class: `yard-row${rec && rec[id] > 0 ? (short > 0 ? ' rec-bad' : ' rec-ok') : ''}` },
-      el(
-        'div',
-        { class: 'grow' },
-        el('b', {}, k.label),
-        el('span', { class: 'muted' }, k.kind === 'machine' ? ` · ${fmtMoney(k.price)}` : ` · ${fmtMoney(k.price)} each`),
-        el('div', { class: 'muted small' }, k.help, k.unlocks ? ` Needed for ${k.unlocks}.` : ''),
-        rec && rec[id] > 0 ? el('div', { class: 'small rec' }, `${from?.offer.route} job requires ${k.kind === 'machine' ? 'one' : rec[id].toLocaleString()}${short > 0 ? `: ${k.kind === 'machine' ? 'not bought yet' : `${short.toLocaleString()} short`}` : ': you have enough'}.`) : '',
-      ),
-      el('div', { class: 'own' }, k.kind === 'machine' ? (own ? 'Owned' : 'Not owned') : `Own ${own.toLocaleString()}`),
-      el('div', { class: 'trade' }, ...buttons),
-    );
-  });
   return [
-    el('div', { class: 'row' }, ...(from ? [button(`← Back to the ${from.offer.route} contract`, () => go({ kind: 'contract', job: from }))] : []), button('← Job board', () => go({ kind: 'board' }))),
-    el('h1', {}, 'Yard'),
-    el('p', { class: 'lead' }, `In a career job you can only use the equipment you own. Selling something back returns ${Math.round(SELL_BACK * 100)}% of its price.`),
-    el('p', { class: 'yard-bank' }, 'Bank: ', el('b', {}, fmtMoney(save.bank)), yardNote ? el('span', { class: 'note' }, ` · ${yardNote}`) : ''),
-    el('div', { class: 'yard-list' }, ...rows),
+    el('h1', { class: 'unseen' }, 'Yard'),
+    el(
+      'div',
+      { class: 'yard' },
+      el(
+        'article',
+        { class: 'paper equipment' },
+        el('div', { class: 'paper-head' }, el('h2', {}, 'Equipment List'), el('span', { class: 'typed yard-note', role: 'status' }, yardNote)),
+        el(
+          'table',
+          { class: 'paper-table kit' },
+          el('thead', {}, el('tr', {}, ...['Item', 'Price', 'You Own', ...(from ? ['Job Needs'] : []), ''].map((h) => el('th', {}, h)))),
+          el('tbody', {}, ...KIT_ITEMS.map((id) => yardRow(id, from))),
+        ),
+      ),
+      from ? jobBill(from) : jobsToBuyFor(),
+    ),
+    el(
+      'p',
+      { class: 'board-foot' },
+      `In a career job you can only use the equipment you own. Selling something returns ${Math.round(SELL_BACK * 100)}% of its price. What you started with can't be sold.`,
+    ),
   ];
 }
 
-setLayout(layout, false);
 render();

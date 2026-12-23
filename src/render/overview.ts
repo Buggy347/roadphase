@@ -1,5 +1,7 @@
 import type { Simulation } from '../core/sim/sim';
-import { COLORS, stripColor, surfaceColor, speedColor, workItemColor } from './colors';
+import type { Rect } from '../core/model/level';
+import { roadFont } from './annotations';
+import { COLORS, speedColor, stripColor, surfaceColor } from './colors';
 import type { RoadView } from './roadRenderer';
 
 /**
@@ -9,6 +11,8 @@ import type { RoadView } from './roadRenderer';
  */
 export class Overview {
   readonly pad = 10;
+  /** Where the road starts, right of the names of the two directions. */
+  private left = 10;
   /** Half-width of the strip in meters of d. */
   readonly dMax = 23;
 
@@ -42,27 +46,31 @@ export class Overview {
 
   /** Road station under a screen x. */
   sAt(px: number, length: number): number {
-    return ((px - this.pad) / (this.width - 2 * this.pad)) * length;
+    return ((px - this.left) / (this.width - this.left - this.pad)) * length;
   }
 
   draw(
     sim: Simulation,
     view: RoadView,
     fmtLength: (m: number) => string,
-    opts: { plannedWork?: boolean; highlight?: string | null; splits?: number[] } = {},
+    opts: { work?: { rect: Rect; color: string; solid: boolean }[]; splits?: number[] } = {},
   ): void {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     const { width: w, height: h, pad, dMax } = this;
     const net = sim.net;
     const L = net.length;
-    const sx = (w - 2 * pad) / L;
-    const ky = (h / 2 - 14) / dMax;
-    const X = (s: number): number => pad + s * sx;
+    const names = [`${net.level.directionNames[0]} →`, `← ${net.level.directionNames[1]}`];
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.font = roadFont(14);
+    const left = (this.left = Math.ceil(Math.max(...names.map((n) => ctx.measureText(n).width))) + 2 * pad);
+    const sx = (w - left - pad) / L;
+    // Leaves an edge for the lines that mark queues.
+    const ky = (h / 2 - 11) / dMax;
+    const X = (s: number): number => left + s * sx;
     const Y = (d: number): number => h / 2 + Math.max(-dMax, Math.min(dMax, d)) * ky;
 
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#1b1f24';
+    ctx.fillStyle = COLORS.paper;
     ctx.fillRect(0, 0, w, h);
 
     for (const st of net.level.strips) {
@@ -89,26 +97,21 @@ export class Overview {
       ctx.strokeRect(X(z.sMin), Y(z.dMin), (z.sMax - z.sMin) * sx, Y(z.dMax) - Y(z.dMin));
     }
 
-    if (opts.plannedWork) {
-      net.level.workItems.forEach((item, i) => {
-        const r = item.footprint;
-        const on = opts.highlight === item.id;
-        if (opts.highlight && !on) return;
-        const box = [X(r.sMin), Y(r.dMin), (r.sMax - r.sMin) * sx, Y(r.dMax) - Y(r.dMin)] as const;
-        if (on) {
-          ctx.fillStyle = workItemColor(i);
-          ctx.globalAlpha = 0.35;
-          ctx.fillRect(...box);
-          ctx.globalAlpha = 1;
-        }
-        ctx.strokeStyle = workItemColor(i);
-        ctx.lineWidth = on ? 1.5 : 1;
-        ctx.setLineDash(on ? [] : [3, 2]);
-        ctx.strokeRect(...box);
-        ctx.setLineDash([]);
-      });
+    if (opts.work) {
+      for (const { rect: r, color, solid } of opts.work) {
+        // Short work is widened, so it can still be found.
+        const wide = Math.max(7, (r.sMax - r.sMin) * sx);
+        const box = [X((r.sMin + r.sMax) / 2) - wide / 2, Y(r.dMin), wide, Y(r.dMax) - Y(r.dMin)] as const;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = solid ? 1 : 0.5;
+        ctx.fillRect(...box);
+        ctx.globalAlpha = 1;
+        if (solid) ctx.strokeRect(...box);
+      }
       const { sMin, sMax } = net.level.projectLimits;
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.strokeStyle = COLORS.ink;
       for (const s of [sMin, sMax]) {
         ctx.beginPath();
         ctx.moveTo(X(s), 4);
@@ -117,7 +120,7 @@ export class Overview {
       }
     }
     if (opts.splits?.length) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.strokeStyle = COLORS.ink;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       for (const s of opts.splits) {
@@ -129,7 +132,7 @@ export class Overview {
     }
 
     // Open stretches of each lane.
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.lineWidth = 1;
     for (const lane of net.lanes) {
       ctx.beginPath();
@@ -153,7 +156,7 @@ export class Overview {
       const s = net.sOf(veh.dir, veh.x - veh.length / 2);
       const d = net.lanes[veh.lane].path.dAt(s);
       ctx.fillStyle = speedColor(veh.v / net.speedLimit);
-      ctx.fillRect(X(s) - 1.5, Y(d) - 1.5, veh.truck ? 4 : 3, 3);
+      ctx.fillRect(X(s) - 2, Y(d) - 2, veh.truck ? 6 : 4, 4);
     }
 
     // Queues, including what is backed up off the map.
@@ -166,26 +169,26 @@ export class Overview {
         ctx.fillRect(Math.min(a, b), y, Math.max(2, Math.abs(b - a)), 4);
       }
     }
-    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.font = roadFont(14);
     for (const c of sim.metrics.clusters) {
       if (c.spill <= 0) continue;
       const waiting = sim.pending[c.dir > 0 ? 0 : 1].length;
-      const text = c.dir > 0 ? `◀ +${waiting} waiting off map (≈${fmtLength(c.spill)})` : `+${waiting} waiting off map (≈${fmtLength(c.spill)}) ▶`;
-      ctx.fillStyle = '#ff9d9d';
-      const tw = ctx.measureText(text).width;
-      if (c.dir > 0) ctx.fillText(text, pad + 2, h - 12);
-      else ctx.fillText(text, w - pad - tw - 2, 18);
+      const text = c.dir > 0 ? `◀ +${waiting} Waiting off Map (≈${fmtLength(c.spill)})` : `+${waiting} Waiting off Map (≈${fmtLength(c.spill)}) ▶`;
+      const tx = c.dir > 0 ? left + 4 : w - pad - ctx.measureText(text).width - 4;
+      const ty = c.dir > 0 ? h - 13 : 22;
+      ctx.fillStyle = COLORS.queue;
+      ctx.fillRect(tx - 4, ty - 14, ctx.measureText(text).width + 8, 19);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, tx, ty);
     }
 
-    // Direction labels and the main view's window.
-    ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    ctx.font = '11px system-ui, sans-serif';
-    const ebText = `${net.level.directionNames[0]} →`;
-    const wbText = `← ${net.level.directionNames[1]}`;
-    ctx.fillText(ebText, (w - ctx.measureText(ebText).width) / 2, h - 3);
-    ctx.fillText(wbText, (w - ctx.measureText(wbText).width) / 2, 11);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
+    // Each direction's name beside its lanes, and the main view's window.
+    ctx.fillStyle = COLORS.ink;
+    ctx.font = roadFont(14);
+    ctx.fillText(names[0], pad, Y(10.8) + 5);
+    ctx.fillText(names[1], pad, Y(-10.8) + 5);
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 2.5;
     const vx0 = X(Math.max(0, view.s0 + 60));
     const vx1 = X(Math.min(L, view.s1 - 60));
     ctx.strokeRect(vx0, 2, Math.max(4, vx1 - vx0), h - 4);
