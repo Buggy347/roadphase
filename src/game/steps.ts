@@ -9,7 +9,7 @@ import type { ToolId } from './tools';
  * at any time.
  */
 
-export type StepId = 'phases' | 'traffic' | 'play' | 'results';
+export type StepId = 'phases' | 'assign' | 'traffic' | 'play' | 'results';
 
 export interface Step {
   id: StepId;
@@ -19,9 +19,10 @@ export interface Step {
   done: boolean;
 }
 
-/** The tools of each step you plan in. Look is always there. */
-export const STEP_TOOLS: Record<'phases' | 'traffic', ToolId[]> = {
-  phases: ['work'],
+/** The tools of each step you plan in. Look is always there, and is all that adding phases needs. */
+export const STEP_TOOLS: Record<'phases' | 'assign' | 'traffic', ToolId[]> = {
+  phases: [],
+  assign: ['work'],
   traffic: ['split', 'lanes', 'cones', 'pave', 'signs'],
 };
 export type ToolStep = keyof typeof STEP_TOOLS;
@@ -56,7 +57,9 @@ export function planSteps(level: Level, plan: Plan, played: PlayedSoFar): Step[]
   const { working, bare } = trafficStatus(plan);
   const { last, best, problems } = played;
   return [
-    { id: 'phases', label: 'Add Phase(s)', detail: '', done: cov.unassigned.length === 0 },
+    // Every plan starts with one phase, which may be all it needs: that shows once all the work is in it.
+    { id: 'phases', label: 'Add Phase(s)', detail: '', done: plan.phases.length > 1 || cov.unassigned.length === 0 },
+    { id: 'assign', label: 'Assign Work', detail: '', done: cov.unassigned.length === 0 },
     {
       id: 'traffic',
       label: 'Add Traffic Control',
@@ -78,7 +81,7 @@ export type NextAction =
 
 export function nextAction(level: Level, plan: Plan, played: PlayedSoFar, step: ToolStep): NextAction {
   const { unassigned } = coverage(level, plan);
-  if (unassigned.length) return { kind: 'place', zone: unassigned[0], label: step === 'phases' ? `Next: Place ${count(unassigned.length, unassigned.length === workZones(level, plan).length ? 'Piece' : 'More Piece')}` : 'Next: Add Phase(s)' };
+  if (unassigned.length) return { kind: 'place', zone: unassigned[0], label: step === 'assign' ? `Next: Place ${count(unassigned.length, unassigned.length === workZones(level, plan).length ? 'Piece' : 'More Piece')}` : 'Next: Assign Work' };
   const [phase] = trafficStatus(plan).bare;
   if (phase !== undefined) return { kind: 'traffic', phase, label: `Next: Phase ${phase + 1} Traffic` };
   if (played.problems) return { kind: 'fix', label: `Next: Fix ${count(played.problems, 'Problem')}` };

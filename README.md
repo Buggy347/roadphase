@@ -114,7 +114,7 @@ Prices are in `src/core/career/kit.ts`, pay and bonuses in `src/core/career/mone
 
 The screen has these parts:
 
-- **Clipboard** (down the right side): the To Do list (add phases, add traffic control, test your plan, review
+- **Clipboard** (down the right side): the To Do list (add phases, assign work, add traffic control, test your plan, review
   results), what is done, and one green button that goes to whatever the plan needs next. The steps never lock: any can
   be opened at any time. They are worked out from the plan in `src/game/steps.ts`. Under them is the cost before delay,
   against the most the job can cost for each number of stars. A limit the plan is already over is crossed out.

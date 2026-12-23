@@ -14,28 +14,35 @@ describe('the steps of a job', () => {
   it('lead from an empty plan to playing it', () => {
     const plan = newPlan(level);
     const zones = workZones(level, plan).map((z) => z.id);
-    expect(steps(plan)).toBe('- |- |- |- ');
-    expect(nextAction(level, plan, none, 'traffic').label).toBe('Next: Add Phase(s)');
-    expect(nextAction(level, plan, none, 'phases')).toEqual({ kind: 'place', zone: zones[0], label: 'Next: Place 4 Pieces' });
+    expect(steps(plan)).toBe('- |- |- |- |- ');
+    expect(nextAction(level, plan, none, 'phases').label).toBe('Next: Assign Work');
+    expect(nextAction(level, plan, none, 'traffic').label).toBe('Next: Assign Work');
+    expect(nextAction(level, plan, none, 'assign')).toEqual({ kind: 'place', zone: zones[0], label: 'Next: Place 4 Pieces' });
 
     plan.phases[0].workZoneIds = zones.slice(0, 3);
-    expect(steps(plan)).toBe('- |- |- |- ');
-    expect(nextAction(level, plan, none, 'phases')).toEqual({ kind: 'place', zone: zones[3], label: 'Next: Place 1 More Piece' });
+    expect(steps(plan)).toBe('- |- |- |- |- ');
+    expect(nextAction(level, plan, none, 'assign')).toEqual({ kind: 'place', zone: zones[3], label: 'Next: Place 1 More Piece' });
+    // One phase with all the work in it is enough.
+    plan.phases[0].workZoneIds = zones;
+    expect(steps(plan)).toBe('x |x |- |- |- ');
+    plan.phases[0].workZoneIds = zones.slice(0, 3);
 
-    plan.phases.push({ id: 'phase-2', name: 'Phase 2', workZoneIds: [zones[3]], control: { lanes: [], cones: [], paving: [] } });
+    plan.phases.push({ id: 'phase-2', name: 'Phase 2', workZoneIds: [], control: { lanes: [], cones: [], paving: [] } });
+    expect(steps(plan)).toBe('x |- |- |- |- ');
+    plan.phases[1].workZoneIds = [zones[3]];
     plan.phases[0].control.speedLimitMph = 45;
-    expect(steps(plan)).toBe('x |- |- |- ');
+    expect(steps(plan)).toBe('x |x |- |- |- ');
     expect(nextAction(level, plan, none, 'traffic')).toEqual({ kind: 'traffic', phase: 1, label: 'Next: Phase 2 Traffic' });
 
     plan.phases[1].control.signs = [{ kind: 'warning', s: 100, dir: 1 }];
-    expect(steps(plan)).toBe('x |x |- |- ');
+    expect(steps(plan)).toBe('x |x |x |- |- ');
     expect(nextAction(level, plan, none, 'traffic').kind).toBe('play');
     const broken = { ...none, problems: 1 };
     expect(nextAction(level, plan, broken, 'traffic').label).toBe('Next: Fix 1 Problem');
     expect(steps(plan, broken)).toContain('- 1 Problem|');
 
     const played = { ...none, last: { stars: 2, current: true }, best: 2 };
-    expect(steps(plan, played)).toBe('x |x |x |x ★★☆');
+    expect(steps(plan, played)).toBe('x |x |x |x |x ★★☆');
     expect(nextAction(level, plan, played, 'traffic').kind).toBe('results');
     const changed = { ...none, last: { stars: 2, current: false }, best: 2 };
     expect(steps(plan, changed)).toContain('- Plan Changed|- Best ★★☆');
@@ -63,7 +70,7 @@ describe('the steps of a job', () => {
 
   it('put every tool but Look in a step', () => {
     expect(stepOfTool('look')).toBeNull();
-    expect(stepOfTool('work')).toBe('phases');
+    expect(stepOfTool('work')).toBe('assign');
     expect(stepOfTool('pave')).toBe('traffic');
     expect(hasControl({ id: 'p', name: 'P', workZoneIds: [], control: { lanes: [], cones: [], paving: [] } })).toBe(false);
   });

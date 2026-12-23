@@ -388,6 +388,12 @@ body.playing #app.game {
   cursor: pointer;
 }
 
+@media (max-height: 820px) {
+  .step {
+    height: 42px;
+  }
+}
+
 .step:hover {
   background: rgba(32, 36, 43, 0.08);
 }
@@ -666,7 +672,13 @@ body.playing #app.game {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 3px 0;
+  min-height: 38px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.drawer-body .summary-note {
+  margin: 9px 0 10px;
 }
 
 .summary-row > .muted:first-child {

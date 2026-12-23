@@ -722,7 +722,8 @@ function refreshSteps(): void {
 }
 
 const STEP_ABOUT: Record<StepId, string> = {
-  phases: 'Put every piece of work into a phase. The phases are built one after another.',
+  phases: 'Add a phase for each stage of the job. The phases are built one after another.',
+  assign: 'Put every piece of work into a phase.',
   traffic: 'In each phase, guide traffic past the work with cones, signs and moved lanes. You can also split the road here, to build one stretch at a time.',
   play: 'Run every phase with traffic, then score the whole plan.',
   results: 'What the plan cost and how many stars it earned.',
@@ -734,7 +735,11 @@ function openStep(id: StepId): void {
   else if (id === 'results') {
     if (lastResult) showResults(lastResult.score, JSON.parse(lastResult.plan) as Plan, lastResult.result);
     else message('Test your plan first. Then the results show here.');
-  } else setTool(id === 'traffic' ? state.trafficTool : STEP_TOOLS[id][0]);
+  } else if (id === 'phases') {
+    // Phases are added with the button beside their cards, so this step has no tool of its own.
+    state.step = 'phases';
+    setTool('look');
+  } else setTool(id === 'traffic' ? state.trafficTool : 'work');
 }
 
 /** Show the middle of a piece of work on the road. */
@@ -887,8 +892,7 @@ function refreshPhaseCards(): void {
     store.edit((pl) => {
       store.active = addPhase(pl, store.active);
     });
-    // An empty phase needs work first.
-    setTool('work');
+    openStep('phases');
   });
   tooltip(add, () => tip('Add a Phase', [`Adds an empty phase after ${store.phase.name}.`, 'To start from the same traffic control, open the details of a phase instead.']), 'above');
   phaseRow.replaceChildren(...cards, add);
@@ -997,6 +1001,8 @@ function refreshPhaseBox(): void {
   const last = store.plan.phases.length - 1;
   const lineFeet = ctrl.cones.reduce((sum, c) => sum + mToFt(Math.hypot(c.b.s - c.a.s, c.b.d - c.a.d)), 0);
   const byDevice = DEVICE_KINDS.map((k) => [k, ctrl.cones.filter((c) => deviceOf(c) === k).length] as const).filter(([, n]) => n > 0);
+  const bays = ctrl.paving.filter((p) => p.bay).length;
+  const patches = ctrl.paving.length - bays;
   const signs = ctrl.signs ?? [];
   const bySign = SIGN_KINDS.map((k) => [k, signs.filter((s) => s.kind === k).length] as const).filter(([, n]) => n > 0);
   phaseBox.replaceChildren(
@@ -1004,7 +1010,7 @@ function refreshPhaseBox(): void {
     shiftRow(),
     speedLimitRow(),
     section(
-      'Traffic Control',
+      'Add Traffic Control',
       summaryRow(
         'Lanes',
         ctrl.lanes.length ? titleCase(ctrl.lanes.map((l) => laneName(l.laneId)).join(', ')) : 'None Moved',
@@ -1021,30 +1027,14 @@ function refreshPhaseBox(): void {
       ),
       summaryRow(
         'Paving',
-        ctrl.paving.some((pp) => !pp.bay) ? plural(ctrl.paving.filter((pp) => !pp.bay).length, 'Patch', 'Patches') : 'None',
+        [...(patches ? [plural(patches, 'Patch', 'Patches')] : []), ...(bays ? [plural(bays, 'Pull-Off')] : [])].join(', ') || 'None',
         'pave',
         toolLock('pave') && ctrl.paving.length
           ? button('Remove', () => store.edit(() => (store.phase.control.paving = [])), { title: 'Remove all temporary paving and pull-offs from this phase. Paving needs a paving machine.' })
           : null,
       ),
-      summaryRow(
-        'Pull-Offs',
-        `${ctrl.paving.filter((pp) => pp.bay).length || 'None'}`,
-        'pave',
-        lockable(
-          button(
-            'Add Pull-Off',
-            () => {
-              setTool('pave');
-              if (editor.tool === 'pave') setPaveMode('bay');
-            },
-            { title: toolLock('pave') ?? 'Build a paved bay beside the road where a broken-down car can get out of the way.' },
-          ),
-          toolLock('pave') !== null,
-        ),
-      ),
       summaryRow('Signs', signs.length ? bySign.map(([k, n]) => plural(n, titleCase(SIGN_WORD[k]))).join(', ') : 'None', 'signs'),
-      tooltip(el('p', { class: 'muted' }, `Breakdowns that get off the road: ${refugeWords()}.`), pullOffTip, 'left'),
+      tooltip(el('p', { class: 'muted summary-note' }, `Breakdowns that get off the road: ${refugeWords()}.`), pullOffTip, 'left'),
       el(
         'div',
         { class: 'row' },
@@ -1245,6 +1235,11 @@ function renderToolOptions(): void {
 
   switch (editor.tool) {
     case 'look':
+      if (state.step === 'phases') {
+        say = 'Click "Add a Phase" below the road for each phase you need.';
+        more = [`The plan has ${plural(store.plan.phases.length, 'phase')} now. One can be enough for a small job.`, 'Then assign the work to them.'];
+        break;
+      }
       say = 'Drag to move around. Scroll to zoom.';
       more = ['Nothing changes with this tool.'];
       break;
@@ -1725,7 +1720,8 @@ function start(): void {
   // Start where the work starts.
   viewport.centerOn(net.centerline.toWorld(num('s') ?? Math.min(...level.workItems.map((w) => w.footprint.sMin)), 0));
   const tool = q.get('tool') as ToolId | null;
-  setTool(tool && TOOLS.includes(tool) && !toolLock(tool) ? tool : 'work');
+  if (tool && TOOLS.includes(tool) && !toolLock(tool)) setTool(tool);
+  else openStep(planSteps(level, store.plan, playedSoFar())[0].done ? 'assign' : 'phases');
   if (q.get('bay') === '1' && editor.tool === 'pave') editor.paveMode = 'bay';
   const tab = q.get('tab');
   // Free play has no equipment to list.
