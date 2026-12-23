@@ -29,6 +29,8 @@ export const COLORS = {
   select: '#1c5aa6',
   /** Whatever is picked or under the pointer in the editor. Drawn over ink, so it shows on any ground. */
   picked: '#ffe14d',
+  /** The same for cone lines and paving, which in yellow would look like painted lines. */
+  pickedLine: '#ff8a1f',
   paper: '#f1e8d3',
   ink: '#20242b',
 };

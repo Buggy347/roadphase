@@ -387,6 +387,7 @@ function message(text: string): void {
 
 const editor = new Editor({ level, cfg, store, cam, net: () => net, message, locked: toolLock });
 viewport.tool = editor.pointer;
+viewport.insetRight = () => drawer.root.offsetWidth;
 
 // ---------- names ----------
 
@@ -1216,7 +1217,7 @@ function setPaveMode(m: PaveMode): void {
 }
 
 /** Changes that should redraw the options bar even when the plan itself did not change. */
-const toolbarState = (): string => `${editor.tool}|${editor.paveMode}|${editor.draft?.length ?? -1}|${editor.selectedCone}|${editor.coneDevice}|${editor.signKind}|${editor.selectedSign}|${editor.selectedPave}`;
+const toolbarState = (): string => `${editor.tool}|${editor.paveMode}|${editor.draft?.length ?? -1}|${editor.lineStart !== null}|${editor.selectedCone}|${editor.coneDevice}|${editor.signKind}|${editor.selectedSign}|${editor.selectedPave}`;
 let toolbarKey = '';
 /** Which moved lane the Lanes tool's buttons are for. */
 let pickedLane: string | null = null;
@@ -1302,8 +1303,13 @@ function renderToolOptions(): void {
       const devices = (current: DeviceKind, pick: (v: DeviceKind) => void): HTMLElement => seg(DEVICE_KINDS.map((k) => ({ value: k, label: DEVICE_SHORT[k], tip: () => deviceTip(k) })), current, pick);
       const i = editor.selectedCone;
       const line = i !== null ? ctrl.cones[i] : undefined;
-      say = line ? '' : 'Drag on the road to draw a line.';
-      more = ['Traffic cannot cross the line.', 'Click a line to change it.'];
+      if (editor.lineStart) {
+        say = 'Click where the line ends.';
+        more = ['Drag the road or use the small map to go farther.', 'Esc or right-click cancels.'];
+      } else {
+        say = line ? '' : 'Drag to draw a line, or click where it starts.';
+        more = ['Traffic cannot cross the line.', 'Click a line to change it.'];
+      }
       row.push(
         named(
           line ? 'New:' : 'New Lines:',
@@ -1552,7 +1558,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter' && editor.finishDraft()) {
     e.preventDefault();
   } else if (e.key === 'Escape') {
-    if (drawer.current && !editor.dragging && !editor.draft) drawer.close();
+    if (drawer.current && !editor.dragging && !editor.draft && !editor.lineStart) drawer.close();
     editor.cancelDrag();
     editor.hover = null;
   } else if (/^[1-9]$/.test(e.key)) store.setActive(Number(e.key) - 1);
@@ -1612,6 +1618,7 @@ function draw(): void {
     readout: p ? null : editor.readout,
     draft: p || editor.tool !== 'pave' ? null : editor.draft ? { points: editor.draft, cursor: editor.cursor } : null,
     selectedCone: p ? null : editor.selectedCone,
+    newLine: p || !editor.lineStart ? null : { a: editor.lineStart, b: editor.lineEnd },
     selectedSign: p ? null : editor.selectedSign,
     selectedPave: p ? null : editor.selectedPave,
     bays: p || editor.tool !== 'pave' || editor.paveMode !== 'bay' ? null : { ghost: editor.bayGhost },
@@ -1686,6 +1693,7 @@ function frame(now: number): void {
     }
     if (steps >= 500) acc = 0;
   }
+  if (!play) viewport.slideView(realDt);
   draw();
   if (now - lastUi > 250) {
     lastUi = now;

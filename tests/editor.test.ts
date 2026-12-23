@@ -124,6 +124,8 @@ describe('editor tools', () => {
 
     drag('cones', [900, 3], [900.5, 3]);
     expect(store.phase.control.cones).toHaveLength(1);
+    // It counts as a click, which starts a line: put that away.
+    editor.cancelDrag();
 
     // Shift keeps the new end at the same offset as the start.
     drag('cones', [800, 10.8], [1200, 12], { shiftKey: true });
@@ -131,6 +133,75 @@ describe('editor tools', () => {
 
     click('cones', [600, 12.6], { button: 2 });
     expect(store.phase.control.cones).toHaveLength(1);
+  });
+
+  describe('cones: a line placed with two clicks', () => {
+    const cones = () => store.phase.control.cones;
+    /** What the viewport sends for a click whose press the tool leaves alone. */
+    const finish = (at: [number, number], opts: Partial<PointerEvent> = {}): void => {
+      const w = { x: at[0], y: at[1] };
+      expect(editor.pointer.down!(w, ev(opts))).toBe(false);
+      editor.pointer.click!(w, ev(opts));
+    };
+
+    it('joins the plan on the second click, as one undo step', () => {
+      editor.coneDevice = 'barrier';
+      click('cones', [600, 10.8]);
+      expect(cones()).toHaveLength(0);
+      expect(store.canUndo).toBe(false);
+      editor.pointer.hover!({ x: 1500, y: 14.4 }, ev());
+      expect(editor.lineEnd!.d).toBeCloseTo(14.4, 5);
+      expect(editor.readout).not.toBeNull();
+
+      finish([2000, 14.4]);
+      expect(cones()).toHaveLength(1);
+      expect(cones()[0].device).toBe('barrier');
+      expect(Math.abs(cones()[0].a.s - 600)).toBeLessThan(1);
+      expect(Math.abs(cones()[0].b.s - 2000)).toBeLessThan(1);
+      expect(editor.lineStart).toBeNull();
+      expect(editor.selectedCone).toBe(0);
+      store.undo();
+      expect(cones()).toHaveLength(0);
+      expect(store.canUndo).toBe(false);
+    });
+
+    it('stays straight with Shift, and a double-click does not end it', () => {
+      click('cones', [600, 10.8]);
+      finish([600, 10.8]);
+      expect(cones()).toHaveLength(0);
+      expect(editor.lineStart).not.toBeNull();
+      finish([900, 14.4], { shiftKey: true });
+      expect(cones()[0].b.d).toBeCloseTo(10.8, 5);
+    });
+
+    it('is dropped by Escape and by a right-click', () => {
+      click('cones', [600, 10.8]);
+      editor.cancelDrag();
+      expect(editor.lineStart).toBeNull();
+      click('cones', [600, 10.8]);
+      expect(click('cones', [700, 10.8], { button: 2 })).toBe(true);
+      expect(editor.lineStart).toBeNull();
+      expect(cones()).toHaveLength(0);
+    });
+  });
+
+  it('the view may slide while something is dragged, but not past the ends of the road', () => {
+    const slide = (x0: number, x1: number): boolean => editor.pointer.slide!({ x: x0, y: 10 }, { x: x1, y: 10 });
+    editor.tool = 'cones';
+    expect(slide(1000, 1010)).toBe(false);
+    editor.pointer.down!({ x: 1000, y: 10.8 }, ev());
+    expect(slide(1000, 1010)).toBe(true);
+    expect(slide(net.length - 1, net.length + 5)).toBe(false);
+    expect(slide(1, -5)).toBe(false);
+    expect(editor.pointer.slide!({ x: 1000, y: 10 }, { x: 1000, y: 15 })).toBe(true);
+    editor.pointer.drag!({ x: net.length + 50, y: 10.8 }, ev());
+    expect(store.phase.control.cones[0].b.s).toBe(net.length);
+    editor.cancelDrag();
+
+    // Between two clicks it only goes sideways.
+    click('cones', [1000, 10.8]);
+    expect(slide(1000, 1010)).toBe(true);
+    expect(editor.pointer.slide!({ x: 1000, y: 10 }, { x: 1000, y: 15 })).toBe(false);
   });
 
   it('pave: drag makes a rectangle in either direction, and a corner can be dragged', () => {

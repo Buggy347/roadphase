@@ -146,12 +146,13 @@ Testing a plan with work in no phase, or a phase with no traffic control, shows 
 | Split | S | Click inside the project to split it into segments; drag to move; right-click/Delete removes |
 | Work | W | Click or drag across work zones to put them in the selected phase (click again to take out) |
 | Lanes | L | Click a lane to pin it, drag pins to shift it (Shift keeps the station, Alt turns off snapping). A shift steeper than 1 ft sideways per 20 ft along the road is unbuildable. It shows red, a pin let go there goes back, and the plan can't be tested while one exists |
-| Cones | C | Drag to draw a cone line (Shift: along the road); drag ends to adjust; click a line to select it and change its material beside the tools |
+| Cones | C | Drag to draw a cone line, or click where it starts and again where it ends (Shift: along the road; Esc or right-click cancels). Between the clicks you can drag the road, zoom or use the small map; drag ends to adjust; click a line to select it and change its material beside the tools |
 | Signs | G | Click anywhere except a lane traffic is using (shoulder, median, closed lane, temporary paving, roadside) to put up the sign chosen beside the tools. It faces the traffic on that side, and Flip turns it round. Drag to move it. Right-click or Delete removes it |
 | Pave | B | Drag for a temporary paving rectangle, or click corners for any shape (first corner, Enter or double-click finishes, Esc cancels). Drag corners to reshape. Right-click removes a corner or patch. The Lanes tool's "Pave Under" paves where a shifted lane leaves pavement, and "Remove Paving" takes it away |
 
 Also: 1–9 select a phase, T toggles live traffic, Space pauses, Ctrl+Z / Ctrl+Y undo and redo,
-Escape cancels a drag. Live traffic restarts (same random seed) after each edit and runs the selected phase.
+Escape cancels a drag. Holding something at the edge of the road view slides the road along (`src/render/edgeSlide.ts`).
+Live traffic restarts (same random seed) after each edit and runs the selected phase.
 The plan autosaves to browser storage (`src/platform/storage.ts`) and can be saved to and opened from a JSON file.
 
 ## Testing and scoring

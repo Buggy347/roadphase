@@ -32,6 +32,8 @@ export interface EditorDrawState {
   draft: { points: StationOffset[]; cursor: StationOffset | null } | null;
   /** The cone line picked in the Cones tool, drawn highlighted. */
   selectedCone?: number | null;
+  /** The cone line being placed by clicks; no end while the pointer is elsewhere. */
+  newLine?: { a: StationOffset; b: StationOffset | null } | null;
   /** The sign picked in the Signs tool. */
   selectedSign?: number | null;
   /** The paving patch picked in the Pave tool. */
@@ -235,7 +237,7 @@ export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
       ctx.lineTo(q.x, q.y);
       ctx.stroke();
     }
-    ctx.strokeStyle = hot || picked ? COLORS.picked : 'rgba(255,255,255,0.6)';
+    ctx.strokeStyle = hot || picked ? COLORS.pickedLine : 'rgba(255,255,255,0.6)';
     ctx.lineWidth = (hot ? 3 : picked ? 2 : 1) * px;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
@@ -247,13 +249,36 @@ export function drawConeHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     ] as const) {
       const hotEnd = hot && st.hover?.kind === 'cone' && st.hover.end === end;
       const r = (hotEnd ? 6 : 4.5) * px;
-      ctx.fillStyle = hotEnd ? COLORS.picked : '#ffffff';
+      ctx.fillStyle = hotEnd ? COLORS.pickedLine : '#ffffff';
       ctx.fillRect(pt.x - r, pt.y - r, 2 * r, 2 * r);
       ctx.strokeStyle = COLORS.ink;
       ctx.lineWidth = 1.2 * px;
       ctx.strokeRect(pt.x - r, pt.y - r, 2 * r, 2 * r);
     }
   });
+  if (st.newLine) {
+    const a = cl.toWorld(st.newLine.a.s, st.newLine.a.d);
+    if (st.newLine.b) {
+      const b = cl.toWorld(st.newLine.b.s, st.newLine.b.d);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      for (const [color, width] of [
+        ['rgba(32, 36, 43, 0.75)', 7],
+        [COLORS.pickedLine, 3],
+      ] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width * px;
+        ctx.stroke();
+      }
+    }
+    const r = 6 * px;
+    ctx.fillStyle = COLORS.pickedLine;
+    ctx.fillRect(a.x - r, a.y - r, 2 * r, 2 * r);
+    ctx.strokeStyle = COLORS.ink;
+    ctx.lineWidth = 1.2 * px;
+    ctx.strokeRect(a.x - r, a.y - r, 2 * r, 2 * r);
+  }
   ctx.restore();
 }
 
@@ -272,7 +297,7 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   const corner = (c: { s: number; d: number }, hot: boolean): void => {
     const w = cl.toWorld(c.s, c.d);
     const r = (hot ? 5 : 3.5) * px;
-    ctx.fillStyle = hot ? COLORS.picked : '#ffffff';
+    ctx.fillStyle = hot ? COLORS.pickedLine : '#ffffff';
     ctx.fillRect(w.x - r, w.y - r, 2 * r, 2 * r);
     ctx.strokeStyle = COLORS.ink;
     ctx.lineWidth = 1.2 * px;
@@ -283,11 +308,11 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
     const hot = st.hover?.kind === 'pave' && st.hover.index === i;
     const selected = st.selectedPave === i;
     if (selected) {
-      ctx.fillStyle = 'rgba(255, 225, 77, 0.3)';
+      ctx.fillStyle = 'rgba(255, 138, 31, 0.3)';
       trace(patch.points, true);
       ctx.fill();
     }
-    ctx.strokeStyle = hot || selected ? COLORS.picked : 'rgba(255,255,255,0.7)';
+    ctx.strokeStyle = hot || selected ? COLORS.pickedLine : 'rgba(255,255,255,0.7)';
     ctx.lineWidth = (selected ? 2.5 : 1.5) * px;
     ctx.setLineDash(selected ? [] : [4 * px, 3 * px]);
     trace(patch.points, true);
@@ -299,7 +324,7 @@ export function drawPaveHandles(ctx: CanvasRenderingContext2D, cl: Centerline, c
   });
   if (st.draft) {
     const { points, cursor } = st.draft;
-    ctx.strokeStyle = COLORS.picked;
+    ctx.strokeStyle = COLORS.pickedLine;
     ctx.lineWidth = 2 * px;
     ctx.setLineDash([]);
     trace(cursor ? [...points, cursor] : points, false);

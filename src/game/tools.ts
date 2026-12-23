@@ -114,10 +114,11 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
     label: 'Cones',
     key: 'C',
     icon: '<path d="M10 3h4l5 16H5z"/><path d="M8.2 10h7.6M6.9 14.5h10.2M3 19h18"/>',
-    short: 'Drag to draw a line of cones. Traffic cannot cross it.',
+    short: 'Drag to draw a line of cones, or click where it starts and where it ends.',
     what: 'Draw lines of cones, drums or barrier to close lanes and protect workers.',
     steps: [
-      'Drag on the road to draw a line. Traffic cannot cross it.',
+      'Drag on the road to draw a line. Traffic cannot cross it. At the edge of the screen the road slides along.',
+      'Or click where the line starts, move along the road, and click where it ends. Esc or right-click cancels.',
       'Hold Shift for a line straight along the road.',
       'Drag an end to adjust it, or the middle to move the whole line.',
       'Click a line to select it and change what it is made of. Right-click removes it.',
@@ -623,6 +624,59 @@ export class Editor {
     draft.push(pt);
   }
 
+  // ---------- cone line being placed by clicks ----------
+
+  /** Where the line started with a click begins; null when there is none. It joins the plan once finished. */
+  lineStart: StationOffset | null = null;
+  /** Where it would end if clicked now; null while the pointer is off the road view. */
+  lineEnd: StationOffset | null = null;
+
+  private newLine(a: StationOffset, b: StationOffset): ConeLine {
+    return { a: { ...a }, b: { ...b }, ...(this.coneDevice !== 'cone' ? { device: this.coneDevice } : {}) };
+  }
+
+  /** Where an end of a cone line goes for the pointer at q. */
+  private conePoint(q: StationOffset, magnets: number[], free: boolean): StationOffset {
+    return { s: Math.min(this.host.net().length, Math.max(0, snapStation(q.s, 5))), d: snapD(q.d, magnets, 0.35, free) };
+  }
+
+  /** Too short to be a line: the press was a click. */
+  private tooShort(a: StationOffset, b: StationOffset): boolean {
+    return Math.hypot(b.s - a.s, b.d - a.d) < Math.max(2, this.px(4));
+  }
+
+  private aimLine(w: Vec2 | null, e: PointerEvent | null): void {
+    const start = this.lineStart;
+    if (!start) return;
+    this.lineEnd = null;
+    this.readout = null;
+    if (!w || !e) return;
+    const end = this.conePoint(this.sd(w), this.coneMagnets(), this.free(e));
+    if (this.straight(e)) end.d = start.d;
+    this.lineEnd = end;
+    if (!this.tooShort(start, end)) this.readout = this.coneReadout(this.newLine(start, end));
+  }
+
+  private dropLine(): void {
+    if (!this.lineStart) return;
+    this.lineStart = null;
+    this.lineEnd = null;
+    this.readout = null;
+  }
+
+  /** The second click. */
+  private finishLine(w: Vec2, e: PointerEvent): boolean {
+    this.aimLine(w, e);
+    const { lineStart: a, lineEnd: b } = this;
+    if (!a || !b) return false;
+    // Still at the start, as in a double-click: keep going.
+    if (this.tooShort(a, b)) return true;
+    this.dropLine();
+    this.host.store.edit(() => this.phase.control.cones.push(this.newLine(a, b)));
+    this.selectedCone = this.phase.control.cones.length - 1;
+    return true;
+  }
+
   // ---------- held keys ----------
 
   /** Shift: keep a line straight along the road, or a pin at its station. */
@@ -638,9 +692,14 @@ export class Editor {
   // ---------- pointer handling ----------
 
   readonly pointer: PointerTool = {
-    hover: (w) => {
+    hover: (w, e) => {
       this.cursor = w && this.draft ? this.sd(w) : null;
       if (this.drag) return;
+      if (this.lineStart) {
+        this.hover = null;
+        this.aimLine(w, e);
+        return;
+      }
       this.hover = w ? this.targetAt(this.sd(w)) : null;
       if (this.tool === 'signs' && w && !this.hover) {
         const at = this.signSpot(this.sd(w));
@@ -664,7 +723,19 @@ export class Editor {
       this.readout = null;
       done?.();
     },
+    click: (w, e) => this.finishLine(w, e),
+    slide: (from, to) => {
+      // With nothing held the pointer may be on its way to the small map or the tools: only slide sideways.
+      if (!this.drag && !((this.lineStart || this.draft) && from.y === to.y)) return false;
+      return this.pastRoad(to) <= this.pastRoad(from);
+    },
   };
+
+  /** How far a spot is past the ends of the road or the outer edge of the verge. */
+  private pastRoad(w: Vec2): number {
+    const { s, d } = this.sd(w);
+    return Math.max(0, -s, s - this.host.net().length) + Math.max(0, Math.abs(d) - SIGN_MAX_D);
+  }
 
   private startDrag(move: (p: StationOffset, e: PointerEvent) => void, done: () => void = () => {}): boolean {
     this.onMove = move;
@@ -693,6 +764,11 @@ export class Editor {
         this.cursor = q;
       };
       this.drag = () => this.addCorner(at, free);
+      return true;
+    }
+    if (this.lineStart) {
+      if (e.button !== 2) return false;
+      this.dropLine();
       return true;
     }
     const target = this.targetAt(p);
@@ -793,7 +869,7 @@ export class Editor {
       case 'cones': {
         const cones = this.phase.control.cones;
         const magnets = this.coneMagnets();
-        const place = (q: StationOffset, free: boolean): StationOffset => ({ s: snapStation(q.s, 5), d: snapD(q.d, magnets, 0.35, free) });
+        const place = (q: StationOffset, free: boolean): StationOffset => this.conePoint(q, magnets, free);
         if (target?.kind === 'cone') {
           this.selectedCone = target.index;
           store.begin();
@@ -825,8 +901,7 @@ export class Editor {
         if (!this.onRoad(p)) return false;
         store.begin();
         const a = place(p, this.free(e));
-        const line: ConeLine = { a, b: { ...a } };
-        if (this.coneDevice !== 'cone') line.device = this.coneDevice;
+        const line = this.newLine(a, a);
         cones.push(line);
         this.selectedCone = cones.length - 1;
         return this.startDrag(
@@ -837,9 +912,11 @@ export class Editor {
             store.live();
           },
           () => {
-            if (Math.hypot(line.b.s - line.a.s, line.b.d - line.a.d) < 2) {
+            if (this.tooShort(line.a, line.b)) {
+              // A click: the line starts here, and the next click ends it.
               this.phase.control.cones = this.phase.control.cones.filter((c) => c !== line);
               this.selectedCone = null;
+              this.lineStart = a;
             }
           },
         );
@@ -998,8 +1075,9 @@ export class Editor {
     return true;
   }
 
-  /** Stop a drag without keeping it (Escape). Also drops an outline being drawn. */
+  /** Stop a drag without keeping it (Escape). Also drops an outline or line being drawn. */
   cancelDrag(): void {
+    this.dropLine();
     this.draft = null;
     this.cursor = null;
     if (!this.drag) return;
