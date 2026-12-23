@@ -864,7 +864,7 @@ function refreshPhaseCards(): void {
     const days = phaseDays(level, plan, i);
     const shift = shiftOf(p);
     const takes = !days ? '' : `${plural(days, shift === 'night' ? 'Night' : 'Day')}${shift === 'allDay' ? ', 24 h' : ''}`;
-    const pick = el('button', { class: 'phase-pick', ...(active ? { 'aria-current': 'true' } : {}) }, el('span', { class: 'swatch', style: `background:${phaseBackground(i)}` }), el('b', {}, p.name), el('span', { class: 'typed' }, takes));
+    const pick = el('button', { class: 'phase-pick', ...(active ? { 'aria-current': 'true' } : {}) }, el('span', { class: 'swatch', style: `background:${phaseBackground(i)}` }), el('b', {}, p.name), el('span', { class: 'handwritten' }, takes));
     const details = el('button', { class: 'text-btn', 'aria-label': `${p.name} details` }, 'More Details');
     details.addEventListener('click', () => {
       if (active) return drawer.toggle('phase');
@@ -1000,7 +1000,7 @@ function refreshPhaseBox(): void {
   const signs = ctrl.signs ?? [];
   const bySign = SIGN_KINDS.map((k) => [k, signs.filter((s) => s.kind === k).length] as const).filter(([, n]) => n > 0);
   phaseBox.replaceChildren(
-    el('p', { class: 'typed' }, workWords(level, store.plan, i) || 'No Work Yet'),
+    el('p', { class: 'handwritten' }, workWords(level, store.plan, i) || 'No Work Yet'),
     shiftRow(),
     speedLimitRow(),
     section(
@@ -1133,11 +1133,11 @@ function refreshCostNow(): void {
     ...[3, 2, 1].map((stars) => {
       const max = level.scoring.starCosts[stars - 1];
       const missed = total > max;
-      return el('li', { class: `typed${missed ? ' missed' : ''}`, 'aria-label': `${plural(stars, 'star')}: under ${fmtMoney(max)}${missed ? ', but the plan is already over' : ''}` }, el('span', {}, starsText(stars)), ` ${missed ? 'Over' : 'Under'} ${fmtMoney(max)}`);
+      return el('li', { class: `handwritten${missed ? ' missed' : ''}`, 'aria-label': `${plural(stars, 'star')}: under ${fmtMoney(max)}${missed ? ', but the plan is already over' : ''}` }, el('span', {}, starsText(stars)), ` ${missed ? 'Over' : 'Under'} ${fmtMoney(max)}`);
     }),
   );
   tooltip(limits, () => tip('Star Limits', ['The most the whole job can cost for each number of stars.', 'Driver delay, safety and breakdowns are added to the cost when you test the plan.']), 'left');
-  costNow.replaceChildren(el('div', { class: 'cost-title' }, el('b', {}, 'Cost Before Delay'), details), el('div', { class: 'cost-total typed' }, fmtMoney(total)), limits);
+  costNow.replaceChildren(el('div', { class: 'cost-title' }, el('b', {}, 'Cost Before Delay'), details), el('div', { class: 'cost-total handwritten' }, fmtMoney(total)), limits);
 }
 
 function refreshCostBox(): void {

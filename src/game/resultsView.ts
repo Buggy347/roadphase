@@ -44,7 +44,7 @@ export interface ResultJob {
 }
 
 type Row = [label: HTMLElement | string, amount: string, cls?: string];
-const bill = (...rows: Row[]): HTMLElement => el('table', { class: 'bill' }, el('tbody', {}, ...rows.map(([label, amount, cls]) => el('tr', { class: cls ?? '' }, el('th', { scope: 'row' }, label), el('td', { class: 'typed' }, amount)))));
+const bill = (...rows: Row[]): HTMLElement => el('table', { class: 'bill' }, el('tbody', {}, ...rows.map(([label, amount, cls]) => el('tr', { class: cls ?? '' }, el('th', { scope: 'row' }, label), el('td', { class: 'handwritten' }, amount)))));
 
 /** What handing the contract in pays now, or why it doesn't pay yet. */
 function paidPart({ result: r }: ResultJob, score: PlanScore): HTMLElement[] {
@@ -102,7 +102,7 @@ function nextPaper(score: PlanScore, best: { stars: number; total: number } | nu
 
 /** Every number of every phase, for those who want them. */
 function phaseTable(level: Level, plan: Plan, score: PlanScore): HTMLElement {
-  const both = (f: (i: 0 | 1) => string, bad?: (i: 0 | 1) => boolean): HTMLElement[] => ([0, 1] as const).map((i) => el('td', { class: `typed${bad?.(i) ? ' bad' : ''}` }, f(i)));
+  const both = (f: (i: 0 | 1) => string, bad?: (i: 0 | 1) => boolean): HTMLElement[] => ([0, 1] as const).map((i) => el('td', { class: `handwritten${bad?.(i) ? ' bad' : ''}` }, f(i)));
   const heads = (...labels: string[]): HTMLElement[] => labels.map((l) => el('th', { scope: 'col' }, l));
   const short = level.directionNames.map((n) => `${n.slice(0, 1)}B`);
   return el(
@@ -118,14 +118,14 @@ function phaseTable(level: Level, plan: Plan, score: PlanScore): HTMLElement {
           'tr',
           {},
           el('th', { scope: 'row' }, el('span', { class: 'swatch', style: `background:${phaseBackground(o.phase)}` }), plan.phases[o.phase].name),
-          el('td', { class: 'typed' }, `${o.days}`),
+          el('td', { class: 'handwritten' }, `${o.days}`),
           ...both((i) => `+${Math.round(o.addedDelay[i])} s`),
           ...both((i) => fmtLen(d[i].maxQueue)),
           ...both(
             (i) => (d[i].gridlock ? 'Stuck' : `${Math.floor(d[i].throughput * 100)}%`),
             (i) => d[i].gridlock || d[i].throughput < level.scoring.minThroughput,
           ),
-          el('td', { class: 'typed' }, fmtMoney(o.delayCost)),
+          el('td', { class: 'handwritten' }, fmtMoney(o.delayCost)),
           ...both((i) => fmtShare(o.refuge[i])),
         );
       }),
@@ -164,8 +164,8 @@ function phasesPaper(level: Level, plan: Plan, score: PlanScore): HTMLElement {
             'tr',
             { class: o.problems.length ? 'bad' : '' },
             el('th', { scope: 'row' }, el('span', { class: 'swatch', style: `background:${phaseBackground(o.phase)}` }), `${o.phase + 1}${o.problems.length ? ' ✗ Failed' : ''}`),
-            el('td', { class: 'typed' }, `${Math.round(Math.max(...o.addedDelay))} s`),
-            el('td', { class: 'typed' }, Math.max(...o.summary.dirs.map((d) => d.maxQueue)) > 0 ? fmtLen(Math.max(...o.summary.dirs.map((d) => d.maxQueue))) : 'None'),
+            el('td', { class: 'handwritten' }, `${Math.round(Math.max(...o.addedDelay))} s`),
+            el('td', { class: 'handwritten' }, Math.max(...o.summary.dirs.map((d) => d.maxQueue)) > 0 ? fmtLen(Math.max(...o.summary.dirs.map((d) => d.maxQueue))) : 'None'),
           ),
         ),
       ),
@@ -185,7 +185,7 @@ export function renderResults(level: Level, plan: Plan, score: PlanScore, best: 
       'section',
       { class: 'paper result-bill', 'aria-label': 'Results' },
       binderClip(),
-      el('div', { class: 'paper-head' }, el('span', {}, job ? 'Invoice' : 'Test Results'), el('span', { class: 'typed' }, job ? job.number : 'Free Play')),
+      el('div', { class: 'paper-head' }, el('span', {}, job ? 'Invoice' : 'Test Results'), el('span', { class: 'handwritten' }, job ? job.number : 'Free Play')),
       el('div', { class: 'result-verdict' }, el('span', { class: 'result-stars', role: 'img', 'aria-label': `${score.stars} of 3 stars` }, starsText(score.stars)), el('div', {}, el('h2', {}, title), el('p', {}, line))),
       ...(score.problems.length ? [el('ul', { class: 'result-problems' }, ...score.problems.map((p) => el('li', {}, p)))] : []),
       el('h3', {}, 'What the Job Cost'),

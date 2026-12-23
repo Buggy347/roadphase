@@ -481,7 +481,7 @@ body.playing #app.game {
   font-weight: 800;
 }
 
-.phase-pick .typed {
+.phase-pick .handwritten {
   margin-left: auto;
 }
 
@@ -986,7 +986,7 @@ body.showing-results .test-controls {
   gap: 12px;
 }
 
-.test-head .typed {
+.test-head .handwritten {
   font-size: 19px;
 }
 
@@ -1002,7 +1002,9 @@ body.showing-results .test-controls {
 }
 
 .test-clock {
+  font-family: var(--paper-font);
   font-size: 19px;
+  font-variant-numeric: tabular-nums;
 }
 
 .test-papers p {
@@ -1346,7 +1348,7 @@ body.showing-results .test-controls {
 #topbar .bank {
   margin-left: 10px;
   color: #6fe08d;
-  font: 700 21px/1 var(--type-font);
+  font: 700 21px/1 var(--hand-font);
   cursor: help;
 }
 

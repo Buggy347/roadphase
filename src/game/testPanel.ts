@@ -71,11 +71,11 @@ const outcomeLines = (play: PlayRun, o: PhaseOutcome): string[] => [
 export class TestPanel {
   readonly root: HTMLElement;
   private readonly title = el('h2');
-  private readonly period = el('span', { class: 'typed' });
+  private readonly period = el('span', { class: 'handwritten' });
   private readonly bar = el('div', { class: 'bar-fill' });
-  private readonly clock = el('div', { class: 'typed test-clock' });
+  private readonly clock = el('div', { class: 'handwritten test-clock' });
   private readonly about = el('p');
-  private readonly cost = el('div', { class: 'typed test-total' });
+  private readonly cost = el('div', { class: 'handwritten test-total' });
   private readonly reach = el('p');
   private readonly list = el('ol', { class: 'test-list' });
   /** What the list shows, so it is only rebuilt when that changes (a tooltip on it stays open). */

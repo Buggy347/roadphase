@@ -44,7 +44,7 @@ export function drawStationing(ctx: CanvasRenderingContext2D, cl: Centerline, le
 }
 
 /** The lettering of everything written on the road. */
-export const roadFont = (size: number): string => `600 ${size}px "Public Sans", system-ui, sans-serif`;
+export const roadFont = (size: number): string => `600 ${size}px "Archivo Narrow", "Arial Narrow", Arial, sans-serif`;
 
 export const TAG_HEIGHT = 27;
 const TAG_PAD = 8;

@@ -15,7 +15,8 @@
 #app.sandbox #topbar .clock {
   min-width: 52px;
   color: #fff;
-  font: 700 18px/1 var(--type-font);
+  font: 700 18px/1 var(--paper-font);
+  font-variant-numeric: tabular-nums;
 }
 
 #app.sandbox .clipboard {
@@ -84,7 +85,8 @@
 
 #panel td {
   padding-left: 8px;
-  font: 700 16px/1.3 var(--type-font);
+  font: 700 16px/1.3 var(--paper-font);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -106,7 +108,8 @@ label.slider {
 }
 
 label.slider .value {
-  font: 700 16px/1.3 var(--type-font);
+  font: 700 16px/1.3 var(--paper-font);
+  font-variant-numeric: tabular-nums;
 }
 
 label.slider input {

@@ -209,7 +209,7 @@ function formBox(label: string, value: string, opts: { wide?: boolean; help?: st
 
 /** "Pipe Repair". Long names are set smaller, so each fits on one line. */
 function jobName(job: ContractJob): HTMLElement {
-  const name = el('h3', { class: 'typed job-name' }, titleCase(job.work));
+  const name = el('h3', { class: 'handwritten job-name' }, titleCase(job.work));
   name.style.setProperty('--letters', String(job.work.length));
   return name;
 }
@@ -235,7 +235,7 @@ function workOrder(job: ContractJob): HTMLElement {
       'article',
       { class: 'paper work-order' },
       binderClip(),
-      el('div', { class: 'paper-head' }, el('span', {}, 'Contract'), el('span', { class: 'typed' }, formNumber(job.offer))),
+      el('div', { class: 'paper-head' }, el('span', {}, 'Contract'), el('span', { class: 'handwritten' }, formNumber(job.offer))),
       jobName(job),
       el(
         'dl',
@@ -252,7 +252,7 @@ function workOrder(job: ContractJob): HTMLElement {
             })
           : formBox('Equipment', 'You Have Enough ✓', { wide: true }),
       ),
-      el('div', { class: 'job-pay' }, el('span', {}, 'Contract Pays'), el('b', { class: 'typed' }, fmtMoney(jobPay(job)))),
+      el('div', { class: 'job-pay' }, el('span', {}, 'Contract Pays'), el('b', { class: 'handwritten' }, fmtMoney(jobPay(job)))),
       ...(offer.taken ? [button('Open the Plan', () => takeJob(job), main), seeContract(job, 'text-btn')] : [seeContract(job, main)]),
     ),
     job,
@@ -282,7 +282,7 @@ function contractSlip(job: ContractJob): HTMLElement {
       el(
         'div',
         { class: 'slip-foot' },
-        el('span', {}, 'Pays ', el('b', { class: 'typed' }, fmtMoney(jobPay(job)))),
+        el('span', {}, 'Pays ', el('b', { class: 'handwritten' }, fmtMoney(jobPay(job)))),
         offer.taken ? button('Open the Plan', () => takeJob(job), 'paper-btn') : seeContract(job, 'paper-btn'),
       ),
     ),
@@ -353,7 +353,7 @@ function roadPicture(job: ContractJob): HTMLElement {
     { class: 'road-picture' },
     canvas,
     el('div', { class: 'road-ways' }, el('span', {}, `← ${left}`), el('span', {}, `${right} →`)),
-    el('span', { class: 'work-tag typed' }, el('i'), 'Where You Work'),
+    el('span', { class: 'work-tag handwritten' }, el('i'), 'Where You Work'),
   );
 }
 
@@ -382,8 +382,8 @@ function contractView(job: ContractJob): HTMLElement[] {
       'tr',
       {},
       el('th', { class: 'paper-stars' }, starsText(stars)),
-      el('td', {}, 'Total Cost up to ', el('b', { class: 'typed' }, fmtMoney(level.scoring.starCosts[stars - 1]))),
-      el('td', { class: 'typed' }, bonus > 0 ? `+ ${fmtMoney(bonus)} Bonus` : ''),
+      el('td', {}, 'Total Cost up to ', el('b', { class: 'handwritten' }, fmtMoney(level.scoring.starCosts[stars - 1]))),
+      el('td', { class: 'handwritten' }, bonus > 0 ? `+ ${fmtMoney(bonus)} Bonus` : ''),
     );
   };
 
@@ -392,9 +392,9 @@ function contractView(job: ContractJob): HTMLElement[] {
       'tr',
       { class: missing[id] ? 'short' : 'enough' },
       el('th', {}, kitName(id)),
-      el('td', { class: 'typed' }, amount(id, job.requiredKit[id])),
-      el('td', { class: 'typed' }, amount(id, save.owned[id])),
-      el('td', { class: 'typed' }, missing[id] === 0 ? '✓ Enough' : `Buy ${missing[id].toLocaleString()}, ${fmtMoney(missing[id] * KIT[id].price)}`),
+      el('td', { class: 'handwritten' }, amount(id, job.requiredKit[id])),
+      el('td', { class: 'handwritten' }, amount(id, save.owned[id])),
+      el('td', { class: 'handwritten' }, missing[id] === 0 ? '✓ Enough' : `Buy ${missing[id].toLocaleString()}, ${fmtMoney(missing[id] * KIT[id].price)}`),
     ),
   );
 
@@ -429,8 +429,8 @@ function contractView(job: ContractJob): HTMLElement[] {
       'article',
       { class: 'paper contract' },
       binderClip(),
-      el('div', { class: 'paper-head' }, el('span', {}, 'Contract'), el('span', { class: 'typed' }, formNumber(job.offer))),
-      el('h1', { class: 'typed' }, titleCase(job.work)),
+      el('div', { class: 'paper-head' }, el('span', {}, 'Contract'), el('span', { class: 'handwritten' }, formNumber(job.offer))),
+      el('h1', { class: 'handwritten' }, titleCase(job.work)),
       el('p', { class: 'contract-brief' }, level.brief),
       roadPicture(job),
       el('dl', { class: 'form-boxes' }, formBox('Road', shortRoute(offer.route)), formBox('Near', offer.place), workBox(job), rushBox(job), formBox('Speed Limit', `${job.spec.mph} mph`)),
@@ -440,7 +440,7 @@ function contractView(job: ContractJob): HTMLElement[] {
         el(
           'section',
           {},
-          el('div', { class: 'job-pay' }, el('h2', {}, 'Contract Pays'), tooltip(el('b', { class: 'typed explained' }, fmtMoney(pay)), payTip)),
+          el('div', { class: 'job-pay' }, el('h2', {}, 'Contract Pays'), tooltip(el('b', { class: 'handwritten explained' }, fmtMoney(pay)), payTip)),
           el('p', {}, 'You keep the pay minus what your plan costs.'),
           el('table', { class: 'paper-table' }, el('tbody', {}, starRow(3), starRow(2), starRow(1))),
         ),
@@ -502,9 +502,9 @@ function yardRow(id: KitItemId, from?: ContractJob): HTMLElement {
     'tr',
     { class: need === 0 ? '' : need > own ? 'needed short' : 'needed enough' },
     el('th', {}, kitName(id)),
-    el('td', { class: 'typed' }, fmtMoney(k.price)),
-    el('td', { class: 'typed' }, amount(id, own)),
-    ...(from ? [el('td', { class: 'typed' }, need ? `${amount(id, need)}${need > own ? '' : ' ✓'}` : '')] : []),
+    el('td', { class: 'handwritten' }, fmtMoney(k.price)),
+    el('td', { class: 'handwritten' }, amount(id, own)),
+    ...(from ? [el('td', { class: 'handwritten' }, need ? `${amount(id, need)}${need > own ? '' : ' ✓'}` : '')] : []),
     el('td', { class: 'trade' }, ...buttons),
   );
 }
@@ -515,7 +515,7 @@ function jobBill(job: ContractJob): HTMLElement {
   const total = kitPrice(missing);
   const left = save.bank - total;
   const back = (cls: string): HTMLElement => button('Back to the Contract', () => go({ kind: 'contract', job }), cls);
-  const line = (label: string, price: number, cls = 'bill-line'): HTMLElement => el('p', { class: `${cls} typed` }, el('span', {}, label), el('span', {}, fmtMoney(price)));
+  const line = (label: string, price: number, cls = 'bill-line'): HTMLElement => el('p', { class: `${cls} handwritten` }, el('span', {}, label), el('span', {}, fmtMoney(price)));
   const buyAll = button(
     'Buy What This Job Needs',
     () => {
@@ -559,7 +559,7 @@ function jobsToBuyFor(): HTMLElement {
       const b = button('', () => go({ kind: 'yard', from: job }), 'bill-job');
       b.append(
         el('span', {}, el('b', {}, titleCase(job.work)), `${shortRoute(job.offer.route)} near ${job.offer.place}`),
-        el('span', { class: 'typed' }, fmtMoney(kitPrice(kitShortfall(job.requiredKit, save.owned)))),
+        el('span', { class: 'handwritten' }, fmtMoney(kitPrice(kitShortfall(job.requiredKit, save.owned)))),
       );
       return b;
     }),
@@ -576,7 +576,7 @@ function yardView(from?: ContractJob): HTMLElement[] {
       el(
         'article',
         { class: 'paper equipment' },
-        el('div', { class: 'paper-head' }, el('h2', {}, 'Equipment List'), el('span', { class: 'typed yard-note', role: 'status' }, yardNote)),
+        el('div', { class: 'paper-head' }, el('h2', {}, 'Equipment List'), el('span', { class: 'handwritten yard-note', role: 'status' }, yardNote)),
         el(
           'table',
           { class: 'paper-table kit' },
