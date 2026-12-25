@@ -256,7 +256,8 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 
 - Concrete barrier is required where a phase shifts lanes so that open lanes going opposite ways are less than 15 ft
   apart (edge to edge) and either direction is posted at 45 mph or more. Cones and drums do not count.
-- Where it is missing the road shows red, the plan can't be tested, and "Fix Before Testing" says where and how to fix it.
+- Nothing is said about it while planning. If it is missing when you press "Test Your Plan", the test does not start: the
+  road shows red there, and "Fix Before Testing" says where and how to fix it. The red goes away as it is fixed.
 - A limit of 40 mph or less also satisfies the rule, but only over the stretch it covers.
 - The rule is in `src/core/sim/headOn.ts`.
 
@@ -264,8 +265,8 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 
 - Where work closes a lane, a line of cones, drums or barrier is required between the work and any open lane within
   15 ft of it, on both sides if traffic passes on both sides.
-- Where it is missing the road shows red ("Unsafe: Needs Cones Here"), the plan can't be tested, and "Fix Before
-  Testing" says which lane and from where to where.
+- As with barrier, it is only pointed out when you press "Test Your Plan": the test does not start, the road shows red
+  ("Unsafe: Needs Cones Here"), and "Fix Before Testing" says which lane and from where to where.
 - Work that leaves every lane open (the new lane beside the road, guardrail) does not need one. Its danger to workers is
   charged instead.
 - The rule is in `src/core/sim/coneGaps.ts`.

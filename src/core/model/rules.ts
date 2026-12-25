@@ -126,15 +126,9 @@ const coneGapSentence = (level: Level, plan: Plan, phase: number, g: ConeGap): s
   `${plan.phases[phase].name}: cones are missing between the work in the ${laneWords(level, g.laneId)} and moving traffic, from ${fmtStation(g.s0)} to ${fmtStation(g.s1)}. ` +
   'Draw a line of cones, drums or concrete barrier there.';
 
-/** Sentences for everything that makes a plan unbuildable, for the player and the score. */
-export function ruleProblems(level: Level, plan: Plan, phases?: number[]): string[] {
+/** Sentences for where traffic control is missing: barrier between fast opposing lanes, cones beside a closed lane. */
+export function unsafeProblems(level: Level, plan: Plan, phases?: number[]): string[] {
   const out: string[] = [];
-  for (const s of sharpShifts(level, plan, phases)) {
-    out.push(
-      `${plan.phases[s.phase].name}: the ${laneWords(level, s.laneId)}'s shift at ${fmtStation(s.s0)} is too sharp to build. ` +
-        `It needs at least ${Math.ceil(s.needed / 0.3048)} ft, not ${Math.round((s.s1 - s.s0) / 0.3048)} ft.`,
-    );
-  }
   const cfg = makeConfig();
   for (const i of phases ?? plan.phases.keys()) {
     const p = plan.phases[i];
@@ -144,6 +138,22 @@ export function ruleProblems(level: Level, plan: Plan, phases?: number[]): strin
     // Work with traffic on both sides can miss a line on each: one sentence says it.
     out.push(...new Set(coneGaps(net).map((g) => coneGapSentence(level, plan, i, g))));
   }
+  return out;
+}
+
+/**
+ * Sentences for everything that makes a plan unbuildable, for the player and the score.
+ * With `unsafe` false it leaves out missing traffic control, which the player only hears about on testing the plan.
+ */
+export function ruleProblems(level: Level, plan: Plan, phases?: number[], unsafe = true): string[] {
+  const out: string[] = [];
+  for (const s of sharpShifts(level, plan, phases)) {
+    out.push(
+      `${plan.phases[s.phase].name}: the ${laneWords(level, s.laneId)}'s shift at ${fmtStation(s.s0)} is too sharp to build. ` +
+        `It needs at least ${Math.ceil(s.needed / 0.3048)} ft, not ${Math.round((s.s1 - s.s0) / 0.3048)} ft.`,
+    );
+  }
+  if (unsafe) out.push(...unsafeProblems(level, plan, phases));
   const items = new Map(level.workItems.map((w) => [w.id, w]));
   const zoneItem = new Map(workZones(level, plan).map((z) => [z.id, z.itemId]));
   const seen = new Set<string>();

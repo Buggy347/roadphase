@@ -23,7 +23,7 @@ import { Simulation } from '../core/sim/sim';
 import { SHIFTS, SHIFT_KINDS, shiftOf, type ShiftKind } from '../core/model/shifts';
 import { DEVICES, DEVICE_KINDS, SIGNS, SIGN_KINDS, SIGN_REACH, deviceOf, type DeviceKind, type SignKind } from '../core/model/devices';
 import { groundAt, pavePolygonsUnderLane, pavingArea } from '../core/model/paving';
-import { ruleProblems } from '../core/model/rules';
+import { ruleProblems, unsafeProblems } from '../core/model/rules';
 import { polygonArea } from '../core/geometry/polygon';
 import { lineMoveLength } from '../core/model/striping';
 import { mToFt, msToMph } from '../core/units';
@@ -130,6 +130,8 @@ const state = {
   step: 'phases' as ToolStep,
   /** The traffic tool used last, for coming back to that step. */
   trafficTool: 'cones' as ToolId,
+  /** Point out missing cones and barrier: only once a test was refused for them, until they are all there. */
+  showUnsafe: false,
 };
 
 /** The plan being played, if any. While set, the page is in play mode and editing is off. */
@@ -538,7 +540,9 @@ async function openPlan(): Promise<void> {
   const file = await openTextFile();
   if (!file) return;
   try {
-    store.replace(parsePlan(file.text, level));
+    const plan = parsePlan(file.text, level);
+    state.showUnsafe = false;
+    store.replace(plan);
     message(`Opened ${file.name}.`);
   } catch (err) {
     message(`Could not open ${file.name}: ${(err as Error).message}`);
@@ -553,8 +557,10 @@ let playedAnyway = '';
 /** Play, unless the plan breaks a rule. An unfinished plan gets a warning first (not when a link asked for the play). */
 function startPlay(warn = true): void {
   if (document.querySelector('dialog[open]')) return;
-  const problems = buildProblems();
+  const problems = buildProblems(true);
   if (problems.length) {
+    state.showUnsafe = unsafeNow().length > 0;
+    refreshPanel();
     ask("This Plan Can't Be Built Yet", [el('ul', {}, ...problems.map((p) => el('li', {}, p)))], { label: 'Go Fix It', run: () => drawer.open('fix') });
     return;
   }
@@ -914,15 +920,20 @@ function refreshPhaseCards(): void {
   }
 }
 
-/** Everything that stops the plan being played: shifts too sharp to build, fast opposing lanes with no barrier between, closed lanes with no cones along them, work out of order, and in a career job, equipment you don't own. */
-const buildProblems = (): string[] => [...ruleProblems(level, store.plan, playablePhaseIndexes()), ...kitProblemsNow()];
+/**
+ * Everything that stops the plan being played: shifts too sharp to build, fast opposing lanes with no barrier between, closed lanes with no cones along them, work out of order, and in a career job, equipment you don't own.
+ * While planning, missing barrier and cones are left out until a test has been refused for them.
+ */
+const buildProblems = (unsafe = state.showUnsafe): string[] => [...ruleProblems(level, store.plan, playablePhaseIndexes(), unsafe), ...kitProblemsNow()];
+/** Just the missing barrier and cones. */
+const unsafeNow = (): string[] => unsafeProblems(level, store.plan, playablePhaseIndexes());
 
 /** The list of those, kept up to date while they are being fixed. */
 function refreshFixBox(): void {
   const problems = buildProblems();
   fixBox.replaceChildren(
     ...(problems.length
-      ? [el('p', {}, 'You can test the plan once these are fixed. The list gets shorter as you go.'), el('ul', { class: 'fix-list' }, ...problems.map((p) => el('li', {}, p))), ...(kitProblemsNow().length ? [yardButton()] : [])]
+      ? [el('p', {}, 'Fix these before you test the plan. The list gets shorter as you go.'), el('ul', { class: 'fix-list' }, ...problems.map((p) => el('li', {}, p))), ...(kitProblemsNow().length ? [yardButton()] : [])]
       : [el('p', { class: 'ok' }, 'Nothing left to fix.')]),
   );
 }
@@ -1185,7 +1196,7 @@ function deviceTip(k: DeviceKind): HTMLElement {
     d.pad === null ? 'Drivers keep the usual distance from the line.' : `Drivers give it about ${mToFt(d.pad).toFixed(1)} ft more room, which squeezes the lane next to it a little.`,
     k === 'cone' ? 'Work in a closed lane needs a line of cones, drums or barrier between it and the traffic beside it.' : '',
     d.shield >= 1 ? 'Does not protect workers from traffic.' : `Cuts the danger to workers behind it by about ${Math.round((1 - d.shield) * 100)}%.`,
-    k === 'barrier' ? `Required between lanes going opposite ways at ${FAST_MPH} mph or more, wherever they are less than ${Math.round(mToFt(HEAD_ON_GAP))} ft apart. The road turns red where it is missing.` : '',
+    k === 'barrier' ? `Required between lanes going opposite ways at ${FAST_MPH} mph or more, wherever they are less than ${Math.round(mToFt(HEAD_ON_GAP))} ft apart. If it is missing, testing the plan shows where in red.` : '',
   ]);
 }
 
@@ -1510,6 +1521,7 @@ store.subscribe((kind) => {
   net = buildNet();
   netDirty = false;
   sim = newSim();
+  if (state.showUnsafe && !unsafeNow().length) state.showUnsafe = false;
   refreshPanel();
   updateLive();
 });
@@ -1608,9 +1620,10 @@ function draw(): void {
     net = buildNet();
     netDirty = false;
   }
-  if (missing.net !== net) missing = missingLines();
   // While playing, show the phase being run (or the last one, once done) instead of the editor's.
   const p = play;
+  const showMissing = !p && state.showUnsafe;
+  if (showMissing && missing.net !== net) missing = missingLines();
   const shownPhase = !p ? store.active : p.stage === 'baseline' ? -1 : (p.order[Math.min(p.index, p.order.length - 1)] ?? -1);
   const viewNet = p ? p.run.net : net;
   const viewSim = p ? p.run.sim : sim;
@@ -1630,9 +1643,8 @@ function draw(): void {
     bays: p || editor.tool !== 'pave' || editor.paveMode !== 'bay' ? null : { ghost: editor.bayGhost },
     signGhost: p || editor.tool !== 'signs' ? null : editor.signGhost,
     signKind: editor.signKind,
-    headOn: p ? [] : missing.headOn,
-    // Not while work is still being handed out: its cones come in the next step.
-    coneGaps: p || editor.tool === 'work' ? [] : missing.coneGaps,
+    headOn: showMissing ? missing.headOn : [],
+    coneGaps: showMissing ? missing.coneGaps : [],
   };
   if (!p && toolbarState() !== toolbarKey) renderToolOptions();
   const ctx = viewport.begin();

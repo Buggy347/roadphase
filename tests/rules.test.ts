@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPhaseInput, workZoneId as zid, type ConeLine, type Plan } from '../src/core/model/plan';
 import { addPhase, assignZone, newPlan, parsePlan, serializePlan } from '../src/core/model/planEdit';
-import { orderProblems, ruleProblems, sharpShifts } from '../src/core/model/rules';
+import { orderProblems, ruleProblems, sharpShifts, unsafeProblems } from '../src/core/model/rules';
 import { lineCost, lineMoveLength } from '../src/core/model/striping';
 import { makeConfig } from '../src/core/sim/config';
 import { coneGaps } from '../src/core/sim/coneGaps';
@@ -139,6 +139,15 @@ describe('cones beside a closed lane', () => {
       expect(problems).toHaveLength(1);
       expect(problems[0]).toMatch(/^Phase 1: cones are missing between the work in the eastbound outside lane and moving traffic, from 18\+\d\d to 67\+\d\d\. Draw a line of cones/);
     }
+  });
+
+  it('can be left out of the list, which is how the game keeps quiet about them while planning', () => {
+    expect(ruleProblems(level01, closed(), [0], false)).toEqual([]);
+    expect(unsafeProblems(level01, closed(), [0])).toEqual(ruleProblems(level01, closed(), [0]));
+    // A shift that can't be built is still pointed out right away.
+    const sharp = shiftPlan(60);
+    assignZone(sharp, zid('eb-tiein', 0), 0);
+    expect(ruleProblems(level01, sharp, [0], false)).toHaveLength(2);
   });
 
   it('may be cones, drums or barrier, drawn either way and in several lines', () => {
