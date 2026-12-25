@@ -1,10 +1,11 @@
 import type { Level } from '../model/level';
 import type { Rng } from '../sim/rng';
-import { changeOffer, parseOffer, turnBoard, type BestPlay, type BoardState, type Catalogue, type Offer } from './contracts';
-import { KIT, KIT_ITEMS, startingKit, type Kit, type KitItemId } from './kit';
+import { changeOffer, parseOffer, parseSavings, turnBoard, type BestPlay, type BoardState, type Catalogue, type Offer } from './contracts';
+import { KIT, KIT_ITEMS, UPGRADES, startingKit, type Kit, type KitItemId } from './kit';
+import type { Savings } from './upgrades';
 
 /**
- * The contractor career's money: what a contract pays, handing one in, buying
+ * The contractor career's money: what a contract pays, handing one in, upkeep, buying
  * and selling equipment, and the save that holds it all. Plain functions that
  * return a new save, so the rules are tested without a browser.
  */
@@ -20,16 +21,21 @@ export interface Job {
   requiredKit: Kit;
 }
 
-/** Enough for light towers and the cones of a night job, so the first purchase is a real choice. */
-export const STARTING_MONEY = 25_000;
+/** Not quite enough for light towers, so the first purchase takes a job or two to earn. */
+export const STARTING_MONEY = 15_000;
 /** Selling equipment back returns this share of its price. */
 export const SELL_BACK = 0.5;
+/** Every contract handed in costs this share of the price of everything you own, to keep it running. */
+export const UPKEEP = 0.03;
 
 export const CAREER_VERSION = 2;
 
 export interface LastJob {
   title: string;
+  /** After upkeep. Below zero if the job lost money. */
   earned: number;
+  /** What each upgrade you did not own would have saved on it. */
+  savings?: Savings;
 }
 
 export interface CareerSave extends BoardState {
@@ -52,26 +58,38 @@ export const offerOf = (save: CareerSave, jobId: string): Offer | undefined => s
 
 export const jobPay = (job: Job): number => job.level.scoring.pay;
 
+/** Upkeep on n of an item, for each contract handed in. What a career starts with costs nothing to keep. */
+export const itemUpkeep = (item: KitItemId, n: number): number => Math.max(0, n - KIT[item].start) * KIT[item].price * UPKEEP;
+
+/** Upkeep on everything owned, for each contract handed in. */
+export const upkeep = (owned: Kit): number => Math.round(KIT_ITEMS.reduce((sum, id) => sum + itemUpkeep(id, owned[id]), 0));
+
 /** What handing a contract in pays. */
 export interface Payout {
   pay: number;
   /** The plan's total cost, from the score. */
   cost: number;
-  /** pay - cost */
+  /** Upkeep on what you own. */
+  upkeep: number;
+  /** pay - cost - upkeep. Below zero if the job loses money. */
   earned: number;
 }
 
-/** What a play would pay if the contract were handed in with it, or null if it costs as much as the job pays. */
-export function payout(job: Job, play: BestPlay): Payout | null {
+/** What a play would pay if the contract were handed in with it, by a company that owns this. */
+export function payout(job: Job, play: BestPlay, owned: Kit): Payout {
   const pay = jobPay(job);
-  return play.cost < pay ? { pay, cost: play.cost, earned: pay - play.cost } : null;
+  const keep = upkeep(owned);
+  return { pay, cost: play.cost, upkeep: keep, earned: pay - play.cost - keep };
 }
 
-/** What handing this contract in now would pay, or null if no play of it makes money yet. */
+/** What handing this contract in now would pay, or null if no play of it has worked yet. It can be a loss. */
 export function handInPays(save: CareerSave, job: Job): Payout | null {
   const best = offerOf(save, job.id)?.best;
-  return best ? payout(job, best) : null;
+  return best ? payout(job, best, save.owned) : null;
 }
+
+/** The bank after earning (or losing) this much. It never goes below zero. */
+export const bankAfter = (bank: number, earned: number): number => Math.max(0, bank + earned);
 
 /** The parts of a score the career needs. */
 export interface PlayScore {
@@ -81,30 +99,36 @@ export interface PlayScore {
 
 /** What a finished play means for the contract, for the results card. */
 export interface PlayResult {
-  /** newBest: the contract would now pay for this play. notBest: it makes money, but an earlier play makes more. noProfit: it costs more than the job pays. */
-  outcome: 'newBest' | 'notBest' | 'failed' | 'noProfit';
-  /** What handing in the contract's best play so far pays. Absent until a play makes money. */
+  /** newBest: the contract would now be paid for this play. notBest: it works, but an earlier play is as cheap or cheaper. */
+  outcome: 'newBest' | 'notBest' | 'failed';
+  /** What handing in the contract's cheapest play so far pays, which can be a loss. Absent until a play works. */
   payout?: Payout;
 }
 
-/** Note a finished play on its contract. Nothing is paid until the contract is handed in. */
-export function recordPlay(save: CareerSave, job: Job, score: PlayScore): { save: CareerSave; result: PlayResult } {
-  const before = handInPays(save, job);
-  const now = score.passed ? payout(job, { cost: Math.round(score.costs.total) }) : null;
-  const isBest = now !== null && (!before || now.cost < before.cost);
-  const best = isBest ? now : before;
-  const outcome: PlayResult['outcome'] = !score.passed ? 'failed' : !now ? 'noProfit' : isBest ? 'newBest' : 'notBest';
-  return { save: isBest ? changeOffer(save, job.id, { best: { cost: now.cost } }) : save, result: { outcome, ...(best ? { payout: best } : {}) } };
+/**
+ * Note a finished play on its contract. Nothing is paid until the contract is handed in.
+ * `savings` is what the upgrades not owned would have saved on it.
+ */
+export function recordPlay(save: CareerSave, job: Job, score: PlayScore, savings?: Savings): { save: CareerSave; result: PlayResult } {
+  const before = offerOf(save, job.id)?.best;
+  const cost = Math.round(score.costs.total);
+  const isBest = score.passed && (!before || cost < before.cost);
+  const next = isBest ? changeOffer(save, job.id, { best: { cost, ...(savings ? { savings } : {}) } }) : save;
+  const best = handInPays(next, job);
+  return { save: next, result: { outcome: !score.passed ? 'failed' : isBest ? 'newBest' : 'notBest', ...(best ? { payout: best } : {}) } };
 }
 
 /**
- * Hand a contract in: its best play is paid into the bank, once, and the job board turns over.
- * Null if the contract is not on the board or has no play that makes money.
+ * Hand a contract in: its cheapest play is paid into the bank, once, less upkeep, and the job board turns over.
+ * A loss comes out of the bank, as far as there is money in it.
+ * Null if the contract is not on the board or has no play that works.
  */
 export function handIn(save: CareerSave, job: Job, cat: Catalogue, rng: Rng): { save: CareerSave; paid: Payout } | null {
   const paid = handInPays(save, job);
   if (!paid) return null;
-  const next = { ...copy(save), bank: save.bank + paid.earned, done: save.done + 1, last: { title: job.title, earned: paid.earned } };
+  const savings = offerOf(save, job.id)?.best?.savings;
+  const last: LastJob = { title: job.title, earned: paid.earned, ...(savings ? { savings } : {}) };
+  const next = { ...copy(save), bank: bankAfter(save.bank, paid.earned), done: save.done + 1, last };
   return { save: turnBoard(next, job.id, cat, rng), paid };
 }
 
@@ -115,6 +139,7 @@ export const sellPrice = (item: KitItemId): number => Math.round(KIT[item].price
 export function cantBuy(save: CareerSave, item: KitItemId, n = 1): string | null {
   const k = KIT[item];
   if (k.kind === 'machine' && save.owned[item] + n > 1) return `You already have a ${k.one}.`;
+  if (k.upgradeOf && save.owned[k.upgradeOf] === 0) return `Buy ${KIT[k.upgradeOf].kind === 'machine' ? `a ${KIT[k.upgradeOf].one}` : KIT[k.upgradeOf].many} first. This is an upgrade.`;
   if (k.price * n > save.bank) return `You need $${(k.price * n).toLocaleString()} and have $${save.bank.toLocaleString()}.`;
   return null;
 }
@@ -124,6 +149,8 @@ export function cantSell(save: CareerSave, item: KitItemId, n = 1): string | nul
   const k = KIT[item];
   if (save.owned[item] < n) return `You don't have ${n} to sell.`;
   if (save.owned[item] - n < k.start) return `You keep the ${k.start} ${k.many} you started with, so there is always a job you can take.`;
+  const upgrade = UPGRADES.find((id) => KIT[id].upgradeOf === item && save.owned[id] > 0);
+  if (upgrade && save.owned[item] === n) return `Sell the ${KIT[upgrade].one} first. It is no use without this.`;
   return null;
 }
 
@@ -204,6 +231,7 @@ export function parseCareer(text: string): CareerSave | null {
   // A damaged contract is dropped (the board fills up again), not the whole career.
   const board = raw.board.map(parseOffer).filter((o): o is Offer => o !== null);
   const l = raw.last;
-  const last = isObj(l) && typeof l.title === 'string' && isCount(l.earned) ? { last: { title: l.title, earned: l.earned } } : {};
+  const savings = isObj(l) ? parseSavings(l.savings) : undefined;
+  const last = isObj(l) && typeof l.title === 'string' && Number.isInteger(l.earned) ? { last: { title: l.title, earned: l.earned as number, ...(savings ? { savings } : {}) } } : {};
   return { ...base, done: raw.done, board, recent: raw.recent as string[], ...last };
 }

@@ -32,10 +32,10 @@ export interface HeadOnRisk {
   strip: { s: number; dMin: number; dMax: number }[];
 }
 
-/** The offset of a line at station s, or null where it does not reach. */
-function lineOffsetAt(c: ConeLine, s: number): number | null {
+/** The offset of a line at station s, or null where it does not reach. It counts for `slack` meters past its ends. */
+export function lineOffsetAt(c: ConeLine, s: number, slack: number): number | null {
   const [a, b] = c.a.s <= c.b.s ? [c.a, c.b] : [c.b, c.a];
-  if (s < a.s - END_SLACK || s > b.s + END_SLACK) return null;
+  if (s < a.s - slack || s > b.s + slack) return null;
   const span = b.s - a.s;
   return span < 1e-6 ? a.d : a.d + (b.d - a.d) * clamp((s - a.s) / span, 0, 1);
 }
@@ -58,7 +58,7 @@ export function headOnRisks(net: LaneNetwork): HeadOnRisk[] {
     const s = k * net.ds;
     let worst: { gap: number; dMin: number; dMax: number } | null = null;
     if (Math.max(postedMph(net, 1, s), postedMph(net, -1, s)) > FAST_MPH - 0.5) {
-      const walls = barriers.flatMap((c) => lineOffsetAt(c, s) ?? []);
+      const walls = barriers.flatMap((c) => lineOffsetAt(c, s, END_SLACK) ?? []);
       for (const a of eb) {
         if (!a.open[k]) continue;
         for (const b of wb) {

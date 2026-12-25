@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addPhase, assignZone, fixedCosts, newPlan, parsePlan, phaseDays, serializePlan } from '../src/core/model/planEdit';
+import { addPhase, assignZone, crewDays, fixedCosts, newPlan, parsePlan, phaseDays, serializePlan } from '../src/core/model/planEdit';
 import { workZoneId } from '../src/core/model/plan';
 import { evaluatePlan, phasePeriods, runBaseline, type Baseline } from '../src/core/scoring/score';
 import { makeConfig } from '../src/core/sim/config';
@@ -35,6 +35,7 @@ describe('work hours', () => {
     plan.phases[0].shift = 'night';
     expect(phaseDays(level01, plan, 0)).toBe(34); // 1500 / (60 x 0.75)
     expect(fixedCosts(level01, plan).setup).toBe(level01.costs.setupPerPhase * (1 + level01.costs.nightPremium));
+    expect(fixedCosts(level01, plan).crews).toBe(crewDays(level01, plan, 0) * level01.costs.crewPerDay * (1 + level01.costs.nightPremium));
     plan.phases[0].shift = 'allDay';
     expect(phaseDays(level01, plan, 0)).toBe(15); // 1500 / (60 x 1.75)
   });

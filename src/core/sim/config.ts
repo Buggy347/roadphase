@@ -62,7 +62,7 @@ export interface SimConfig {
   /** Cone tapers come with warning: drivers know to merge from this far out. */
   conePerceive: number;
   coneSight: number;
-  /** A work zone with no cones in front of it: drivers notice it late. */
+  /** A work zone with no cone taper in front of it: drivers notice it late. */
   workPerceive: number;
   workSight: number;
   /** Two lanes converging into one (from a lane shift). */

@@ -43,6 +43,14 @@ describe('phase runs', () => {
   });
 });
 
+/** All of level 1's work in one phase, with cones along the closed outside lanes. */
+function everythingAtOnce() {
+  const plan = newPlan(level01);
+  level01.workItems.forEach((w) => assignZone(plan, zid(w.id, 0), 0));
+  plan.phases[0].control.cones = [10.8, -10.8].map((d) => ({ a: { s: 540, d }, b: { s: 2060, d } }));
+  return plan;
+}
+
 describe('scoring arithmetic', () => {
   const base: Baseline = { delay: [7, 6], safety: [0, 0] };
 
@@ -58,8 +66,7 @@ describe('scoring arithmetic', () => {
   });
 
   it('fails phases that gridlock or let too little through', () => {
-    const plan = newPlan(level01);
-    level01.workItems.forEach((w) => assignZone(plan, zid(w.id, 0), 0));
+    const plan = everythingAtOnce();
     const jammed = phaseOutcome(level01, plan, 0, summary([30, 30], { gridlock: true }), base);
     expect(jammed.problems).toEqual(['eastbound traffic gridlocked', 'westbound traffic gridlocked']);
     const starved = phaseOutcome(level01, plan, 0, summary([30, 30], { throughput: 0.5 }), base);
@@ -82,10 +89,9 @@ describe('scoring arithmetic', () => {
   });
 
   it('what the plan does not cost is profit', () => {
-    const plan = newPlan(level01);
-    level01.workItems.forEach((w) => assignZone(plan, zid(w.id, 0), 0));
+    const plan = everythingAtOnce();
     const at = (added: number) => scorePlan(level01, plan, [phaseOutcome(level01, plan, 0, summary([7 + added, 6 + added]), base)], base);
-    expect(at(0)).toMatchObject({ passed: true, profit: level01.scoring.pay - level01.costs.setupPerPhase });
+    expect(at(0)).toMatchObject({ passed: true, profit: level01.scoring.pay - fixedCosts(level01, plan).total });
     // More delay, less profit, dollar for dollar. It can go below zero.
     for (const added of [10, 300]) expect(at(added).profit).toBe(level01.scoring.pay - Math.round(at(added).costs.total));
     expect(at(300).profit).toBeLessThan(0);
@@ -109,7 +115,7 @@ describe('level 1', () => {
     expect(closed.outcomes[1].summary.dirs[0].maxQueue).toBeGreaterThan(300);
     for (const o of open.outcomes) for (const added of o.addedDelay) expect(added).toBeLessThan(25);
     expect(closed).toMatchObject({ passed: true });
-    expect(closed.profit).toBeGreaterThan(50_000);
+    expect(closed.profit).toBeGreaterThan(0);
     expect(open).toMatchObject({ passed: true });
     expect(open.profit).toBeGreaterThan(closed.profit + 25_000);
   });
@@ -144,7 +150,7 @@ describe('crossover plans, scored end to end', () => {
     expect(fixedCosts(level01, plan).paving).toBe(10_800 * level01.costs.tempPavingPerSqm);
     const s = evaluatePlan(level01, plan, cfg, base);
     expect(s.costs.paving).toBe(10_800 * level01.costs.tempPavingPerSqm);
-    expect(s.costs.total).toBe(s.costs.setup + s.costs.paving + s.costs.devices + s.costs.lines + s.costs.delay + s.costs.safety + s.costs.incidents);
+    expect(s.costs.total).toBe(s.costs.setup + s.costs.crews + s.costs.paving + s.costs.devices + s.costs.lines + s.costs.delay + s.costs.safety + s.costs.incidents);
   });
 
   it('runs without gridlock or collisions', () => {

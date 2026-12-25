@@ -48,17 +48,17 @@ function breakdowns(play: PlayRun): string {
 
 /** The cost so far: what the plan costs to set up, plus what the finished phases added. */
 export function costSoFar(play: PlayRun): number {
-  const f = fixedCosts(play.level, play.plan);
-  return f.setup + f.paving + f.devices + f.signs + f.lines + play.outcomes.reduce((sum, o) => sum + o.delayCost + o.safetyCost + o.incidentCost, 0);
+  return fixedCosts(play.level, play.plan).total + play.outcomes.reduce((sum, o) => sum + o.delayCost + o.safetyCost + o.incidentCost, 0);
 }
 
-/** What would be left of the job's pay if nothing more were charged, in a sentence. */
-export function leftToEarn(play: PlayRun): string {
+/** What would be left of the job's pay, after upkeep, if nothing more were charged, in a sentence. */
+export function leftToEarn(play: PlayRun, upkeep = 0): string {
   if (play.outcomes.some((o) => o.problems.length)) return 'A phase failed, so this plan earns nothing.';
   if (coverage(play.level, play.plan).unassigned.length) return 'Some work is in no phase, so this plan earns nothing.';
   const { pay } = play.level.scoring;
-  const left = pay - costSoFar(play);
-  return left > 0 ? `The job pays ${fmtMoney(pay)}, so ${fmtMoney(left)} is left for you so far.` : `That is more than the ${fmtMoney(pay)} the job pays.`;
+  const left = pay - costSoFar(play) - upkeep;
+  const pays = `The job pays ${fmtMoney(pay)}${upkeep > 0 ? ` and upkeep is ${fmtMoney(upkeep)}` : ''}`;
+  return left > 0 ? `${pays}, so ${fmtMoney(left)} is left for you so far.` : upkeep > 0 ? `${pays}, so nothing is left for you.` : `That is more than the ${fmtMoney(pay)} the job pays.`;
 }
 
 /** Both directions' numbers for a finished phase. */
@@ -83,7 +83,7 @@ export class TestPanel {
 
   constructor(skipPhase: HTMLElement, skipAll: HTMLElement) {
     const costPaper = el('section', { class: 'paper yellow test-cost' }, el('h2', {}, 'Cost So Far'), this.cost, this.left);
-    tooltip(costPaper, () => tip('Cost So Far', ['What the plan costs to set up is counted from the start.', 'Driver delay, safety and breakdowns are added as each phase finishes.']));
+    tooltip(costPaper, () => tip('Cost So Far', ['What the plan costs to build is counted from the start.', 'Driver delay, safety and breakdowns are added as each phase finishes.']));
     this.root = el(
       'div',
       { class: 'test-papers on-paper play-only' },
@@ -93,7 +93,7 @@ export class TestPanel {
     );
   }
 
-  update(play: PlayRun): void {
+  update(play: PlayRun, upkeep = 0): void {
     const now = testNow(play);
     this.title.textContent = now.title;
     this.period.textContent = now.period;
@@ -101,7 +101,7 @@ export class TestPanel {
     this.clock.textContent = now.clock;
     this.about.textContent = now.about;
     this.cost.textContent = fmtMoney(costSoFar(play));
-    this.left.textContent = leftToEarn(play);
+    this.left.textContent = leftToEarn(play, upkeep);
     this.updateList(play);
   }
 

@@ -89,7 +89,8 @@ const crossover = (sMin: number, sMax: number) => ({ points: rectPolygon(sMin, s
  * Eastbound traffic crossed over onto the westbound pavement for the eastbound
  * work. The same crossovers serve phases 1 and 2, so they are built once. Concrete
  * barrier separates the two directions wherever they are close (a plan rule).
- * Phase 3 does the westbound work with the road back to normal.
+ * Phase 3 does the westbound work with the road back to normal and the westbound
+ * outside lane closed behind cones.
  */
 export function level01Crossover(): Plan {
   const lane = (laneId: string, ...pts: [number, number][]) => ({ laneId, handles: pts.map(([s, d]) => ({ s, d })) });
@@ -110,7 +111,7 @@ export function level01Crossover(): Plan {
       // With eastbound traffic over on the westbound side, both eastbound pipe halves can be dug in phase 1.
       { id: 'phase-1', name: 'Phase 1', workZoneIds: ['eb-widen@0', 'eb-pipe-in@0', 'eb-pipe-out@0'], control: control() },
       { id: 'phase-2', name: 'Phase 2', workZoneIds: ['eb-tiein@0', 'eb-lines@0'], control: control() },
-      { id: 'phase-3', name: 'Phase 3', workZoneIds: ['wb-widen@0', 'wb-tiein@0', 'wb-pipe-out@0', 'wb-lines@0'], control: level01Example().phases[0].control },
+      { id: 'phase-3', name: 'Phase 3', workZoneIds: ['wb-widen@0', 'wb-tiein@0', 'wb-pipe-out@0', 'wb-lines@0'], control: { lanes: [], cones: level01Example().phases[1].control.cones.filter((c) => c.a.d < 0), paving: [] } },
       pipePhase('phase-4', 'Phase 4', ['wb-pipe-in@0']),
     ],
   };

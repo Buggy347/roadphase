@@ -704,6 +704,7 @@
 .yard {
   display: grid;
   grid-template-columns: minmax(0, 872fr) minmax(0, 430fr);
+  grid-template-rows: auto 1fr;
   align-items: start;
   gap: 40px;
   margin-top: 22px;
@@ -751,12 +752,73 @@
   font-weight: 700;
 }
 
-.equipment tr.short td:nth-child(4) {
+.equipment tr.short td:nth-child(5) {
   color: #96190f;
 }
 
-.equipment tr.enough td:nth-child(4) {
+.equipment tr.enough td:nth-child(5) {
   color: #155230;
+}
+
+.upkeep-total {
+  display: inline-block;
+  margin: 14px 7px 0;
+  font-size: 18px;
+}
+
+.yard > .equipment:not(.upgrades) {
+  grid-row: 1 / span 2;
+}
+
+/* Under the bill, beside the equipment list. */
+.upgrades {
+  padding: 24px 32px 14px;
+  transform: rotate(-0.4deg);
+}
+
+.upgrades tbody tr {
+  height: auto;
+}
+
+.upgrades .too-costly {
+  display: inline-block;
+  max-width: 84px;
+  line-height: 1.2;
+  white-space: normal;
+}
+
+.upgrades > p {
+  margin: 6px 7px 12px;
+}
+
+.upgrades tbody th {
+  padding: 10px 7px;
+  white-space: normal;
+}
+
+.upgrades th p {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.upgrades th .saves {
+  color: #155230;
+  font-weight: 700;
+}
+
+.should-cost {
+  margin: 2px 0 0;
+  font-size: 16px;
+}
+
+.should-cost b,
+.slip-foot .should-cost b {
+  font-size: 16px;
+}
+
+.work-order .should-cost {
+  margin-bottom: 14px;
 }
 
 .equipment .trade {
@@ -886,7 +948,12 @@
 @media (max-width: 1350px) {
   .yard {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     gap: 44px;
+  }
+
+  .yard > .equipment:not(.upgrades) {
+    grid-row: auto;
   }
 
   .bill {

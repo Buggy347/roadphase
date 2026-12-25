@@ -1,9 +1,9 @@
-import type { PlayResult } from '../core/career/money';
+import { UPKEEP, type PlayResult } from '../core/career/money';
 import type { Level } from '../core/model/level';
 import type { Plan } from '../core/model/plan';
 import type { PlanScore } from '../core/scoring/score';
 import { phaseBackground } from '../render/phasePattern';
-import { el, tooltip } from '../ui/dom';
+import { el, tip, tooltip } from '../ui/dom';
 import { ask, binderClip } from '../ui/paper';
 import { costTips, fmtLen, fmtMoney, fmtShare, plural } from './playView';
 
@@ -13,25 +13,27 @@ type CostKey = Exclude<keyof PlanScore['costs'], 'total'>;
 
 /** What the job was charged for: setting up first, then the biggest first. What cost nothing is left out. */
 export function costLines(costs: PlanScore['costs']): { key: CostKey; amount: number }[] {
-  const keys: CostKey[] = ['setup', 'paving', 'devices', 'signs', 'lines', 'delay', 'safety', 'incidents'];
+  const keys: CostKey[] = ['setup', 'crews', 'paving', 'devices', 'signs', 'lines', 'delay', 'safety', 'incidents'];
   return keys
     .map((key) => ({ key, amount: Math.round(costs[key]) }))
     .filter((c) => c.amount > 0)
     .sort((a, b) => Number(b.key === 'setup') - Number(a.key === 'setup') || b.amount - a.amount);
 }
 
-/** How the test went, in a couple of words and one sentence. */
-export function verdict(level: Level, score: PlanScore): { title: string; line: string } {
+/** How the test went, in a couple of words and one sentence. `upkeep` is what a career's equipment costs to keep for this job. */
+export function verdict(level: Level, score: PlanScore, upkeep = 0): { title: string; line: string } {
   if (!score.passed) return { title: score.unassigned > 0 ? 'Not Finished' : 'Plan Failed', line: "A plan that doesn't work earns nothing. Here is why:" };
   const pay = fmtMoney(level.scoring.pay);
-  if (score.profit > 0) return { title: `You Make ${fmtMoney(score.profit)}`, line: `The job pays ${pay} and this plan costs ${fmtMoney(score.costs.total)}. Make it cheaper to keep more.` };
+  const makes = score.profit - upkeep;
+  if (makes > 0) return { title: `You Make ${fmtMoney(makes)}`, line: `The job pays ${pay} and this plan costs ${fmtMoney(score.costs.total)}${upkeep > 0 ? `, plus ${fmtMoney(upkeep)} upkeep` : ''}. Make it cheaper to keep more.` };
+  if (upkeep > 0) return { title: 'No Profit', line: `This plan costs ${fmtMoney(score.costs.total)}, plus ${fmtMoney(upkeep)} upkeep, and the job only pays ${pay}.` };
   return { title: 'No Profit', line: `This plan costs ${fmtMoney(score.costs.total)}, and the job only pays ${pay}.` };
 }
 
 export interface ResultActions {
   back: () => void;
   again: () => void;
-  /** Career jobs with a test worth handing in. */
+  /** Career jobs with a test that works. It may lose money. */
   handIn?: () => void;
 }
 
@@ -39,22 +41,31 @@ export interface ResultActions {
 export interface ResultJob {
   number: string;
   result: PlayResult;
+  /** What your equipment costs to keep, for this job. */
+  upkeep: number;
 }
 
 type Row = [label: HTMLElement | string, amount: string, cls?: string];
 const bill = (...rows: Row[]): HTMLElement => el('table', { class: 'bill' }, el('tbody', {}, ...rows.map(([label, amount, cls]) => el('tr', { class: cls ?? '' }, el('th', { scope: 'row' }, label), el('td', { class: 'handwritten' }, amount)))));
 
+const upkeepTip = (): HTMLElement => tip('Upkeep', [`Keeping your equipment running costs ${UPKEEP * 100}% of its price for every job you hand in.`, 'What you started with is free to keep. Sell what you do not use to pay less.']);
+
 /** What handing the contract in pays now, or why it doesn't pay yet. */
 function paidPart({ result: r }: ResultJob, score: PlanScore): HTMLElement[] {
   const head = el('h3', {}, 'What You Are Paid');
   const p = r.payout;
-  if (!p) return [head, el('p', {}, `Nothing yet. ${r.outcome === 'failed' ? 'A plan that fails' : 'A plan that costs more than the job pays'} can't be handed in, but testing costs you nothing.`)];
+  if (!p) return [head, el('p', {}, "Nothing yet. A plan that fails can't be handed in, but testing costs you nothing.")];
   // The same plan tested again is not a new best, but it isn't worth less either.
   const earlier = r.outcome !== 'newBest' && !(score.passed && p.cost === Math.round(score.costs.total));
   return [
     head,
     ...(earlier ? [el('p', {}, 'Your cheapest test still counts. This is what that one pays.')] : []),
-    bill(['Contract Pays', fmtMoney(p.pay)], [earlier ? 'Your Cheapest Plan Cost' : 'Your Plan Cost', `− ${fmtMoney(p.cost)}`], ['You Get', fmtMoney(p.earned), 'grand']),
+    bill(
+      ['Contract Pays', fmtMoney(p.pay)],
+      [earlier ? 'Your Cheapest Plan Cost' : 'Your Plan Cost', `− ${fmtMoney(p.cost)}`],
+      ...(p.upkeep > 0 ? [[tooltip(el('span', { class: 'explained', tabindex: '0' }, 'Upkeep'), upkeepTip, 'left'), `− ${fmtMoney(p.upkeep)}`] as Row] : []),
+      [p.earned < 0 ? 'You Lose' : 'You Get', fmtMoney(Math.abs(p.earned)), 'grand'],
+    ),
   ];
 }
 
@@ -67,7 +78,12 @@ function nextPaper(score: PlanScore, best: number | null, actions: ResultActions
   };
   let title: string;
   let about: string;
-  if (actions.handIn) {
+  const earned = job?.result.payout?.earned ?? 0;
+  const losing = actions.handIn !== undefined && earned <= 0;
+  if (losing) {
+    title = 'Make It Cheaper';
+    about = `This contract ${earned < 0 ? `would lose you ${fmtMoney(-earned)}` : 'would make you nothing'} as it stands. Change the plan and test it again, or hand it in anyway to get it off the board.`;
+  } else if (actions.handIn) {
     title = 'Hand It In, or Make It Cheaper';
     about = 'You can test as often as you like. Your cheapest test counts, and a contract pays once.';
   } else {
@@ -79,8 +95,9 @@ function nextPaper(score: PlanScore, best: number | null, actions: ResultActions
     { class: 'paper yellow result-next' },
     el('h2', {}, title),
     el('p', {}, about),
-    ...(actions.handIn ? [button('Hand In and Get Paid', 'paper-btn main', actions.handIn)] : []),
-    button('Back to Planning', `paper-btn${actions.handIn ? '' : ' main'}`, actions.back),
+    ...(actions.handIn && !losing ? [button('Hand In and Get Paid', 'paper-btn main', actions.handIn)] : []),
+    button('Back to Planning', `paper-btn${actions.handIn && !losing ? '' : ' main'}`, actions.back),
+    ...(actions.handIn && losing ? [button(earned < 0 ? 'Hand In at a Loss' : 'Hand In Anyway', 'paper-btn', actions.handIn)] : []),
     button('Watch Again', 'text-btn', actions.again),
     ...(!job && best !== null ? [el('p', { class: 'result-best' }, 'The most you have made on this job: ', el('b', {}, fmtMoney(best)))] : []),
   );
@@ -161,7 +178,7 @@ function phasesPaper(level: Level, plan: Plan, score: PlanScore): HTMLElement {
 }
 
 export function renderResults(level: Level, plan: Plan, score: PlanScore, best: number | null, actions: ResultActions, job?: ResultJob): HTMLElement {
-  const { title, line } = verdict(level, score);
+  const { title, line } = verdict(level, score, job?.upkeep);
   const tips = costTips(level);
   const label = (key: keyof PlanScore['costs'], text: string): HTMLElement => tooltip(el('span', { class: 'explained', tabindex: '0' }, text), tips[key].tip, 'left');
   return el(

@@ -101,7 +101,8 @@ interface LaneScan {
   obstBlocked: Uint8Array;
   mergeBlocked: Uint8Array;
   clearance: Float64Array;
-  coneNear: Uint8Array;
+  /** 1 where cones alone leave too little of the lane to drive in: a taper closing it. */
+  coneClosed: Uint8Array;
   workNear: Uint8Array;
   oppAdj: Uint8Array;
   /** 0 = no workers near this lane; otherwise the share of danger left after any devices in between. */
@@ -215,6 +216,7 @@ export class LaneNetwork {
       this.computeBlocks(lane, scans[lane.idx]);
     }
     this.computeLaneChanges(scans, obstacles, cfg);
+    for (const lane of this.lanes) this.closePockets(lane);
     for (const zone of this.zones) {
       for (const li of zone.lanes) {
         const lane = this.lanes[li];
@@ -330,7 +332,7 @@ export class LaneNetwork {
       obstBlocked: new Uint8Array(n),
       mergeBlocked: new Uint8Array(n),
       clearance: new Float64Array(n),
-      coneNear: new Uint8Array(n),
+      coneClosed: new Uint8Array(n),
       workNear: new Uint8Array(n),
       oppAdj: new Uint8Array(n),
       exposure: new Float32Array(n),
@@ -368,6 +370,8 @@ export class LaneNetwork {
         sc.lo[k] = bLo;
         sc.hi[k] = bHi;
         prev = null;
+        const work = obs.filter((o) => o.kind === 'work');
+        if (freeComponents(bLo, bHi, work).some((c) => c[1] - c[0] >= cfg.minPassWidth)) sc.coneClosed[k] = 1;
       } else {
         sc.lo[k] = pick[0];
         sc.hi[k] = pick[1];
@@ -379,7 +383,6 @@ export class LaneNetwork {
         const gap = Math.max(0, o.dMin - sc.hi[k], sc.lo[k] - o.dMax);
         if (gap < clearance) clearance = gap;
         if (gap <= cfg.workInfluence) sc.workNear[k] = 1;
-        if (o.kind === 'cone' && o.dMax > bLo - 1 && o.dMin < bHi + 1) sc.coneNear[k] = 1;
       }
       sc.clearance[k] = clearance;
 
@@ -550,9 +553,11 @@ export class LaneNetwork {
       if (sc.mergeBlocked[k0] && !sc.obstBlocked[k0]) {
         kind = 'merge';
       } else {
+        // Cones warn drivers where they close the lane ahead of the work. A line that only runs
+        // along the work does not: drivers find out when they see the work itself.
         kind = 'work';
         for (let jj = Math.max(0, j0 - lookBack); jj <= j0; jj++) {
-          if (sc.coneNear[kOf(jj)]) {
+          if (sc.coneClosed[kOf(jj)]) {
             kind = 'cone';
             break;
           }
@@ -563,6 +568,27 @@ export class LaneNetwork {
         x1: j1 === n - 1 ? this.length + 1e6 : (j1 + 0.5) * ds,
         kind,
       });
+    }
+  }
+
+  /**
+   * A line of cones beside a lane that work closes farther on makes a pocket with no way out.
+   * Drivers move over before the line starts instead of driving in, so the closure starts there.
+   */
+  private closePockets(lane: NetLane): void {
+    let from = 0;
+    for (const b of lane.blocks) {
+      if (b.kind === 'work') {
+        let j = Math.ceil(b.x0 / this.ds) - 1;
+        const walled = (): boolean => {
+          const k = lane.dir > 0 ? j : this.n - 1 - j;
+          return lane.open[k] === 1 && !lane.lcLeft[k] && !lane.lcRight[k];
+        };
+        while (j > 0 && walled()) j--;
+        // With no way out all the way back to the last closure (or the start of the road), it is no pocket.
+        if (j * this.ds > from) b.x0 = Math.min(b.x0, (j + 0.5) * this.ds);
+      }
+      from = b.x1;
     }
   }
 

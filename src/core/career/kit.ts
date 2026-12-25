@@ -7,15 +7,20 @@ import { laneMoves } from '../model/striping';
 /**
  * Equipment for the contractor career. In a career job you can only use what
  * you own: a plan needs, of each item, the most it uses in any one phase (gear
- * moves on from one phase to the next). Machines are needed or not.
+ * moves on from one phase to the next). Machines are needed or not. Upgrades are
+ * never needed: they make jobs cheaper (see upgrades.ts).
  */
-
-export type KitItemId = 'cone' | 'drum' | 'barrier' | 'warningSign' | 'speedSign' | 'arrowBoard' | 'lightTowers' | 'paver' | 'lineTruck';
-
-export const KIT_ITEMS: KitItemId[] = ['cone', 'drum', 'barrier', 'warningSign', 'speedSign', 'arrowBoard', 'lightTowers', 'paver', 'lineTruck'];
 
 /** The machines: you either have one or you don't. */
 export type MachineId = 'lightTowers' | 'paver' | 'lineTruck';
+/** Bought on top of something you own, to make jobs cheaper. */
+export type UpgradeId = 'coneTruck' | 'ledTowers' | 'fastLineTruck' | 'widePaver' | 'barrierTruck';
+export type KitItemId = 'cone' | 'drum' | 'barrier' | 'warningSign' | 'speedSign' | 'arrowBoard' | MachineId | UpgradeId;
+
+/** What contracts can ask for. */
+export const EQUIPMENT: KitItemId[] = ['cone', 'drum', 'barrier', 'warningSign', 'speedSign', 'arrowBoard', 'lightTowers', 'paver', 'lineTruck'];
+export const UPGRADES: UpgradeId[] = ['coneTruck', 'ledTowers', 'fastLineTruck', 'widePaver', 'barrierTruck'];
+export const KIT_ITEMS: KitItemId[] = [...EQUIPMENT, ...UPGRADES];
 
 export interface KitItemInfo {
   /** Name in lists: "Cones". */
@@ -33,19 +38,26 @@ export interface KitItemInfo {
   spacing?: number;
   /** Machines: what they let you do, for "needed for ..." and locked controls. */
   unlocks?: string;
+  /** Upgrades: what you need to own first. */
+  upgradeOf?: KitItemId;
 }
 
-// Prices are first guesses, to be balanced once there are more jobs (docs/career-plan.md, step 6).
+// Balanced with `npm run balance`: a decent player owns all of it after 20 to 25 jobs, and every upgrade earns its price back.
 export const KIT: Record<KitItemId, KitItemInfo> = {
-  cone: { label: 'Cones', one: 'cone', many: 'cones', help: 'Plain traffic cones. A cone line uses one every 33 ft.', price: 25, start: 150, kind: 'count', spacing: 10 },
-  drum: { label: 'Drums', one: 'drum', many: 'drums', help: 'Orange drums. Drivers give them more room, and they protect workers a little. One every 33 ft of line.', price: 60, start: 0, kind: 'count', spacing: 10 },
-  barrier: { label: 'Concrete barrier', one: 'barrier section', many: 'barrier sections', help: 'Concrete barrier in 20 ft sections. Shields workers almost completely, and is required between fast lanes going opposite ways. One section per 20 ft of line.', price: 600, start: 0, kind: 'count', spacing: 6 },
-  warningSign: { label: 'Road work ahead signs', one: 'road work ahead sign', many: 'road work ahead signs', help: 'Drivers past it start moving over earlier.', price: 400, start: 2, kind: 'count' },
-  speedSign: { label: 'Reduced speed signs', one: 'reduced speed sign', many: 'reduced speed signs', help: "Starts a phase's lower speed limit ahead of the work.", price: 300, start: 0, kind: 'count' },
-  arrowBoard: { label: 'Arrow boards', one: 'arrow board', many: 'arrow boards', help: 'A flashing board that shows drivers which way to merge, so they move over much earlier.', price: 8_000, start: 0, kind: 'count' },
-  lightTowers: { label: 'Light towers', one: 'set of light towers', many: 'sets of light towers', help: 'Lights up the work after dark.', price: 15_000, start: 0, kind: 'machine', unlocks: 'night shifts and round-the-clock work' },
-  paver: { label: 'Paving machine', one: 'paving machine', many: 'paving machines', help: 'Lays temporary pavement.', price: 60_000, start: 0, kind: 'machine', unlocks: 'the Pave tool and "Pave Under"' },
-  lineTruck: { label: 'Line painting truck', one: 'line painting truck', many: 'line painting trucks', help: 'Paints temporary lane lines and grinds off the old ones.', price: 40_000, start: 0, kind: 'machine', unlocks: 'shifting lanes (the Lanes tool)' },
+  cone: { label: 'Cones', one: 'cone', many: 'cones', help: 'Plain traffic cones. A cone line uses one every 33 ft.', price: 30, start: 150, kind: 'count', spacing: 10 },
+  drum: { label: 'Drums', one: 'drum', many: 'drums', help: 'Orange drums. Drivers give them more room, and they protect workers a little. One every 33 ft of line.', price: 75, start: 0, kind: 'count', spacing: 10 },
+  barrier: { label: 'Concrete barrier', one: 'barrier section', many: 'barrier sections', help: 'Concrete barrier in 20 ft sections. Shields workers almost completely, and is required between fast lanes going opposite ways. One section per 20 ft of line.', price: 700, start: 0, kind: 'count', spacing: 6 },
+  warningSign: { label: 'Road work ahead signs', one: 'road work ahead sign', many: 'road work ahead signs', help: 'Drivers past it start moving over earlier.', price: 500, start: 2, kind: 'count' },
+  speedSign: { label: 'Reduced speed signs', one: 'reduced speed sign', many: 'reduced speed signs', help: "Starts a phase's lower speed limit ahead of the work.", price: 400, start: 0, kind: 'count' },
+  arrowBoard: { label: 'Arrow boards', one: 'arrow board', many: 'arrow boards', help: 'A flashing board that shows drivers which way to merge, so they move over much earlier.', price: 10_000, start: 0, kind: 'count' },
+  lightTowers: { label: 'Light towers', one: 'set of light towers', many: 'sets of light towers', help: 'Lights up the work after dark.', price: 20_000, start: 0, kind: 'machine', unlocks: 'night shifts and round-the-clock work' },
+  paver: { label: 'Paving machine', one: 'paving machine', many: 'paving machines', help: 'Lays temporary pavement.', price: 110_000, start: 0, kind: 'machine', unlocks: 'the Pave tool and "Pave Under"' },
+  lineTruck: { label: 'Line painting truck', one: 'line painting truck', many: 'line painting trucks', help: 'Paints temporary lane lines and grinds off the old ones.', price: 65_000, start: 0, kind: 'machine', unlocks: 'shifting lanes (the Lanes tool)' },
+  coneTruck: { label: 'Cone truck', one: 'cone truck', many: 'cone trucks', help: 'Crews set out cones from a moving truck. Setting up a phase costs 25% less.', price: 50_000, start: 0, kind: 'machine', upgradeOf: 'cone' },
+  ledTowers: { label: 'LED light towers', one: 'set of LED light towers', many: 'sets of LED light towers', help: 'Bright and cheap to run. Night and round-the-clock phases no longer cost 25% extra.', price: 20_000, start: 0, kind: 'machine', upgradeOf: 'lightTowers' },
+  fastLineTruck: { label: 'Fast line truck', one: 'fast line truck', many: 'fast line trucks', help: 'Paints two lines at once. Moving lanes costs 60% less.', price: 35_000, start: 0, kind: 'machine', upgradeOf: 'lineTruck' },
+  widePaver: { label: 'Wide paver', one: 'wide paver', many: 'wide pavers', help: 'Lays a whole lane in one pass. Temporary paving costs 40% less.', price: 65_000, start: 0, kind: 'machine', upgradeOf: 'paver' },
+  barrierTruck: { label: 'Barrier truck', one: 'barrier truck', many: 'barrier trucks', help: 'Lifts and places barrier as it drives. Placing barrier costs 70% less.', price: 15_000, start: 0, kind: 'machine', upgradeOf: 'barrier' },
 };
 
 export type Kit = Record<KitItemId, number>;

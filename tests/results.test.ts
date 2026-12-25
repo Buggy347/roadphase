@@ -11,7 +11,7 @@ const { pay } = level01.scoring;
 const score = (total: number, more: Partial<PlanScore> = {}): PlanScore => ({
   outcomes: [],
   baseline: { delay: [0, 0], safety: [0, 0] },
-  costs: { setup: 0, paving: 0, devices: 0, signs: 0, lines: 0, delay: 0, safety: 0, incidents: 0, total },
+  costs: { setup: 0, crews: 0, paving: 0, devices: 0, signs: 0, lines: 0, delay: 0, safety: 0, incidents: 0, total },
   days: 1,
   unassigned: 0,
   problems: [],
@@ -22,7 +22,7 @@ const score = (total: number, more: Partial<PlanScore> = {}): PlanScore => ({
 
 describe('the results page', () => {
   it('lists setup first, then the biggest costs, and leaves out what cost nothing', () => {
-    const costs = { setup: 100, paving: 0, devices: 50, signs: 0.3, lines: 0, delay: 900, safety: 20, incidents: 0, total: 1070.3 };
+    const costs = { setup: 100, crews: 0, paving: 0, devices: 50, signs: 0.3, lines: 0, delay: 900, safety: 20, incidents: 0, total: 1070.3 };
     expect(costLines(costs).map((c) => c.key)).toEqual(['setup', 'delay', 'devices', 'safety']);
   });
 
@@ -30,6 +30,11 @@ describe('the results page', () => {
     expect(verdict(level01, score(pay - 28_000))).toEqual({ title: 'You Make $28,000', line: expect.stringContaining(`The job pays $${pay.toLocaleString('en-US')}`) });
     expect(verdict(level01, score(pay + 5))).toEqual({ title: 'No Profit', line: expect.stringContaining('only pays') });
     expect(verdict(level01, score(pay)).title).toBe('No Profit');
+  });
+
+  it("counts a career's upkeep", () => {
+    expect(verdict(level01, score(pay - 28_000), 3_000)).toEqual({ title: 'You Make $25,000', line: expect.stringContaining('plus $3,000 upkeep') });
+    expect(verdict(level01, score(pay - 2_000), 3_000)).toEqual({ title: 'No Profit', line: expect.stringContaining('plus $3,000 upkeep') });
   });
 
   it('tells an unfinished plan from one that failed', () => {
@@ -49,6 +54,7 @@ describe('the papers during a test', () => {
     const play = start();
     expect(costSoFar(play)).toBeGreaterThan(0);
     expect(leftToEarn(play)).toBe(`The job pays $${pay.toLocaleString('en-US')}, so $${(pay - costSoFar(play)).toLocaleString('en-US')} is left for you so far.`);
+    expect(leftToEarn(play, 1_000)).toContain(`and upkeep is $1,000, so $${(pay - costSoFar(play) - 1_000).toLocaleString('en-US')} is left`);
   });
 
   it('says so when the plan can no longer earn anything', () => {

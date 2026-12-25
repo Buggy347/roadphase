@@ -24,8 +24,16 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
       tip: () =>
         tip('Phase Setup', [
           `Each phase with work costs ${fmtMoney(c.setupPerPhase)} to set up. This covers moving crews and equipment, and placing and removing traffic control.`,
-          `Night and round-the-clock phases cost ${Math.round(c.nightPremium * 100)}% more.`,
+          ...(c.nightPremium > 0 ? [`Night and round-the-clock phases cost ${Math.round(c.nightPremium * 100)}% more.`] : []),
           'Phases with no work are free.',
+        ]),
+    },
+    crews: {
+      label: 'Crew Wages',
+      tip: () =>
+        tip('Crew Wages', [
+          `Each crew is paid ${fmtMoney(c.crewPerDay)} for every working day. Each piece of work in a phase has its own crew.`,
+          ...(c.nightPremium > 0 ? [`Night work costs ${Math.round(c.nightPremium * 100)}% more. Round the clock pays two shifts a day, at the night price.`] : ['Round the clock pays two shifts a day.']),
         ]),
     },
     paving: {
@@ -98,7 +106,7 @@ export function costTips(level: Level): Record<keyof PlanScore['costs'], { label
 /** A two-column table of the score's costs, each row explained in a tooltip. */
 export function costTable(level: Level, costs: PlanScore['costs'], withTotal = false): HTMLElement {
   const tips = costTips(level);
-  const keys: (keyof PlanScore['costs'])[] = ['setup', 'paving', 'devices', 'signs', 'lines', 'delay', 'safety', 'incidents'];
+  const keys: (keyof PlanScore['costs'])[] = ['setup', 'crews', 'paving', 'devices', 'signs', 'lines', 'delay', 'safety', 'incidents'];
   if (withTotal) keys.push('total');
   return el(
     'table',

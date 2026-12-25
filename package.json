@@ -14,7 +14,8 @@
     "sim": "vite-node scripts/runSim.ts",
     "inspect": "vite-node scripts/inspect.ts",
     "score": "vite-node scripts/scorePlan.ts",
-    "make-jobs": "vite-node scripts/makeJobs.ts"
+    "make-jobs": "vite-node scripts/makeJobs.ts",
+    "balance": "vite-node scripts/balance.ts"
   },
   "devDependencies": {
     "@types/node": "^18.19.130",

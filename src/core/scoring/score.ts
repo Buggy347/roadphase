@@ -25,7 +25,7 @@ import type { IncidentSpec } from '../sim/sim';
  * car can't get off the road (worked out from where there is room to pull over)
  * x what one car stuck in a lane costs (from a run with one in each direction).
  * The total cost
- * adds phase setup, temporary paving and safety events (hard braking, close following, forced merges) above today's road, priced per event in the level data. A phase fails if a direction gridlocks or
+ * adds phase setup, crew wages, temporary paving and safety events (hard braking, close following, forced merges) above today's road, priced per event in the level data. A phase fails if a direction gridlocks or
  * too little of its traffic gets through; a failed or incomplete plan earns nothing.
  */
 
@@ -264,7 +264,7 @@ export function phaseOutcome(level: Level, plan: Plan, phase: number, input: Pha
 export interface PlanScore {
   outcomes: PhaseOutcome[];
   baseline: Baseline;
-  costs: { setup: number; paving: number; devices: number; signs: number; lines: number; delay: number; safety: number; incidents: number; total: number };
+  costs: { setup: number; crews: number; paving: number; devices: number; signs: number; lines: number; delay: number; safety: number; incidents: number; total: number };
   days: number;
   /** Work zones not in any phase. */
   unassigned: number;
@@ -280,7 +280,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   const delay = outcomes.reduce((sum, o) => sum + o.delayCost, 0);
   const safety = outcomes.reduce((sum, o) => sum + o.safetyCost, 0);
   const incidents = outcomes.reduce((sum, o) => sum + o.incidentCost, 0);
-  const total = fixed.setup + fixed.paving + fixed.devices + fixed.signs + fixed.lines + delay + safety + incidents;
+  const total = fixed.total + delay + safety + incidents;
   const cov = coverage(level, plan);
   const problems: string[] = [];
   if (outcomes.length === 0) problems.push('No phase has any work in it.');
@@ -291,7 +291,7 @@ export function scorePlan(level: Level, plan: Plan, outcomes: PhaseOutcome[], ba
   return {
     outcomes,
     baseline,
-    costs: { setup: fixed.setup, paving: fixed.paving, devices: fixed.devices, signs: fixed.signs, lines: fixed.lines, delay, safety, incidents, total },
+    costs: { setup: fixed.setup, crews: fixed.crews, paving: fixed.paving, devices: fixed.devices, signs: fixed.signs, lines: fixed.lines, delay, safety, incidents, total },
     days: outcomes.reduce((sum, o) => sum + o.days, 0),
     unassigned: cov.unassigned.length,
     problems,

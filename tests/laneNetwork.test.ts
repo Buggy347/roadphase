@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../src/core/model/level';
 import { makeConfig } from '../src/core/sim/config';
 import { LaneNetwork, perceiveDistance, type NetLane } from '../src/core/sim/laneNetwork';
+import { runPhase } from '../src/core/sim/runPhase';
 import { level01 } from '../src/levels/level01';
+import { scenarioById } from '../src/levels/scenarios';
 import { noWork, scenarioNet } from './helpers';
 
 const cfg = makeConfig();
@@ -54,6 +56,26 @@ describe('LaneNetwork', () => {
     expect(b.kind).toBe('work');
     expect(b.x0).toBeCloseTo(999, 0);
     expect(perceiveDistance(cfg, 'work')).toBeLessThan(perceiveDistance(cfg, 'cone'));
+  });
+
+  it('cones only along the work are no taper: noticed late, and drivers merge before the line starts', () => {
+    // The bare closure is from 1000 to 1700; the line starts 60 m ahead of it.
+    const { level, input } = scenarioById('closure-bare')!;
+    const flat = { ...input, control: { ...input.control, cones: [{ a: { s: 940, d: 10.8 }, b: { s: 1700, d: 10.8 } }], signs: [{ kind: 'arrow' as const, s: 700, dir: 1 as const }] } };
+    const net = new LaneNetwork(level, flat, cfg);
+    const out = lane(net, 'eb-out');
+    expect(out.blocks).toHaveLength(1);
+    const [b] = out.blocks;
+    expect(b.kind).toBe('work');
+    expect(b.x0).toBeGreaterThan(930);
+    expect(b.x0).toBeLessThanOrEqual(941);
+    // Right at the end of the lane there is still a way out.
+    expect(net.canChange(out, -1, b.x0 - cfg.stopBuffer)).toBe(true);
+    // With no taper to warn them, an arrow board helps.
+    expect(net.signBoost(out, 800, b)).toBeGreaterThan(1);
+    const sim = runPhase(net, cfg, { seed: 1, demand: [1300, 0] }).dirs[0];
+    expect(sim.gridlock).toBe(false);
+    expect(sim.throughput).toBeGreaterThan(0.9);
   });
 
   it('caps a lane shifted onto grass to a crawl', () => {

@@ -1,5 +1,6 @@
 import type { Rng } from '../sim/rng';
-import { KIT_ITEMS, kitShortfall, type Kit } from './kit';
+import { KIT_ITEMS, UPGRADES, kitShortfall, type Kit } from './kit';
+import type { Savings } from './upgrades';
 
 /**
  * The contracts on the career's job board. Each is one version of a kind of job
@@ -21,6 +22,8 @@ export const RECENT = 30;
 export interface BestPlay {
   /** The plan's total cost. */
   cost: number;
+  /** What each upgrade you did not own would have saved on it. */
+  savings?: Savings;
 }
 
 /** What makes two contracts for the same version look different. None of it changes the traffic. */
@@ -153,6 +156,17 @@ export const changeOffer = <S extends BoardState>(state: S, id: string, change: 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+/** Read saved savings, leaving out anything that is not one. */
+export function parseSavings(v: unknown): Savings | undefined {
+  if (!isObj(v)) return undefined;
+  const savings: Savings = {};
+  for (const id of UPGRADES) {
+    const n = v[id];
+    if (isNum(n) && n >= 0) savings[id] = n;
+  }
+  return savings;
+}
+
 /** Read one saved contract, checking every field. Returns null if anything is wrong. */
 export function parseOffer(v: unknown): Offer | null {
   if (!isObj(v)) return null;
@@ -162,5 +176,6 @@ export function parseOffer(v: unknown): Offer | null {
   const offer: Offer = { id, variant, route, northSouth, place, mile, margin, taken, age };
   if (best === undefined) return offer;
   if (!isObj(best) || !isNum(best.cost)) return null;
-  return { ...offer, best: { cost: best.cost } };
+  const savings = parseSavings(best.savings);
+  return { ...offer, best: { cost: best.cost, ...(savings ? { savings } : {}) } };
 }

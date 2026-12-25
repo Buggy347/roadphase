@@ -74,7 +74,7 @@ function rollSpec(kind: JobKind, n: number): JobSpec {
     case 'pipes': {
       const two = rng.next() < 0.45;
       const first = step(two ? 750 : 850, two ? 1100 : 1750, 10);
-      return { kind, mph: pick([55, 60, 65, 65]), demand: demand(900, 1350), dirs: sides(0.35), at: two ? [first, first + step(400, 700, 10)] : [first], setup: step(8_000, 14_000, 1_000) };
+      return { kind, mph: pick([55, 60, 65, 65]), demand: demand(900, 1350), dirs: sides(0.35), at: two ? [first, first + step(400, 700, 10)] : [first], setup: step(8_000, 14_000, 1_000) / 2 };
     }
     case 'resurface': {
       // One side alone needs a longer stretch and more traffic before closing it by day is a clear mistake.

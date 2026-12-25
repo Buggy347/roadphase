@@ -22,10 +22,12 @@ export interface Variant {
   kit: Partial<Kit>;
 }
 
-/** A job pays this many times what a good plan costs. More forgives dearer plans; less makes every saving count for more. */
-export const PAY_FACTOR = 2;
+/** A job pays this many times what a good plan costs, before the client's margin. More forgives dearer plans; less makes every saving count for more. */
+export const PAY_FACTOR = 1.15;
+/** The middle of what clients pay on top (see dressing in names.ts), for free play, where a job has no client. */
+export const USUAL_MARGIN = 0.175;
 /** What a job pays, to the nearest $1,000. `margin` is this client's share on top. */
-export const payFor = (goodCost: number, margin = 0): number => Math.round((goodCost * PAY_FACTOR * (1 + margin)) / 1000) * 1000;
+export const payFor = (goodCost: number, margin = USUAL_MARGIN): number => Math.round((goodCost * PAY_FACTOR * (1 + margin)) / 1000) * 1000;
 
 export const VARIANTS = versions as unknown as Variant[];
 
@@ -49,6 +51,8 @@ export interface ContractJob extends Job {
   teaser: string;
   spec: JobSpec;
   offer: Offer;
+  /** About what a good plan costs with no upgrades, to the nearest $1,000: a guide to which jobs are worth taking. */
+  estimate: number;
 }
 
 /** The job a contract is for, or undefined if its version is no longer in the game. */
@@ -58,7 +62,7 @@ export function contractJob(offer: Offer): ContractJob | undefined {
   const { title: work, teaser } = KIND_INFO[v.spec.kind];
   const title = `${offer.route}: ${work} near ${offer.place}`;
   const level = jobLevel(v.id, v.spec, payFor(v.goodCost, offer.margin), title, offer.northSouth ? NORTH_SOUTH : EAST_WEST);
-  return { id: offer.id, title, kind: v.spec.kind, work, teaser, spec: v.spec, offer, level, requiredKit: makeKit(v.kit) };
+  return { id: offer.id, title, kind: v.spec.kind, work, teaser, spec: v.spec, offer, level, requiredKit: makeKit(v.kit), estimate: Math.round(v.goodCost / 1000) * 1000 };
 }
 
 /** The job for a contract id on this board. */

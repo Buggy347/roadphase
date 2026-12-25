@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildPhaseInput, workZoneId as zid } from '../src/core/model/plan';
+import { buildPhaseInput, workZoneId as zid, type ConeLine, type Plan } from '../src/core/model/plan';
 import { addPhase, assignZone, newPlan, parsePlan, serializePlan } from '../src/core/model/planEdit';
 import { orderProblems, ruleProblems, sharpShifts } from '../src/core/model/rules';
 import { lineCost, lineMoveLength } from '../src/core/model/striping';
 import { makeConfig } from '../src/core/sim/config';
+import { coneGaps } from '../src/core/sim/coneGaps';
 import { headOnRisks } from '../src/core/sim/headOn';
 import { LaneNetwork } from '../src/core/sim/laneNetwork';
 import { Simulation, type Vehicle } from '../src/core/sim/sim';
@@ -120,6 +121,69 @@ describe('barrier between fast opposing lanes', () => {
   });
 });
 
+describe('cones beside a closed lane', () => {
+  const gaps = (plan: Plan, phase = 0) => coneGaps(new LaneNetwork(level01, buildPhaseInput(level01, plan, phase), cfg));
+  /** The eastbound outside lane closed for its tie-in (station 550 to 2050), with these lines. */
+  const closed = (...lines: ConeLine[]): Plan => {
+    const plan = newPlan(level01);
+    assignZone(plan, zid('eb-tiein', 0), 0);
+    plan.phases[0].control.cones = lines;
+    return plan;
+  };
+  const along = (from: number, to: number, d = 10.8): ConeLine => ({ a: { s: from, d }, b: { s: to, d } });
+  const taper: ConeLine = { a: { s: 280, d: 14.4 }, b: { s: 550, d: 10.8 } };
+
+  it('are required: a plan without them, or with only a taper ahead, cannot be built', () => {
+    for (const plan of [closed(), closed(taper), closed(taper, along(550, 2050, 17.4))]) {
+      const problems = ruleProblems(level01, plan);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/^Phase 1: cones are missing between the work in the eastbound outside lane and moving traffic, from 18\+\d\d to 67\+\d\d\. Draw a line of cones/);
+    }
+  });
+
+  it('may be cones, drums or barrier, drawn either way and in several lines', () => {
+    for (const device of ['cone', 'drum', 'barrier'] as const) expect(ruleProblems(level01, closed({ ...along(550, 2050), device })), device).toEqual([]);
+    expect(gaps(closed(along(2050, 550)))).toEqual([]);
+    // Ends a few feet short, as the 25 ft snapping leaves them, still count.
+    expect(gaps(closed(along(556, 1300), along(1310, 2042)))).toEqual([]);
+  });
+
+  it('points at just the part that is open', () => {
+    const [g, ...rest] = gaps(closed(along(550, 1500)));
+    expect(rest).toEqual([]);
+    expect(g.laneId).toBe('eb-out');
+    expect(g.s0).toBeGreaterThan(1505);
+    expect(g.s0).toBeLessThan(1515);
+    expect(g.s1).toBeGreaterThan(2045);
+    for (const p of g.strip) {
+      expect(p.dMin).toBeCloseTo(10.5, 3);
+      expect(p.dMax).toBeCloseTo(10.8, 3);
+    }
+  });
+
+  it('are needed on both sides where traffic passes on both sides', () => {
+    const plan = level01TwoPhase();
+    const { control } = plan.phases[1];
+    expect(gaps(plan, 1)).toEqual([]);
+    control.cones = control.cones.filter((c) => Math.abs(c.a.d) < 14);
+    expect(gaps(plan, 1)).toHaveLength(2);
+    control.cones = [];
+    expect(gaps(plan, 1)).toHaveLength(4);
+    // The two sides of a lane read as one thing to fix.
+    expect(ruleProblems(level01, plan, [1])).toHaveLength(2);
+  });
+
+  it('are not asked for beside work that leaves every lane open, or far from traffic', () => {
+    const plan = newPlan(level01);
+    assignZone(plan, zid('eb-widen', 0), 0);
+    expect(gaps(plan)).toEqual([]);
+    // Eastbound traffic is over on the westbound side while its own lanes are dug up.
+    const crossed = level01Crossover();
+    expect(gaps(crossed, 0)).toEqual([]);
+    expect(gaps(crossed, 1)).toEqual([]);
+  });
+});
+
 describe('work that has to wait', () => {
   it('lane lines may come in the same phase as the lane they paint, not before', () => {
     const plan = newPlan(level01);
@@ -130,7 +194,7 @@ describe('work that has to wait', () => {
     const problems = orderProblems(level01, plan);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatchObject({ zoneId: 'eb-lines@0', phase: 0, waitsFor: 'eb-tiein@0', waitsPhase: 1 });
-    expect(ruleProblems(level01, plan)[0]).toMatch(/Paint final eastbound lane lines/);
+    expect(ruleProblems(level01, plan).at(-1)).toMatch(/Paint final eastbound lane lines/);
     assignZone(plan, zid('eb-tiein', 0), 0);
     expect(orderProblems(level01, plan)).toEqual([]);
   });

@@ -6,6 +6,7 @@ import {
   copyControl,
   coverage,
   fixedCosts,
+  phaseCosts,
   movePhase,
   newPlan,
   parsePlan,
@@ -15,6 +16,7 @@ import {
   serializePlan,
 } from '../core/model/planEdit';
 import { makeConfig } from '../core/sim/config';
+import { coneGaps } from '../core/sim/coneGaps';
 import { FAST_MPH, HEAD_ON_GAP, headOnRisks } from '../core/sim/headOn';
 import { LaneNetwork } from '../core/sim/laneNetwork';
 import { Simulation } from '../core/sim/sim';
@@ -28,8 +30,9 @@ import { mToFt, msToMph } from '../core/units';
 import { level01 } from '../levels/level01';
 import { level01Example } from '../levels/level01Example';
 import { CATALOGUE, jobOnBoard } from '../levels/jobs';
-import { KIT, KIT_ITEMS, deviceItem, kitProblems, kitUse, machineMessage, phaseKit, signItem, type KitItemId, type MachineId } from '../core/career/kit';
-import { handIn, handInPays, offerOf, recordPlay, type CareerSave, type PlayResult } from '../core/career/money';
+import { KIT, KIT_ITEMS, UPGRADES, deviceItem, kitProblems, kitUse, machineMessage, phaseKit, signItem, type KitItemId, type MachineId } from '../core/career/kit';
+import { handIn, handInPays, offerOf, recordPlay, upkeep, type CareerSave, type PlayResult } from '../core/career/money';
+import { upgradeSavings, withUpgrades } from '../core/career/upgrades';
 import { boardRng, loadCareer, planKey, saveCareer } from '../career/careerStore';
 import { openTextFile, saveTextFile } from '../platform/files';
 import { defaultStore } from '../platform/storage';
@@ -47,7 +50,7 @@ import { titleCase } from '../ui/words';
 import { PULL_OFF } from '../core/sim/pullOff';
 import { refugeChance, type Baseline, type PlanScore } from '../core/scoring/score';
 import { cellColor, drawCallouts, drawPlanCells } from './planWork';
-import { drawConeHandles, drawHeadOnRisks, drawPaveHandles, drawPullOffs, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawWaitingWork, type EditorDrawState } from './overlay';
+import { drawConeHandles, drawMissingLines, drawPaveHandles, drawPullOffs, drawSharpShifts, drawSignHandles, drawEditorLabels, drawLaneGuides, drawSplits, drawWaitingWork, type EditorDrawState } from './overlay';
 import { Drawer } from './drawer';
 import { controlWords, workWords } from './phaseWords';
 import { PlayRun } from './play';
@@ -100,7 +103,8 @@ if (!job) {
     history.replaceState(history.state, '', `${location.pathname}?${q}${location.hash}`);
   }
 }
-const level: Level = job?.level ?? freeLevel(freeId);
+/** In a career, at the prices the upgrades you own give you. */
+const level: Level = job && career ? withUpgrades(job.level, career.owned) : freeLevel(freeId);
 const store = new PlanStore(level, storage, job ? planKey(job.id) : undefined);
 
 /** Where the start screen, the job board and the yard are. */
@@ -138,7 +142,7 @@ let lastResult: { plan: string; score: PlanScore; result?: PlayResult } | null =
 const bestKey = `best:${level.id}`;
 /** The most money made so far, or null if no test has made any: in a career job on this contract, in free play on this level. */
 function loadBest(): number | null {
-  if (job && career) return handInPays(career, job)?.earned ?? null;
+  if (job && career) return Math.max(0, handInPays(career, job)?.earned ?? 0) || null;
   try {
     const b = JSON.parse(storage.get(bestKey) ?? 'null') as { total?: unknown } | null;
     const profit = typeof b?.total === 'number' ? level.scoring.pay - Math.round(b.total) : 0;
@@ -601,7 +605,8 @@ function finishPlay(p: PlayRun): void {
   let result: PlayResult | undefined;
   if (job) {
     // Note the play on the contract. Read the career again first, in case the yard changed it in another tab.
-    const r = recordPlay(loadCareer(storage), job, score);
+    const now = loadCareer(storage);
+    const r = recordPlay(now, job, score, upgradeSavings(level, p.plan, now.owned));
     career = r.save;
     saveCareer(storage, career);
     result = r.result;
@@ -611,8 +616,23 @@ function finishPlay(p: PlayRun): void {
   showResults(score, p.plan, result);
 }
 
-/** What handing the contract in would pay now, or null when it can't be (free play, or no test makes money yet). */
+/** What your equipment costs to keep, for each job handed in (nothing in free play). */
+const upkeepNow = (): number => (career ? upkeep(career.owned) : 0);
+
+/** What handing the contract in would pay now (below zero: a loss), or null when it can't be (free play, or no test works yet). */
 const handInWorth = (): number | null => (job && career ? (handInPays(career, job)?.earned ?? null) : null);
+
+/** Hand the contract in, asking first if that would lose money. */
+function askHandIn(): void {
+  const pays = handInWorth() ?? 0;
+  if (pays >= 0) return handInJob();
+  ask(
+    `Lose ${fmtMoney(-pays)}?`,
+    [el('p', {}, `Your cheapest test costs more than this job makes. ${fmtMoney(-pays)} comes out of your bank, which never goes below zero.`), el('p', {}, 'You can still make the plan cheaper and test it again.')],
+    { label: 'Keep Planning', run: () => {} },
+    { label: 'Hand In at a Loss', run: handInJob },
+  );
+}
 
 /** Hand the contract in: get paid for its best play, and go back to the job board. */
 function handInJob(): void {
@@ -631,8 +651,8 @@ function showResults(score: PlanScore, plan: Plan, result?: PlayResult): void {
     renderResults(level, plan, score, loadBest(), {
       back: stopPlay,
       again: () => startPlay(false),
-      ...(handInWorth() !== null ? { handIn: handInJob } : {}),
-    }, job && result ? { number: formNumber(job.offer), result } : undefined),
+      ...(handInWorth() !== null ? { handIn: askHandIn } : {}),
+    }, job && result ? { number: formNumber(job.offer), result, upkeep: upkeepNow() } : undefined),
   );
   resultsHost.scrollTop = 0;
   document.body.classList.add('showing-results');
@@ -640,7 +660,7 @@ function showResults(score: PlanScore, plan: Plan, result?: PlayResult): void {
 
 function refreshPlay(): void {
   if (!play) return;
-  testPanel.update(play);
+  testPanel.update(play, upkeepNow());
   const done = play.stage === 'done';
   skipPhaseBtn.disabled = done || play.stage !== 'phase' || play.skipping !== null;
   skipAllBtn.disabled = done || play.skipping === 'all';
@@ -687,7 +707,7 @@ function refreshPanel(): void {
 function playedSoFar(): PlayedSoFar {
   return {
     problems: buildProblems().length,
-    last: lastResult ? { profit: lastResult.score.profit, passed: lastResult.score.passed, current: lastResult.plan === JSON.stringify(store.plan) } : null,
+    last: lastResult ? { profit: lastResult.score.profit - upkeepNow(), passed: lastResult.score.passed, current: lastResult.plan === JSON.stringify(store.plan) } : null,
     best: loadBest(),
   };
 }
@@ -705,7 +725,7 @@ function refreshSteps(): void {
   nextBtn.textContent = nextAction(level, store.plan, played, state.step).label;
   const pays = handInWorth();
   handInBtn.hidden = pays === null;
-  handInBtn.textContent = `Hand In, Get ${fmtMoney(pays ?? 0)}`;
+  handInBtn.textContent = pays !== null && pays < 0 ? `Hand In, Lose ${fmtMoney(-pays)}` : `Hand In, Get ${fmtMoney(pays ?? 0)}`;
 }
 
 const STEP_ABOUT: Record<StepId, string> = {
@@ -752,7 +772,7 @@ function doNext(): void {
 }
 
 nextBtn.addEventListener('click', doNext);
-handInBtn.addEventListener('click', handInJob);
+handInBtn.addEventListener('click', askHandIn);
 tooltip(nextBtn, () => tip('What to Do Next', ['Takes you to the next thing this plan needs. Once the plan is ready, this tests it.']), 'left');
 tooltip(handInBtn, () => tip('Hand In the Contract', ['Pays for your best result, even if you have changed the plan since.', 'The contract then leaves the job board and new ones come up.']), 'left');
 
@@ -835,6 +855,7 @@ function phaseTip(i: number): HTMLElement {
         {},
         fact('Work', workWords(level, plan, i) || 'None Yet'),
         fact('Takes', plural(phaseDays(level, plan, i), 'Working Day')),
+        fact('Setup and Wages', fmtMoney(phaseCosts(level, plan, i).setup + phaseCosts(level, plan, i).crews)),
         fact('Work Hours', SHIFT_SHORT[shiftOf(p)]),
         fact('Speed Limit', `${p.control.speedLimitMph ?? Math.round(msToMph(level.speedLimit))} mph`),
         fact('Traffic Control', controlWords(p) || 'None Yet'),
@@ -893,7 +914,7 @@ function refreshPhaseCards(): void {
   }
 }
 
-/** Everything that stops the plan being played: shifts too sharp to build, fast opposing lanes with no barrier between, work out of order, and in a career job, equipment you don't own. */
+/** Everything that stops the plan being played: shifts too sharp to build, fast opposing lanes with no barrier between, closed lanes with no cones along them, work out of order, and in a career job, equipment you don't own. */
 const buildProblems = (): string[] => [...ruleProblems(level, store.plan, playablePhaseIndexes()), ...kitProblemsNow()];
 
 /** The list of those, kept up to date while they are being fixed. */
@@ -914,12 +935,13 @@ const SHIFT_SHORT: Record<ShiftKind, string> = { day: 'Day', night: 'Night', all
 
 function shiftTip(k: ShiftKind): HTMLElement {
   const s = SHIFTS[k];
-  const setup = level.costs.setupPerPhase * (1 + (s.premium ? level.costs.nightPremium : 0));
+  const extra = s.premium ? level.costs.nightPremium : 0;
+  const more = extra > 0 ? ` (${Math.round(extra * 100)}% more than by day)` : '';
   return tip(s.label, [
     'Lanes are only closed while the crew is working.',
     [
       s.crew === 1 ? "A normal day's work gets done each day." : `Crews get ${Math.round(s.crew * 100)}% of a normal day's work done each day.`,
-      `Setup costs ${fmtMoney(Math.round(setup))}${s.premium ? ` (${Math.round(level.costs.nightPremium * 100)}% more than a day phase)` : ''}.`,
+      `Setup costs ${fmtMoney(level.costs.setupPerPhase * (1 + extra))}, and each crew ${fmtMoney(level.costs.crewPerDay * s.wages * (1 + extra))} a day${more}.`,
       k === 'day' ? 'Works through the busy daytime traffic, including rush hour.' : k === 'night' ? 'Night traffic is lighter, so closures cause less delay.' : 'Finishes soonest, but lanes stay closed through every rush hour.',
     ],
   ]);
@@ -1100,15 +1122,15 @@ function refreshWorkBox(): void {
 
 /** The cost so far on the clipboard, and what it leaves of the job's pay. */
 function refreshCostNow(): void {
-  const { setup, paving, devices, signs, lines } = fixedCosts(level, store.plan);
-  const total = setup + paving + devices + signs + lines;
+  const { total } = fixedCosts(level, store.plan);
+  const keep = upkeepNow();
   const details = el('button', { class: 'text-btn' }, 'More Details');
   details.addEventListener('click', () => drawer.toggle('costs'));
   const { pay } = level.scoring;
-  const left = pay - total;
+  const left = pay - total - keep;
   const row = (label: string, amount: number, cls = ''): HTMLElement => el('tr', { class: cls }, el('th', { scope: 'row' }, label), el('td', { class: 'handwritten' }, fmtMoney(amount)));
-  const leaves = el('table', {}, el('tbody', {}, row('Job Pays', pay), left > 0 ? row('Left for You', left) : row('Over by', -left, 'over')));
-  tooltip(leaves, () => tip('Left for You', ['You keep what the plan does not cost.', 'Driver delay, safety and breakdowns still come out of this. They are added up when you test the plan.']), 'left');
+  const leaves = el('table', {}, el('tbody', {}, row('Job Pays', pay), ...(keep > 0 ? [row('Upkeep', keep)] : []), left > 0 ? row('Left for You', left) : row('Over by', -left, 'over')));
+  tooltip(leaves, () => tip('Left for You', ['You keep what the plan does not cost.', keep > 0 ? `Upkeep on your equipment is ${fmtMoney(keep)} for every job you hand in.` : '', 'Driver delay, safety and breakdowns still come out of this. They are added up when you test the plan.'].filter(Boolean)), 'left');
   costNow.replaceChildren(el('div', { class: 'cost-title' }, el('b', {}, 'Cost Before Delay'), details), el('div', { class: 'cost-total handwritten' }, fmtMoney(total)), leaves);
 }
 
@@ -1126,12 +1148,13 @@ function refreshCostBox(): void {
         'tbody',
         {},
         row('Phase Setup', `${fmtMoney(fixed.setup)} (${plural(fixed.phasesWithWork, 'phase')})`, tips.setup.tip),
+        row('Crew Wages', fmtMoney(fixed.crews), tips.crews.tip),
         row('Signs and Boards', fmtMoney(fixed.signs), tips.signs.tip),
         row('Drums and Barriers', fmtMoney(fixed.devices), tips.devices.tip),
         row('Temporary Paving', `${fmtMoney(fixed.paving)} (${sqft.toLocaleString()} sq ft)`, tips.paving.tip),
         row('Line Painting', `${fmtMoney(fixed.lines)} (${Math.round(mToFt(lineMoveLength(level, plan))).toLocaleString()} ft of line)`, tips.lines.tip),
         row('Construction Time', plural(totalDays, 'working day'), () =>
-          tip('Construction Time', ['The working days of all phases added up. Delay is charged for each one.']),
+          tip('Construction Time', ['The working days of all phases added up. Delay and wages are charged for each one.']),
         ),
       ),
     );
@@ -1143,7 +1166,7 @@ function refreshCostBox(): void {
     table,
     el('p', { class: 'muted' }, 'Delay, safety and breakdowns are worked out when you test the plan.'),
     s
-      ? section('Last Test', el('p', {}, `${!s.passed ? 'Failed.' : s.profit > 0 ? `Makes ${fmtMoney(s.profit)}.` : 'No profit.'} ${current ? 'From the last test of this plan.' : 'The plan has changed since then.'}`), costTable(level, s.costs, true), ...bestLine)
+      ? section('Last Test', el('p', {}, `${!s.passed ? 'Failed.' : s.profit - upkeepNow() > 0 ? `Makes ${fmtMoney(s.profit - upkeepNow())}.` : 'No profit.'} ${current ? 'From the last test of this plan.' : 'The plan has changed since then.'}`), costTable(level, s.costs, true), ...bestLine)
       : section('Last Test', el('p', { class: 'muted' }, 'Nothing tested yet. Test your plan to see the full cost.'), ...bestLine),
   );
 }
@@ -1160,6 +1183,7 @@ function deviceTip(k: DeviceKind): HTMLElement {
   return tip(d.label, [
     cost > 0 ? `${fmtMoney(cost)} per foot of line, to set up and take away.` : "Free. Cones come with each phase's setup.",
     d.pad === null ? 'Drivers keep the usual distance from the line.' : `Drivers give it about ${mToFt(d.pad).toFixed(1)} ft more room, which squeezes the lane next to it a little.`,
+    k === 'cone' ? 'Work in a closed lane needs a line of cones, drums or barrier between it and the traffic beside it.' : '',
     d.shield >= 1 ? 'Does not protect workers from traffic.' : `Cuts the danger to workers behind it by about ${Math.round((1 - d.shield) * 100)}%.`,
     k === 'barrier' ? `Required between lanes going opposite ways at ${FAST_MPH} mph or more, wherever they are less than ${Math.round(mToFt(HEAD_ON_GAP))} ft apart. The road turns red where it is missing.` : '',
   ]);
@@ -1575,15 +1599,16 @@ const stripWork = (st: EditorDrawState): { rect: Rect; color: string; solid: boo
     return { rect: z.rect, color: cellColor(phase), solid: phase >= 0 && phase === st.active };
   });
 
-/** Missing barrier in the phase on screen, worked out once per edit. */
-let headOn = { net, risks: headOnRisks(net) };
+/** Missing barrier and cones in the phase on screen, worked out once per edit. */
+const missingLines = () => ({ net, headOn: headOnRisks(net), coneGaps: coneGaps(net) });
+let missing = missingLines();
 
 function draw(): void {
   if (netDirty) {
     net = buildNet();
     netDirty = false;
   }
-  if (headOn.net !== net) headOn = { net, risks: headOnRisks(net) };
+  if (missing.net !== net) missing = missingLines();
   // While playing, show the phase being run (or the last one, once done) instead of the editor's.
   const p = play;
   const shownPhase = !p ? store.active : p.stage === 'baseline' ? -1 : (p.order[Math.min(p.index, p.order.length - 1)] ?? -1);
@@ -1605,7 +1630,9 @@ function draw(): void {
     bays: p || editor.tool !== 'pave' || editor.paveMode !== 'bay' ? null : { ghost: editor.bayGhost },
     signGhost: p || editor.tool !== 'signs' ? null : editor.signGhost,
     signKind: editor.signKind,
-    headOn: p ? [] : headOn.risks,
+    headOn: p ? [] : missing.headOn,
+    // Not while work is still being handed out: its cones come in the next step.
+    coneGaps: p || editor.tool === 'work' ? [] : missing.coneGaps,
   };
   if (!p && toolbarState() !== toolbarKey) renderToolOptions();
   const ctx = viewport.begin();
@@ -1624,7 +1651,7 @@ function draw(): void {
   if (!p) {
     const control = store.phase.control;
     drawSharpShifts(ctx, cl, st, view);
-    drawHeadOnRisks(ctx, cl, st, view);
+    drawMissingLines(ctx, cl, st, view);
     if (editor.tool === 'lanes') drawLaneGuides(ctx, net, control, st, view);
     if (editor.tool === 'cones') drawConeHandles(ctx, cl, control, st, view);
     drawPullOffs(ctx, net, st, view);
@@ -1741,7 +1768,10 @@ function start(): void {
 // The yard may have been used in another tab: read the career again when coming back to this one.
 if (job) {
   window.addEventListener('focus', () => {
+    const before = career;
     career = loadCareer(storage);
+    // An upgrade changes the job's prices, which are set when the page opens. The plan is saved.
+    if (!play && UPGRADES.some((id) => (before?.owned[id] ?? 0) !== career?.owned[id])) return location.reload();
     // Handed in from another tab: there is nothing left to plan here.
     if (!offerOf(career, job.id)) return location.replace(boardUrl);
     refreshBank();

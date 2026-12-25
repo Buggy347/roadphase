@@ -151,23 +151,38 @@ export function copyControl(plan: Plan, from: number, to: number): void {
 // ---------- summaries ----------
 
 /**
- * Working days for a phase. Each work item has one crew: different items in a
- * phase are built at the same time, but one item's zones are built one after
- * another. (So splitting work into more segments never makes it faster.)
+ * Working days of each crew in a phase. Each work item has one crew: different
+ * items in a phase are built at the same time, but one item's zones are built one
+ * after another. (So splitting work into more segments never makes it faster.)
  */
-export function phaseDays(level: Level, plan: Plan, i: number): number {
+function daysByCrew(level: Level, plan: Plan, i: number): number[] {
   const zones = new Map(workZones(level, plan).map((z) => [z.id, z]));
   const lengthByItem = new Map<string, number>();
   for (const id of plan.phases[i]?.workZoneIds ?? []) {
     const z = zones.get(id);
     if (z) lengthByItem.set(z.itemId, (lengthByItem.get(z.itemId) ?? 0) + z.length);
   }
-  let days = 0;
-  for (const item of level.workItems) {
+  return level.workItems.flatMap((item) => {
     const len = lengthByItem.get(item.id);
-    if (len) days = Math.max(days, Math.ceil(len / (item.ratePerDay * SHIFTS[shiftOf(plan.phases[i])].crew) - 1e-9));
-  }
-  return days;
+    return len ? [Math.ceil(len / (item.ratePerDay * SHIFTS[shiftOf(plan.phases[i])].crew) - 1e-9)] : [];
+  });
+}
+
+/** Working days for a phase: as long as its slowest crew takes. */
+export const phaseDays = (level: Level, plan: Plan, i: number): number => Math.max(0, ...daysByCrew(level, plan, i));
+
+/** Days of work to pay for in a phase: every crew's days added up. */
+export const crewDays = (level: Level, plan: Plan, i: number): number => daysByCrew(level, plan, i).reduce((sum, d) => sum + d, 0);
+
+/** What a phase costs whatever the traffic does: setting it up (nothing if it has no work), and its crews' wages. */
+export function phaseCosts(level: Level, plan: Plan, i: number): { setup: number; crews: number } {
+  const { costs } = level;
+  const shift = SHIFTS[shiftOf(plan.phases[i])];
+  const premium = 1 + (shift.premium ? costs.nightPremium : 0);
+  return {
+    setup: plan.phases[i].workZoneIds.length > 0 ? costs.setupPerPhase * premium : 0,
+    crews: crewDays(level, plan, i) * shift.wages * costs.crewPerDay * premium,
+  };
 }
 
 export interface Coverage {
@@ -208,19 +223,31 @@ export function signCost(level: Level, plan: Plan): number {
   return total;
 }
 
-/** Costs that do not depend on traffic: setting up each phase that has work, temporary paving, devices, signs and moving lane lines. */
-export function fixedCosts(level: Level, plan: Plan): { setup: number; paving: number; devices: number; signs: number; lines: number; phasesWithWork: number } {
-  const working = plan.phases.filter((p) => p.workZoneIds.length > 0);
-  const phasesWithWork = working.length;
-  const setup = working.reduce((sum, p) => sum + level.costs.setupPerPhase * (1 + (SHIFTS[shiftOf(p)].premium ? level.costs.nightPremium : 0)), 0);
-  return {
-    phasesWithWork,
-    setup: Math.round(setup),
+/** The costs that do not depend on traffic, by what they are for. */
+export interface FixedCosts {
+  setup: number;
+  crews: number;
+  paving: number;
+  devices: number;
+  signs: number;
+  lines: number;
+  /** All of them added up. */
+  total: number;
+  phasesWithWork: number;
+}
+
+/** Costs that do not depend on traffic: setting up each phase that has work, crew wages, temporary paving, devices, signs and moving lane lines. */
+export function fixedCosts(level: Level, plan: Plan): FixedCosts {
+  const phases = plan.phases.map((_, i) => phaseCosts(level, plan, i));
+  const parts = {
+    setup: Math.round(phases.reduce((sum, p) => sum + p.setup, 0)),
+    crews: Math.round(phases.reduce((sum, p) => sum + p.crews, 0)),
     paving: pavingCost(level, plan),
     devices: deviceCost(level, plan),
     signs: signCost(level, plan),
     lines: lineCost(level, plan),
   };
+  return { ...parts, total: Object.values(parts).reduce((sum, c) => sum + c, 0), phasesWithWork: plan.phases.filter((p) => p.workZoneIds.length > 0).length };
 }
 
 // ---------- files ----------

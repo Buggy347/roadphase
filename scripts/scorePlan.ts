@@ -55,7 +55,7 @@ for (const { name, plan } of plans) {
         ` | delay cost ${money(o.delayCost)}${o.problems.length ? ` | ${o.problems.join('; ')}` : ''}`,
     );
   }
-  console.log(`   setup ${money(score.costs.setup)} + paving ${money(score.costs.paving)} + devices ${money(score.costs.devices)} + signs ${money(score.costs.signs)} + lines ${money(score.costs.lines)} + delay ${money(score.costs.delay)} + safety ${money(score.costs.safety)} + breakdowns ${money(score.costs.incidents)}`);
+  console.log(`   setup ${money(score.costs.setup)} + wages ${money(score.costs.crews)} + paving ${money(score.costs.paving)} + devices ${money(score.costs.devices)} + signs ${money(score.costs.signs)} + lines ${money(score.costs.lines)} + delay ${money(score.costs.delay)} + safety ${money(score.costs.safety)} + breakdowns ${money(score.costs.incidents)}`);
   const kit = kitNeeded(level, plan);
   const kitWords = KIT_ITEMS.filter((id) => kit[id] > 0).map((id) => (KIT[id].kind === 'machine' ? KIT[id].label.toLowerCase() : `${kit[id]} ${KIT[id].many}`));
   console.log(`   equipment (career): ${kitWords.length ? kitWords.join(', ') : 'none'}`);

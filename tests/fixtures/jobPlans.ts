@@ -75,8 +75,12 @@ const pipesTapers = (levelId: string, spec: PipesSpec, shift: ShiftKind = 'day')
   phases: [phase(1, pipeZones(spec, 'in'), pipeCones(spec, 'in'), shift), phase(2, pipeZones(spec, 'out'), pipeCones(spec, 'out'), shift)],
 });
 
-/** The same two phases with no cones: drivers find the trench late. */
-const pipesBare = (levelId: string, spec: PipesSpec): Plan => ({ levelId, splits: [], phases: [phase(1, pipeZones(spec, 'in')), phase(2, pipeZones(spec, 'out'))] });
+/** The same two phases with cones only along the trench, not closing the lane ahead of it: drivers find it late. */
+function pipesFlat(levelId: string, spec: PipesSpec): Plan {
+  const plan = pipesTapers(levelId, spec);
+  for (const p of plan.phases) p.control.cones = p.control.cones.filter((c) => c.a.d === c.b.d);
+  return plan;
+}
 
 /** One side at a time: twice the setups. */
 const pipesFour = (levelId: string, spec: PipesSpec): Plan => ({
@@ -185,7 +189,7 @@ export function referencePlans(level: Level, spec: JobSpec): ReferencePlan[] {
     case 'pipes':
       return [
         { role: 'good', name: 'inside halves then outside halves, behind cone tapers', plan: pipesTapers(on, spec) },
-        { role: 'other', name: 'the same with no cones', plan: pipesBare(on, spec) },
+        { role: 'other', name: 'the same with no tapers', plan: pipesFlat(on, spec) },
         ...(spec.dirs.length === 2 ? [{ role: 'other' as const, name: 'one side at a time', plan: pipesFour(on, spec) }] : []),
       ];
     case 'resurface':

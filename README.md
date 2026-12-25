@@ -16,6 +16,7 @@ npm run score      # score the reference plans exactly as "Test Your Plan" does
 npm run score -- my-plan.json   # ...or a plan saved from the game
 npm run score -- --job pipes-05   # a career job's reference plans (add a file name for your own plan of that job)
 npm run make-jobs  # re-price the versions career contracts are drawn from (see Contractor career)
+npm run balance    # play hundreds of careers in under a minute, to see how the money works out (after changing prices or pay)
 npm run build      # type-checks (including a DOM-free check of src/core) and builds to dist/
 ```
 
@@ -68,14 +69,27 @@ quickly.
 
 ### Contract screen (`/?contract=<id>`, from the board)
 
-- One large paper: the brief, a picture of the road, how wide its shoulder is, the pay, what your plan will be charged
-  for, and the equipment you need. Each equipment line says "Enough", or how many to buy and what that costs.
+- One large paper: the brief, a picture of the road, how wide its shoulder is, the pay, what the job should cost (an
+  estimate, from the known good plan), what your plan will be charged for, and the equipment you need. Each equipment
+  line says "Enough", or how many to buy and what that costs.
 - The main button is "Take the Job" once you own it all, and "Go to the Yard" until then.
 - A contract you have taken stays on the board until you hand it in.
 
 ### Yard (`/?yard=1`)
 
 - Buy equipment, or sell it back for half price. You can't go into debt, and you can own one of each machine.
+- Each item shows its **upkeep**: 3% of its price for every job you hand in. What you started with costs nothing to keep.
+- **Upgrades** make your jobs cheaper for good. You need to own what it improves first, and no contract ever requires one.
+  The yard shows what each would have saved on your last job.
+
+  | Upgrade | Needs | Price | What it does |
+  |---|---|---|---|
+  | Cone truck | cones (you start with some) | $50,000 | setting up a phase costs 25% less |
+  | LED light towers | light towers | $20,000 | night work costs no extra |
+  | Fast line truck | line painting truck | $35,000 | moving lanes costs 60% less |
+  | Wide paver | paving machine | $65,000 | temporary paving costs 40% less |
+  | Barrier truck | some barrier | $15,000 | placing barrier costs 70% less |
+
 - What you started with can't be sold, so a career can't get stuck.
 - When you come from a contract, a bill lists what that job still needs. "Buy What This Job Needs" buys it all at once,
   at the same prices, or nothing if you can't afford it (`src/career/buyKit.ts`).
@@ -94,11 +108,14 @@ quickly.
 
 - Test as often as you like. The contract remembers your cheapest test that worked.
 - **Hand In and Get Paid** (on the results page, and on the clipboard) pays for that test. A contract pays once.
-- You get the pay minus the plan's total cost, so every dollar you save is yours. There are no stars or score limits.
-- The pay is twice what a known good plan costs, plus 10 to 25% depending on the client. `PAY_FACTOR` in
-  `src/levels/jobs.ts` is the "twice".
+- You get the pay minus the plan's total cost and your upkeep, so every dollar you save is yours. There are no stars or
+  score limits.
+- The pay is 1.15 times what a known good plan costs (`PAY_FACTOR` in `src/levels/jobs.ts`), plus 10 to 25% depending on
+  the client. A good plan makes about 25 to 45% on top of its cost, before upkeep.
 - The contract then leaves the board, one or two contracts you have not taken expire, and new ones come in.
-- A plan that fails, or costs more than the pay, can't be handed in. Testing it costs you nothing.
+- A plan that works but loses money can be handed in, after a warning, to clear the contract. The bank never goes below
+  zero. A plan that fails can't be handed in.
+- Testing costs you nothing.
 
 ### Free play (`/?free=1`)
 
@@ -113,8 +130,14 @@ quickly.
 
 ### Where the numbers are
 
-Prices are in `src/core/career/kit.ts`, pay in `src/levels/jobs.ts`, getting paid in `src/core/career/money.ts`, and the board rules in
-`src/core/career/contracts.ts`. `tests/career.test.ts` checks that so-so plans can pay their way to every kind of job.
+Prices are in `src/core/career/kit.ts`, what upgrades do in `src/core/career/upgrades.ts`, pay in `src/levels/jobs.ts`,
+starting money, upkeep and getting paid in `src/core/career/money.ts`, and the board rules in
+`src/core/career/contracts.ts`.
+
+The target is that a decent player, whose plans cost 5% more than the good ones, owns everything after 20 to 25 jobs.
+`npm run balance` shows how close it is, using a simulated player (`tests/fixtures/careerBot.ts`), and
+`tests/career.test.ts` checks it. It does not simulate traffic, so run `npm run make-jobs` first if traffic or a job's
+prices changed.
 
 ## The editor (game page)
 
@@ -185,8 +208,11 @@ behind each crew. This is for show only (`src/render/workSteps.ts`).
 
 ### Total cost
 
-Total = delay + safety events + breakdowns + setup for each phase with work + temporary paving + line painting + drums,
-barrier and signs.
+Total = delay + safety events + breakdowns + setup for each phase with work + crew wages + temporary paving + line
+painting + drums, barrier and signs.
+
+Crew wages are $1,000 per crew per working day. Each piece of work in a phase has its own crew. Night work adds 25%, and
+round the clock pays two shifts plus the 25%.
 
 Delay cost = (delay per vehicle above today's road) × daily vehicles (design hour ÷ design-hour share) × working days
 × value of time. It is worked out per period of the day, over the hours the crew is there.
@@ -204,8 +230,8 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 - Rush hour is the design hour. Daytime traffic is 50% of it, evening 25% and overnight 5%.
 - Each phase has a "Work Hours" choice (in the phase's details):
   - Day shift: 7 am to 5 pm.
-  - Night shift: 9 pm to 5 am. Crews are 25% slower and setup costs 25% more.
-  - 24 hours: 1.75x the work per day, with the night premium.
+  - Night shift: 9 pm to 5 am. Crews are 25% slower, and setup and wages cost 25% more.
+  - 24 hours: 1.75x the work per day, for two shifts' wages and the 25% extra.
 - Lane closures and work zones exist only while the crew works.
 - A test runs every period of the day the crew works in, and charges delay, safety events and worker exposure for those
   hours. The existing road is measured at every traffic level for comparison.
@@ -234,6 +260,16 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 - A limit of 40 mph or less also satisfies the rule, but only over the stretch it covers.
 - The rule is in `src/core/sim/headOn.ts`.
 
+### Cones beside a closed lane
+
+- Where work closes a lane, a line of cones, drums or barrier is required between the work and any open lane within
+  15 ft of it, on both sides if traffic passes on both sides.
+- Where it is missing the road shows red ("Unsafe: Needs Cones Here"), the plan can't be tested, and "Fix Before
+  Testing" says which lane and from where to where.
+- Work that leaves every lane open (the new lane beside the road, guardrail) does not need one. Its danger to workers is
+  charged instead.
+- The rule is in `src/core/sim/coneGaps.ts`.
+
 ### Merging at a closed lane
 
 - Drivers start looking for a gap well before the cones: they line up behind a car in the open lane, and the next one
@@ -241,7 +277,8 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 - In slow traffic everyone lets one car in and then goes, so the two lanes take turns near the cones.
 - One lane carries about 1,450 cars an hour past a closure, because drivers going single file hang back. With more
   traffic than that a queue still builds, but it keeps rolling.
-- Work with no cones or sign ahead of it is still noticed late, so cars brake hard and get stuck there.
+- Only a taper warns drivers early: cones that close the lane ahead of the work. With cones just along the work, and no
+  sign, the closure is noticed late, so cars brake hard and get stuck there.
 - The numbers are in `src/core/sim/config.ts`; the merging itself is `lineUp` in `src/core/sim/sim.ts`.
 
 ### Signs
@@ -294,8 +331,8 @@ Delay cost = (delay per vehicle above today's road) × daily vehicles (design ho
 - A phase fails if a direction gridlocks or less than the level's minimum share of traffic gets through (60% in level 1).
   Gridlock means no car has left the road for 3 minutes and the first in line is not moving.
 - A failed or unfinished plan earns nothing. Otherwise you make the job's pay minus the total cost.
-- Level 1 pays $390k. Its reference plans (`tests/fixtures/level01Plans.ts`) cost about $194k (outside lanes shifted onto
-  the new pavement), $240.5k (tie-ins staged) and $242.3k (outside lanes closed).
+- Level 1 pays $280k. Its reference plans (`tests/fixtures/level01Plans.ts`) cost about $207k (outside lanes shifted onto
+  the new pavement), $233.5k (tie-ins staged) and $255k (outside lanes closed).
 
 ## Traffic sandbox (`/sandbox.html`)
 

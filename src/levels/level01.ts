@@ -152,7 +152,8 @@ export const level01: Level = {
   maxShiftSlope: 1 / 20,
   workItems: [widening(1), widening(-1), tieIn(1), tieIn(-1), pipe(1, 'in'), pipe(1, 'out'), pipe(-1, 'in'), pipe(-1, 'out'), lines(1), lines(-1)],
   costs: {
-    setupPerPhase: 40_000,
+    setupPerPhase: 20_000,
+    crewPerDay: 1_000,
     nightPremium: 0.25,
     // About $25k for a 300 m x 12 m crossover through the median.
     tempPavingPerSqm: 7,
@@ -167,10 +168,10 @@ export const level01: Level = {
     lineMovePerFt: 0.25,
   },
   scoring: {
-    // About twice what a known good plan costs, like the career's jobs (see jobs.ts). Of the reference plans
+    // About a third more than a known good plan costs, like the career's jobs (see jobs.ts). Of the reference plans
     // (tests/fixtures/level01Plans.ts), shifting the outside lanes onto the new pavement for the tie-ins costs
-    // ~$194k, staging the tie-ins in segments ~$240.5k, and closing the outside lanes for them ~$242.3k.
-    pay: 390_000,
+    // ~$207k, staging the tie-ins in segments ~$233.5k, and closing the outside lanes for them ~$255k.
+    pay: 280_000,
     // A lane closure at peak still passes ~75% (the queue is charged as delay);
     // below this, traffic is not really getting through.
     minThroughput: 0.6,

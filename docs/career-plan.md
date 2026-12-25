@@ -1,13 +1,31 @@
 # Contractor career: plan
 
-Status 2026-12-21: **random contracts** replaced the fixed job list (see below). Steps 1–5 are built; step 6 (balance and a playthrough) is next.
+Status 2026-12-21: **random contracts** replaced the fixed job list (see below). Steps 1–6 are built.
+
+## Thin profits, upkeep and upgrades (2026-12-24)
+
+This is step 6. Where the rest of this page gives other prices, pay or starting money, this replaces it. With stars gone, money was the only reward, and there was far too much of it: about $330,000 after 3 jobs, when the whole yard cost $200,000.
+
+What the user chose:
+- Raise equipment costs and add machine upgrades to reinvest in (no extra crews, no bigger office).
+- Contracts still need you to own the equipment (no renting).
+- Thin profits and running costs. A bad job can shrink the bank, but you can't go broke.
+- About 20 to 25 jobs to own everything.
+
+How it works (the numbers were chosen to fit that, with `npm run balance`):
+- Setting up a phase costs half what it did ($20,000 in level 1), and every crew is paid $1,000 a working day. So the phases, the days and the work hours all show on the bill.
+- The pay is 1.15 times the known good plan's cost, plus the client's 10 to 25%.
+- Upkeep is 3% of the price of what you own, for each job handed in. The starting kit is free to keep.
+- A plan that works can be handed in at a loss. The bank stops at zero.
+- Starting money is $15,000. Five upgrades each make one line of the bill cheaper; no contract requires one.
+- In simulated careers, a decent player owns everything after about 23 jobs, a very good one after 21, and one whose plans cost 25% too much never does.
 
 ## No stars, and wide shoulders (2026-12-22)
 
 The user asked to drop the star system: a cheaper plan already means more money, it needs less testing of each job, and it leaves players freer. Where the rest of this page talks about stars, star limits, bonuses or reputation, this replaces it:
 - A contract pays a fixed amount, and you keep what your plan does not cost. No star limits, bonuses or reputation; the board counts jobs done instead.
 - The pay is twice what one known good plan costs (`PAY_FACTOR`), plus the client's 10 to 25%. Only that plan is simulated for each version, so no version is thrown out for its other plans' costs.
-- A plan that costs more than the pay can't be handed in, like a failed one.
+- A plan that costs more than the pay can't be handed in, like a failed one. (Changed on 2026-12-24.)
 - Old careers keep their money, equipment, contracts and jobs done. Their stars are ignored.
 
 The user also asked that shoulders are sometimes wide enough to shift a lane onto, depending on the contract. About one in four pipe repairs, resurfacings and rebuilds has a 15 ft outside shoulder. "Add a lane" and guardrail jobs don't: their work takes the outside shoulder.

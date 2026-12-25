@@ -62,9 +62,11 @@ export interface LevelIncidents {
 }
 
 export interface LevelCosts {
-  /** Extra share of a phase's setup cost when it works nights or round the clock. */
+  /** Extra share of a phase's setup cost and wages when it works nights or round the clock. */
   nightPremium: number;
   setupPerPhase: number;
+  /** Dollars a crew is paid for a working day. Each work item in a phase has its own crew. */
+  crewPerDay: number;
   /** Temporary pavement, build plus removal, per square meter of bare ground covered. */
   tempPavingPerSqm: number;
   valueOfTimePerVehHour: number;

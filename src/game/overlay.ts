@@ -6,6 +6,7 @@ import { phaseOfZone } from '../core/model/planEdit';
 import { sharpTransitions } from '../core/model/rules';
 import { LanePath } from '../core/geometry/lanePath';
 import { mToFt } from '../core/units';
+import type { ConeGap } from '../core/sim/coneGaps';
 import type { HeadOnRisk } from '../core/sim/headOn';
 import type { LaneNetwork } from '../core/sim/laneNetwork';
 import type { PullOffSpot } from '../core/sim/pullOff';
@@ -46,6 +47,8 @@ export interface EditorDrawState {
   bays?: { ghost: PullOffSpot | null } | null;
   /** Where the phase needs concrete barrier between opposing lanes and has none. */
   headOn?: HeadOnRisk[];
+  /** Where work in a closed lane has nothing between it and moving traffic. */
+  coneGaps?: ConeGap[];
 }
 
 function strokeBox(ctx: CanvasRenderingContext2D, cl: Centerline, a: number, b: number, dMin: number, dMax: number): void {
@@ -197,16 +200,17 @@ export function drawSharpShifts(ctx: CanvasRenderingContext2D, cl: Centerline, s
   ctx.restore();
 }
 
-/** Missing barrier between fast opposing lanes, painted red where the barrier should go (in every editing tool). */
-export function drawHeadOnRisks(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
-  if (!st.headOn?.length) return;
+/** Missing lines (barrier between fast opposing lanes, cones beside a closed lane), painted red where they should go. */
+export function drawMissingLines(ctx: CanvasRenderingContext2D, cl: Centerline, st: EditorDrawState, view: RoadView): void {
+  const missing = [...(st.headOn ?? []), ...(st.coneGaps ?? [])];
+  if (!missing.length) return;
   // Lanes that touch leave no room between them, so the strip has a width that can always be seen.
   const minHalf = Math.max(0.5, 2.5 / view.scale);
   ctx.save();
   ctx.fillStyle = 'rgba(255, 50, 50, 0.45)';
   ctx.strokeStyle = '#ff3b3b';
   ctx.lineWidth = 2 / view.scale;
-  for (const r of st.headOn) {
+  for (const r of missing) {
     const pts = r.strip.filter((p) => p.s >= view.s0 - 5 && p.s <= view.s1 + 5);
     if (pts.length < 2) continue;
     const edge = (p: (typeof pts)[number], side: 1 | -1): { x: number; y: number } => cl.toWorld(p.s, (p.dMin + p.dMax) / 2 + side * Math.max(minHalf, (p.dMax - p.dMin) / 2));
@@ -460,15 +464,19 @@ export function drawEditorLabels(ctx: CanvasRenderingContext2D, cam: Camera, cl:
     red(`Can't Be Built: Too Sharp, Needs ${Math.ceil(mToFt(t.needed))} ft`, at.x, at.y - 20);
   }
 
-  // Tags where fast opposing lanes have no barrier between them, kept on the part of the stretch in view.
-  for (const r of st.headOn ?? []) {
+  // Tags where a line is missing, kept on the part of the stretch in view.
+  const missing = [
+    ...(st.headOn ?? []).map((r) => ({ r, text: r.overlap ? 'Unsafe: Opposite Directions Share a Lane' : 'Unsafe: Needs Concrete Barrier Here' })),
+    ...(st.coneGaps ?? []).map((r) => ({ r, text: 'Unsafe: Needs Cones Here' })),
+  ];
+  for (const { r, text } of missing) {
     const a = Math.max(r.s0, view.s0);
     const b = Math.min(r.s1, view.s1);
     if (a > b) continue;
     const mid = (a + b) / 2;
     const p = r.strip.reduce((best, q) => (Math.abs(q.s - mid) < Math.abs(best.s - mid) ? q : best));
     const at = cam.toScreen(cl.toWorld(p.s, (p.dMin + p.dMax) / 2));
-    red(r.overlap ? 'Unsafe: Opposite Directions Share a Lane' : 'Unsafe: Needs Concrete Barrier Here', at.x, at.y - 22);
+    red(text, at.x, at.y - 22);
   }
 
   if (st.readout) {

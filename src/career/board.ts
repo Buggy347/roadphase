@@ -1,6 +1,7 @@
 import { canTake, changeOffer, fillBoard } from '../core/career/contracts';
-import { KIT, KIT_ITEMS, kitPrice, kitShortfall, type Kit, type KitItemId } from '../core/career/kit';
-import { SELL_BACK, buy, cantBuy, cantSell, handInPays, jobPay, offerOf, sell, sellPrice } from '../core/career/money';
+import { EQUIPMENT, KIT, KIT_ITEMS, UPGRADES, kitPrice, kitShortfall, type Kit, type KitItemId, type UpgradeId } from '../core/career/kit';
+import { SELL_BACK, UPKEEP, buy, cantBuy, cantSell, handInPays, itemUpkeep, jobPay, offerOf, sell, sellPrice, upkeep } from '../core/career/money';
+import { withUpgrades } from '../core/career/upgrades';
 import { shoulderWidth, sidesWords, workLength } from '../levels/careerLevels';
 import { CATALOGUE, contractJob, jobOnBoard, type ContractJob } from '../levels/jobs';
 import { mToFt } from '../core/units';
@@ -125,7 +126,7 @@ const main = el('main', { class: 'board-main' });
 // Always in the page, though only the title page shows it: taking it out and back would restart the cars.
 app.append(titleScene(), top, main);
 
-tooltip(bankEl, () => tip('Bank', ['Your money for buying equipment. It never goes below zero.']));
+tooltip(bankEl, () => tip('Bank', ['Your money for buying equipment. It never goes below zero.', `Upkeep on your equipment takes ${fmtMoney(upkeep(save.owned))} for every job you hand in.`]));
 tooltip(doneEl, () => tip('Jobs Done', ['Contracts you have handed in and been paid for.']));
 tooltip(navYard, () => tip('Yard', ['Buy and sell equipment. In a career job you can only use what you own.']));
 tooltip(navMenu, () => tip('Menu', ['Back to the title page. Your career is saved.']));
@@ -235,10 +236,14 @@ function shoulderBox({ spec }: ContractJob): HTMLElement {
 /** "Taken, Pays You $28,000": how a taken contract stands. */
 function takenWords(job: ContractJob): string {
   const now = handInPays(save, job);
-  return now ? `Ready to Hand In for ${fmtMoney(now.earned)}` : 'No Paying Test Yet';
+  return now && now.earned > 0 ? `Ready to Hand In for ${fmtMoney(now.earned)}` : 'No Paying Test Yet';
 }
 
 const seeContract = (job: ContractJob, cls: string): HTMLElement => button('See Contract', () => go({ kind: 'contract', job }), cls);
+
+/** "Should Cost About $24,000": to pick jobs by what they could make, not just by their pay. */
+const shouldCost = (job: ContractJob): HTMLElement =>
+  tooltip(el('p', { class: 'should-cost' }, 'Should Cost About ', el('b', {}, fmtMoney(job.estimate))), () => tip('Should Cost About', ['What a good plan for this job costs with no upgrades.', 'It is only an estimate. Yours can cost less, or a lot more.']));
 
 /** The job to work on next, as a full form with the page's main button: one you have taken, or else one you can take. */
 function workOrder(job: ContractJob): HTMLElement {
@@ -262,11 +267,12 @@ function workOrder(job: ContractJob): HTMLElement {
         offer.taken
           ? formBox('Status', takenWords(job), {
               wide: true,
-              help: handInPays(save, job) ? 'Open the plan to hand it in and get paid, or to make it cheaper first.' : 'Open the plan and test it. You can hand it in once a test costs less than the job pays.',
+              help: (handInPays(save, job)?.earned ?? 0) > 0 ? 'Open the plan to hand it in and get paid, or to make it cheaper first.' : 'Open the plan and test it until a test makes money.',
             })
           : formBox('Equipment', 'You Have Enough ✓', { wide: true }),
       ),
       el('div', { class: 'job-pay' }, el('span', {}, 'Contract Pays'), el('b', { class: 'handwritten' }, fmtMoney(jobPay(job)))),
+      shouldCost(job),
       ...(offer.taken ? [button('Open the Plan', () => takeJob(job), main), seeContract(job, 'text-btn')] : [seeContract(job, main)]),
     ),
     job,
@@ -296,7 +302,7 @@ function contractSlip(job: ContractJob): HTMLElement {
       el(
         'div',
         { class: 'slip-foot' },
-        el('span', {}, 'Pays ', el('b', { class: 'handwritten' }, fmtMoney(jobPay(job)))),
+        el('div', {}, el('span', {}, 'Pays ', el('b', { class: 'handwritten' }, fmtMoney(jobPay(job)))), shouldCost(job)),
         offer.taken ? button('Open the Plan', () => takeJob(job), 'paper-btn') : seeContract(job, 'paper-btn'),
       ),
     ),
@@ -326,8 +332,8 @@ function boardView(): HTMLElement[] {
   return [
     el('h1', { class: 'unseen' }, 'Job Board'),
     last
-      ? el('p', { class: 'board-note' }, 'Last Job: ', el('b', {}, titleCase(last.title)), ', You Made ', el('b', {}, fmtMoney(last.earned)))
-      : el('p', { class: 'board-note' }, 'Take a contract, plan the work and hand it in. You keep the pay minus what your plan costs, so a cheaper plan makes you more.'),
+      ? el('p', { class: 'board-note' }, 'Last Job: ', el('b', {}, titleCase(last.title)), last.earned < 0 ? ', You Lost ' : ', You Made ', el('b', {}, fmtMoney(Math.abs(last.earned))))
+      : el('p', { class: 'board-note' }, 'Take a contract, plan the work and hand it in. You keep the pay minus what your plan costs. Use the profit to buy better equipment.'),
     el(
       'div',
       { class: 'desk-top' },
@@ -401,21 +407,26 @@ function contractView(job: ContractJob): HTMLElement[] {
     ),
   );
 
-  const { costs } = level;
+  // What this company pays, with its upgrades.
+  const { costs } = withUpgrades(level, save.owned);
+  const keep = upkeep(save.owned);
   const costRows: [string, string][] = [
     ['Setting Up', `${fmtMoney(costs.setupPerPhase)} a Phase`],
+    ['Crew Wages', `${fmtMoney(costs.crewPerDay)} a Day per Crew`],
     ['Drivers Held Up', `${fmtMoney(costs.valueOfTimePerVehHour)} an Hour Each`],
     ['Safety', 'Near Misses, Breakdowns'],
     ['Signs, Barrier, Paving, Lines', 'What You Use'],
+    ...(keep > 0 ? [['Upkeep on Your Equipment', fmtMoney(keep)] as [string, string]] : []),
   ];
 
   const payTip = (): HTMLElement =>
     tip('How You Are Paid', [
       `The contract pays ${fmtMoney(pay)}, whatever your plan costs. Some clients pay more than others for the same work.`,
       [
-        "Your plan's total cost covers building, delay, safety and breakdowns.",
+        "Your plan's total cost covers building, wages, delay, safety and breakdowns.",
+        `Upkeep on your equipment is ${UPKEEP * 100}% of its price for every job you hand in. What you started with is free to keep.`,
         'You can test your plan as often as you like before handing in. Your cheapest test counts. Each contract pays once.',
-        'A plan that fails, or costs more than the pay, costs you nothing.',
+        'A test that fails, or loses money, costs you nothing. You only pay when you hand in.',
       ],
     ]);
 
@@ -425,7 +436,7 @@ function contractView(job: ContractJob): HTMLElement[] {
         el(
           'p',
           { class: 'contract-note' },
-          ...(now ? ['Your best test makes you ', el('b', {}, fmtMoney(now.earned)), '. Open the plan to hand it in.'] : ['You have taken this job. No test has cost less than it pays yet.']),
+          ...(now && now.earned > 0 ? ['Your best test makes you ', el('b', {}, fmtMoney(now.earned)), '. Open the plan to hand it in.'] : ['You have taken this job. No test has made money yet.']),
         ),
         ...(can ? [] : [el('p', { class: 'contract-note short' }, `You sold equipment this job needs, so it will be harder to plan. Buying it costs ${fmtMoney(missingCost)}.`)]),
         button('Open the Plan', () => takeJob(job), 'paper-btn main'),
@@ -452,7 +463,7 @@ function contractView(job: ContractJob): HTMLElement[] {
           'section',
           {},
           el('div', { class: 'job-pay' }, el('h2', {}, 'Contract Pays'), tooltip(el('b', { class: 'handwritten explained' }, fmtMoney(pay)), payTip)),
-          el('p', {}, 'The less your plan costs, the more of this you keep.'),
+          el('p', {}, 'A good plan should cost about ', el('b', {}, fmtMoney(job.estimate)), '. The less yours costs, the more you keep.'),
           el(
             'table',
             { class: 'paper-table' },
@@ -520,6 +531,7 @@ function yardRow(id: KitItemId, from?: ContractJob): HTMLElement {
     el('th', {}, kitName(id)),
     el('td', { class: 'handwritten' }, fmtMoney(k.price)),
     el('td', { class: 'handwritten' }, amount(id, own)),
+    el('td', { class: 'handwritten' }, itemUpkeep(id, own) > 0 ? fmtMoney(itemUpkeep(id, own)) : ''),
     ...(from ? [el('td', { class: 'handwritten' }, need ? `${amount(id, need)}${need > own ? '' : ' ✓'}` : '')] : []),
     el('td', { class: 'trade' }, ...buttons),
   );
@@ -583,6 +595,40 @@ function jobsToBuyFor(): HTMLElement {
   );
 }
 
+const upkeepTip = (): HTMLElement =>
+  tip('Upkeep', [`Keeping equipment running costs ${UPKEEP * 100}% of its price for every job you hand in, whether the job uses it or not.`, 'What you started with is free to keep.', 'It never takes your bank below zero.']);
+
+/** One upgrade: what it does, and what it would have saved on the last job. */
+function upgradeRow(id: UpgradeId): HTMLElement {
+  const k = KIT[id];
+  const own = save.owned[id] > 0;
+  const saved = save.last?.savings?.[id] ?? 0;
+  const base = k.upgradeOf as KitItemId;
+  const why = cantBuy(save, id);
+  const note = own ? `Upkeep ${fmtMoney(itemUpkeep(id, 1))} a Job` : saved > 0 ? `Would Have Saved ${fmtMoney(saved)} on Your Last Job` : '';
+  const act = own
+    ? tooltip(el('span', { class: 'tip-wrap' }, button('Sell', () => trade(id, 1, true), 'paper-btn small', { 'aria-label': `Sell ${k.label}` })), () => tip('Sell', [`Get back ${fmtMoney(sellPrice(id))} (${Math.round(SELL_BACK * 100)}% of the price).`]))
+    : why
+      ? tooltip(el('span', { class: 'too-costly' }, save.owned[base] > 0 ? 'Too Costly' : `Needs ${titleCase(KIT[base].label)}`), () => tip(titleCase(k.label), [why]))
+      : tooltip(el('span', { class: 'tip-wrap' }, button('Buy', () => trade(id, 1, false), 'paper-btn small', { 'aria-label': `Buy ${k.label}` })), () => tip('Buy', [`Costs ${fmtMoney(k.price)}, then ${fmtMoney(itemUpkeep(id, 1))} upkeep a job.`]));
+  return el(
+    'tr',
+    { class: own ? 'owned' : '' },
+    el('th', {}, el('b', {}, titleCase(k.label)), el('p', {}, k.help), ...(note ? [el('p', { class: own ? '' : 'saves' }, note)] : [])),
+    el('td', { class: 'handwritten' }, own ? '✓ Yours' : fmtMoney(k.price)),
+    el('td', { class: 'trade' }, act),
+  );
+}
+
+const upgradesPaper = (): HTMLElement =>
+  el(
+    'article',
+    { class: 'paper equipment upgrades' },
+    el('div', { class: 'paper-head' }, el('h2', {}, 'Upgrades')),
+    el('p', {}, 'No contract asks for these. They make every job that uses them cheaper.'),
+    el('table', { class: 'paper-table' }, el('tbody', {}, ...UPGRADES.map(upgradeRow))),
+  );
+
 function yardView(from?: ContractJob): HTMLElement[] {
   return [
     el('h1', { class: 'unseen' }, 'Yard'),
@@ -596,11 +642,13 @@ function yardView(from?: ContractJob): HTMLElement[] {
         el(
           'table',
           { class: 'paper-table kit' },
-          el('thead', {}, el('tr', {}, ...['Item', 'Price', 'You Own', ...(from ? ['Job Needs'] : []), ''].map((h) => el('th', {}, h)))),
-          el('tbody', {}, ...KIT_ITEMS.map((id) => yardRow(id, from))),
+          el('thead', {}, el('tr', {}, ...['Item', 'Price', 'You Own', 'Upkeep', ...(from ? ['Job Needs'] : []), ''].map((h) => el('th', {}, h)))),
+          el('tbody', {}, ...EQUIPMENT.map((id) => yardRow(id, from))),
         ),
+        tooltip(el('p', { class: 'upkeep-total' }, 'Upkeep for Every Job You Hand In: ', el('b', {}, fmtMoney(upkeep(save.owned)))), upkeepTip),
       ),
       from ? jobBill(from) : jobsToBuyFor(),
+      upgradesPaper(),
     ),
     el(
       'p',

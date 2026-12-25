@@ -12,16 +12,18 @@ export interface ShiftInfo {
   hours: number[];
   /** Work done per day compared with one normal day crew. */
   crew: number;
-  /** Night work costs extra to set up (see level costs). */
+  /** Day's wages each crew is paid per working day: round the clock takes two shifts. */
+  wages: number;
+  /** Night work costs extra, to set up and in wages (see level costs). */
   premium: boolean;
 }
 
 const range = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, i) => from + i);
 
 export const SHIFTS: Record<ShiftKind, ShiftInfo> = {
-  day: { label: 'Day shift (7 am to 5 pm)', hours: range(7, 17), crew: 1, premium: false },
-  night: { label: 'Night shift (9 pm to 5 am)', hours: [...range(21, 24), ...range(0, 5)], crew: 0.75, premium: true },
-  allDay: { label: 'Round the clock', hours: range(0, 24), crew: 1.75, premium: true },
+  day: { label: 'Day shift (7 am to 5 pm)', hours: range(7, 17), crew: 1, wages: 1, premium: false },
+  night: { label: 'Night shift (9 pm to 5 am)', hours: [...range(21, 24), ...range(0, 5)], crew: 0.75, wages: 1, premium: true },
+  allDay: { label: 'Round the clock', hours: range(0, 24), crew: 1.75, wages: 2, premium: true },
 };
 
 export const shiftOf = (phase: { shift?: ShiftKind }): ShiftKind => phase.shift ?? 'day';

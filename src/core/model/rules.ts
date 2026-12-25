@@ -1,4 +1,5 @@
 import { LanePath } from '../geometry/lanePath';
+import { coneGaps, type ConeGap } from '../sim/coneGaps';
 import { makeConfig } from '../sim/config';
 import { FAST_MPH, HEAD_ON_GAP, SLOW_MPH, headOnRisks, type HeadOnRisk } from '../sim/headOn';
 import { LaneNetwork } from '../sim/laneNetwork';
@@ -120,6 +121,11 @@ function headOnSentence(level: Level, plan: Plan, phase: number, r: HeadOnRisk):
   return `${name}: fast traffic going opposite ways is ${apart} ${where}. ${fix}`;
 }
 
+/** Where a closed lane has nothing between the work and moving traffic, and how to fix it. */
+const coneGapSentence = (level: Level, plan: Plan, phase: number, g: ConeGap): string =>
+  `${plan.phases[phase].name}: cones are missing between the work in the ${laneWords(level, g.laneId)} and moving traffic, from ${fmtStation(g.s0)} to ${fmtStation(g.s1)}. ` +
+  'Draw a line of cones, drums or concrete barrier there.';
+
 /** Sentences for everything that makes a plan unbuildable, for the player and the score. */
 export function ruleProblems(level: Level, plan: Plan, phases?: number[]): string[] {
   const out: string[] = [];
@@ -131,8 +137,12 @@ export function ruleProblems(level: Level, plan: Plan, phases?: number[]): strin
   }
   const cfg = makeConfig();
   for (const i of phases ?? plan.phases.keys()) {
-    if (!plan.phases[i]?.control.lanes.length) continue;
-    for (const r of headOnRisks(new LaneNetwork(level, buildPhaseInput(level, plan, i), cfg))) out.push(headOnSentence(level, plan, i, r));
+    const p = plan.phases[i];
+    if (!p || (!p.control.lanes.length && !p.workZoneIds.length)) continue;
+    const net = new LaneNetwork(level, buildPhaseInput(level, plan, i), cfg);
+    for (const r of headOnRisks(net)) out.push(headOnSentence(level, plan, i, r));
+    // Work with traffic on both sides can miss a line on each: one sentence says it.
+    out.push(...new Set(coneGaps(net).map((g) => coneGapSentence(level, plan, i, g))));
   }
   const items = new Map(level.workItems.map((w) => [w.id, w]));
   const zoneItem = new Map(workZones(level, plan).map((z) => [z.id, z.itemId]));

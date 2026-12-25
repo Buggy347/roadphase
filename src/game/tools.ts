@@ -120,6 +120,8 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
       'Drag on the road to draw a line. Traffic cannot cross it. At the edge of the screen the road slides along.',
       'Or click where the line starts, move along the road, and click where it ends. Esc or right-click cancels.',
       'Hold Shift for a line straight along the road.',
+      'Work in a closed lane needs a line between it and the traffic beside it. The road turns red where one is missing.',
+      'Start with a slanted line that closes the lane ahead of the work, so drivers merge early.',
       'Drag an end to adjust it, or the middle to move the whole line.',
       'Click a line to select it and change what it is made of. Right-click removes it.',
     ],
